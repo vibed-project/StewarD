@@ -1,0 +1,201 @@
+// Package mcpserver exposes StewarD over the Model Context Protocol: the
+// resolve tool and the steward://profile/resolved resource, over stdio and
+// streamable HTTP. See spec/mcp.md.
+package mcpserver
+
+import (
+	"context"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+
+	"github.com/google/jsonschema-go/jsonschema"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/oklog/ulid/v2"
+
+	"github.com/vibed-project/StewarD/internal/identity"
+	"github.com/vibed-project/StewarD/internal/profile"
+	"github.com/vibed-project/StewarD/internal/resolve"
+	"github.com/vibed-project/StewarD/internal/version"
+)
+
+// ResolvedURI is the resource holding the caller's resolved profile.
+const ResolvedURI = "steward://profile/resolved"
+
+// HTTP headers carrying the self-reported M1 caller (spec/mcp.md).
+const (
+	HeaderAgent     = "X-Steward-Agent"
+	HeaderWorkspace = "X-Steward-Workspace"
+)
+
+const instructions = `StewarD holds the user's own profile: how to talk to them, what they prefer, ` +
+	`what outcomes they expect and boundaries you must never cross. Call the resolve tool ` +
+	`with a short purpose at the start of a task and follow what it returns; boundaries ` +
+	`are hard constraints. Every read is recorded and visible to the user.`
+
+//go:embed resolved-view.schema.json
+var resolvedViewSchemaJSON []byte
+
+// CallerFunc derives the caller for one request. M1 callers are
+// self-reported (ADR-0005).
+type CallerFunc func(ss *mcp.ServerSession, extra *mcp.RequestExtra) (identity.Caller, error)
+
+// StdioCaller returns the caller for a stdio server started with
+// --agent/--workspace. All requests share one session id generated at
+// startup, so the ledger can group a client session's reads.
+func StdioCaller(agentID, workspaceID string) CallerFunc {
+	sessionID := ulid.Make().String()
+	return func(ss *mcp.ServerSession, _ *mcp.RequestExtra) (identity.Caller, error) {
+		return identity.Unverified(agentID, workspaceID, clientName(ss), sessionID), nil
+	}
+}
+
+// HTTPCaller reads the caller from the X-Steward-* headers; the session id
+// is the MCP session id.
+func HTTPCaller() CallerFunc {
+	return func(ss *mcp.ServerSession, extra *mcp.RequestExtra) (identity.Caller, error) {
+		if extra == nil || extra.Header == nil {
+			return identity.Caller{}, errors.New("no HTTP headers on request")
+		}
+		agent := extra.Header.Get(HeaderAgent)
+		if agent == "" {
+			return identity.Caller{}, fmt.Errorf("missing %s header", HeaderAgent)
+		}
+		return identity.Unverified(agent, extra.Header.Get(HeaderWorkspace), clientName(ss), ss.ID()), nil
+	}
+}
+
+func clientName(ss *mcp.ServerSession) string {
+	if ss == nil {
+		return ""
+	}
+	if p := ss.InitializeParams(); p != nil && p.ClientInfo != nil {
+		return p.ClientInfo.Name
+	}
+	return ""
+}
+
+// ResolveInput is the resolve tool's argument.
+type ResolveInput struct {
+	Purpose string `json:"purpose"`
+}
+
+var resolveInputSchema = &jsonschema.Schema{
+	Type:                 "object",
+	Required:             []string{"purpose"},
+	AdditionalProperties: &jsonschema.Schema{Not: &jsonschema.Schema{}},
+	Properties: map[string]*jsonschema.Schema{
+		"purpose": {
+			Type:        "string",
+			MinLength:   jsonschema.Ptr(1),
+			MaxLength:   jsonschema.Ptr(256),
+			Description: "Why you need the profile now, e.g. \"write release notes\". Recorded in the user's ledger.",
+		},
+	},
+}
+
+// New builds the MCP server. callerFn decides who each request is for.
+func New(svc *resolve.Service, callerFn CallerFunc) (*mcp.Server, error) {
+	var outSchema jsonschema.Schema
+	if err := json.Unmarshal(resolvedViewSchemaJSON, &outSchema); err != nil {
+		return nil, fmt.Errorf("mcpserver: resolved view schema: %w", err)
+	}
+	s := mcp.NewServer(&mcp.Implementation{Name: "steward", Title: "StewarD", Version: version.Version},
+		&mcp.ServerOptions{Instructions: instructions, Capabilities: &mcp.ServerCapabilities{}})
+
+	mcp.AddTool(s, &mcp.Tool{
+		Name:  "resolve",
+		Title: "Resolve the user's profile",
+		Description: "Returns the user's profile entries that apply to you (style, preferences, expectations, " +
+			"boundaries, context), merged across scopes. Boundaries are hard constraints. Records the read with your purpose.",
+		InputSchema:  resolveInputSchema,
+		OutputSchema: &outSchema,
+		// Read-only from the agent's point of view: the only write is the
+		// user's own audit record, nothing the agent acts on changes.
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: jsonschema.Ptr(false)},
+	}, func(ctx context.Context, req *mcp.CallToolRequest, in ResolveInput) (*mcp.CallToolResult, resolve.View, error) {
+		caller, err := callerFn(req.Session, req.Extra)
+		if err != nil {
+			return nil, resolve.View{}, err
+		}
+		view, err := svc.Resolve(ctx, caller, in.Purpose)
+		if err != nil {
+			return nil, resolve.View{}, err
+		}
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: Render(view)}}}, view, nil
+	})
+
+	s.AddResource(&mcp.Resource{
+		URI:         ResolvedURI,
+		Name:        "profile-resolved",
+		Title:       "Resolved profile",
+		Description: "The user's profile as it applies to you. Every read is recorded (purpose \"resource:read\").",
+		MIMEType:    "application/json",
+	}, func(ctx context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+		caller, err := callerFn(req.Session, req.Extra)
+		if err != nil {
+			return nil, err
+		}
+		view, err := svc.Resolve(ctx, caller, resolve.PurposeResourceRead)
+		if err != nil {
+			return nil, err
+		}
+		b, err := json.Marshal(view)
+		if err != nil {
+			return nil, err
+		}
+		return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{URI: ResolvedURI, MIMEType: "application/json", Text: string(b)}}}, nil
+	})
+	return s, nil
+}
+
+// HTTPHandler serves the server over streamable HTTP with the SDK's
+// localhost DNS-rebinding protection and cross-origin protection, so a web
+// page in the user's browser cannot call it.
+func HTTPHandler(s *mcp.Server) http.Handler {
+	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s },
+		&mcp.StreamableHTTPOptions{CrossOriginProtection: http.NewCrossOriginProtection()})
+}
+
+var categoryTitles = []struct {
+	c     profile.Category
+	title string
+}{
+	{profile.CategoryBoundary, "Boundaries (hard constraints, never cross these)"},
+	{profile.CategoryStyle, "Style (how to talk to the user)"},
+	{profile.CategoryPreference, "Preferences"},
+	{profile.CategoryExpectation, "Expectations (definition of done)"},
+	{profile.CategoryContext, "Context"},
+}
+
+// Render is the text form of a view, grouped by category in delivery order.
+func Render(v resolve.View) string {
+	var b strings.Builder
+	verified := "unverified"
+	if v.IdentityVerified {
+		verified = "verified"
+	}
+	fmt.Fprintf(&b, "User profile from StewarD for agent %q (identity %s). This read is recorded as access event %s.\n",
+		v.AgentID, verified, v.AccessEventID)
+	if len(v.Entries) == 0 {
+		b.WriteString("\nThe user has not shared any profile entries with you.\n")
+		return b.String()
+	}
+	for _, ct := range categoryTitles {
+		first := true
+		for _, e := range v.Entries {
+			if e.Category != ct.c {
+				continue
+			}
+			if first {
+				fmt.Fprintf(&b, "\n%s:\n", ct.title)
+				first = false
+			}
+			fmt.Fprintf(&b, "- %s [%s]\n", strings.ReplaceAll(e.Value.Text, "\n", "\n  "), e.Scope)
+		}
+	}
+	return b.String()
+}

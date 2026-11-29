@@ -10,5 +10,6 @@ commit.
 | [merge-rules.md](merge-rules.md) | How a resolve merges entries | M1 draft |
 | [ledger.md](ledger.md) | `AccessEvent`, hash chain, verification | M1 draft |
 | [mcp.md](mcp.md) | MCP resources and tools | M1 draft |
+| [resolved-view.schema.json](resolved-view.schema.json) | Resolve output (MCP, REST) | M1 draft |
 | [hcp-mapping.md](hcp-mapping.md) | Human Context Protocol alignment | Stub |
 | openapi.yaml | REST API | Added with the REST commit |

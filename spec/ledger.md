@@ -13,7 +13,7 @@ Normative source: [ADR-0004](../docs/adr/ADR-0004-ledger-hash-chain.md).
 | agent_id | string | Self-reported in M1 |
 | identity_verified | boolean | Always `false` in M1 (ADR-0005) |
 | client | string | MCP client name from `initialize`, or `rest` |
-| session_id | string | MCP session id, empty for stdio without one |
+| session_id | string | MCP session id; for stdio, one id generated per process |
 | workspace_id | string | Empty when none |
 | purpose | string, 1..256 characters, not blank | From `resolve(purpose)`; `resource:read` for resource reads |
 | entries | array of `{id, version}`, version ≥ 1 | In resolved-view order; always an array, `[]` when nothing was delivered |
