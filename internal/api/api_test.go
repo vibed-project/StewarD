@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vibed-project/StewarD/internal/consent"
 	"github.com/vibed-project/StewarD/internal/grants"
 	"github.com/vibed-project/StewarD/internal/identity"
 	"github.com/vibed-project/StewarD/internal/ledger"
@@ -25,9 +26,10 @@ import (
 var ctx = context.Background()
 
 type env struct {
-	t   *testing.T
-	st  *sqlite.Store
-	srv *httptest.Server
+	t     *testing.T
+	st    *sqlite.Store
+	srv   *httptest.Server
+	token string
 }
 
 func setup(t *testing.T) *env {
@@ -45,9 +47,14 @@ func setup(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	srv := httptest.NewServer(Guard(New(st, "local")))
+	token, _ := identity.MintAdminToken()
+	h, err := New(st, "local", token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(Guard(h))
 	t.Cleanup(srv.Close)
-	return &env{t: t, st: st, srv: srv}
+	return &env{t: t, st: st, srv: srv, token: token}
 }
 
 // do sends a request and decodes the JSON response into out (if non-nil).
@@ -62,6 +69,7 @@ func (e *env) do(method, path string, body any, out any) int {
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	req.Header.Set("Authorization", "Bearer "+e.token)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		e.t.Fatal(err)
@@ -199,6 +207,7 @@ func TestEntryErrors(t *testing.T) {
 			if ct != "" {
 				req.Header.Set("Content-Type", ct)
 			}
+			req.Header.Set("Authorization", "Bearer "+e.token)
 			resp, err := http.DefaultClient.Do(req)
 			if err != nil {
 				t.Fatal(err)
@@ -284,7 +293,7 @@ func TestLedgerEndpoints(t *testing.T) {
 func TestAgentsEndpoint(t *testing.T) {
 	e := setup(t)
 	seedReads(t, e)
-	var out struct{ Agents []Agent }
+	var out struct{ Agents []consent.Agent }
 	if code := e.do("GET", "/v1/agents", nil, &out); code != 200 || len(out.Agents) != 2 {
 		t.Fatalf("agents: %d %+v", code, out.Agents)
 	}
@@ -342,6 +351,7 @@ func TestGuard(t *testing.T) {
 			if body != nil {
 				req.Header.Set("Content-Type", "application/json")
 			}
+			req.Header.Set("Authorization", "Bearer "+e.token)
 			for k, v := range tt.headers {
 				req.Header.Set(k, v)
 			}

@@ -31,10 +31,11 @@ or the spec must be changed in the same commit.
 | `internal/ledger` | Access events, hash chain, verify (pure) |
 | `internal/grants` | Grants, scope patterns, grant filter (pure) |
 | `internal/identity` | Caller, client keys, key files, key check |
-| `internal/resolve` | Merge + ledger append in one transaction |
+| `internal/resolve` | Key and grant decision, merge, ledger append in one transaction; `request_access` |
+| `internal/consent` | The user's decisions: approve/revoke keys, grants, requests; agent summaries |
 | `internal/store`, `store/sqlite` | Repository interfaces, SQLite driver |
 | `internal/mcpserver` | MCP tool and resource |
-| `internal/api` | REST API and the loopback/CSRF guard |
+| `internal/api` | REST API, admin token, and the loopback/CSRF guard |
 | `internal/webui` | Embedded UI (built from `web/`) |
 | `test/e2e` | End-to-end test against the built binary |
 

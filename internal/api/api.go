@@ -1,8 +1,9 @@
 // Package api is StewarD's REST API for the web UI and admin tools. It is
 // documented in spec/openapi.yaml; every change here changes that file.
 //
-// M1 has no authentication: the API is served on loopback only and refuses
-// requests that a web page in the user's browser could forge (see guard).
+// Every route needs the admin token (ADR-0008) except POST /v1/session,
+// which exchanges it for the UI cookie. Guard additionally refuses
+// requests that a web page in the user's browser could forge.
 package api
 
 import (
@@ -11,11 +12,13 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/vibed-project/StewarD/internal/consent"
+	"github.com/vibed-project/StewarD/internal/grants"
+	"github.com/vibed-project/StewarD/internal/identity"
 	"github.com/vibed-project/StewarD/internal/ledger"
 	"github.com/vibed-project/StewarD/internal/profile"
 	"github.com/vibed-project/StewarD/internal/store"
@@ -28,13 +31,21 @@ const MaxBodyBytes = 64 << 10
 type Handler struct {
 	store   store.Store
 	ownerID string
+	token   string
+	consent *consent.Service
 	mux     *http.ServeMux
+	handler http.Handler
 }
 
-// New returns the REST handler for ownerID. Wrap it with Guard before
-// serving it.
-func New(st store.Store, ownerID string) *Handler {
-	h := &Handler{store: st, ownerID: ownerID, mux: http.NewServeMux()}
+// New returns the REST handler for ownerID, protected by adminToken. Wrap
+// it with Guard before serving it.
+func New(st store.Store, ownerID, adminToken string) (*Handler, error) {
+	if !identity.ValidAdminToken(adminToken) {
+		return nil, errNoToken
+	}
+	h := &Handler{store: st, ownerID: ownerID, token: adminToken, consent: consent.New(st, ownerID), mux: http.NewServeMux()}
+	h.mux.HandleFunc("POST /v1/session", h.createSession)
+	h.mux.HandleFunc("DELETE /v1/session", h.deleteSession)
 	h.mux.HandleFunc("GET /v1/entries", h.listEntries)
 	h.mux.HandleFunc("POST /v1/entries", h.createEntry)
 	h.mux.HandleFunc("GET /v1/entries/{id}", h.getEntry)
@@ -44,13 +55,24 @@ func New(st store.Store, ownerID string) *Handler {
 	h.mux.HandleFunc("GET /v1/ledger", h.listLedger)
 	h.mux.HandleFunc("GET /v1/ledger/verify", h.verifyLedger)
 	h.mux.HandleFunc("GET /v1/agents", h.listAgents)
+	h.mux.HandleFunc("POST /v1/agents", h.issueKey)
+	h.mux.HandleFunc("POST /v1/agents/{agent_id}/revoke", h.revokeAgent)
+	h.mux.HandleFunc("POST /v1/keys/{id}/approve", h.approveKey)
+	h.mux.HandleFunc("POST /v1/keys/{id}/revoke", h.revokeKey)
+	h.mux.HandleFunc("GET /v1/grants", h.listGrants)
+	h.mux.HandleFunc("POST /v1/grants", h.createGrant)
+	h.mux.HandleFunc("POST /v1/grants/{id}/revoke", h.revokeGrant)
+	h.mux.HandleFunc("GET /v1/requests", h.listRequests)
+	h.mux.HandleFunc("POST /v1/requests/{id}/approve", h.approveRequest)
+	h.mux.HandleFunc("POST /v1/requests/{id}/reject", h.rejectRequest)
 	h.mux.HandleFunc("/v1/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
 	})
-	return h
+	h.handler = h.requireAdmin(h.mux)
+	return h, nil
 }
 
-func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) { h.mux.ServeHTTP(w, r) }
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) { h.handler.ServeHTTP(w, r) }
 
 // ---- entries
 
@@ -259,57 +281,6 @@ func (h *Handler) verifyLedger(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, ledger.Verify(evs, expected))
 }
 
-// Agent summarizes one agent id seen in the ledger. Agent ids are
-// self-reported in M1 (ADR-0005).
-type Agent struct {
-	AgentID          string    `json:"agent_id"`
-	Clients          []string  `json:"clients"`
-	Reads            int       `json:"reads"`
-	FirstSeen        time.Time `json:"first_seen"`
-	LastSeen         time.Time `json:"last_seen"`
-	IdentityVerified bool      `json:"identity_verified"`
-}
-
-func (h *Handler) listAgents(w http.ResponseWriter, r *http.Request) {
-	evs, err := h.store.ListEvents(r.Context(), h.ownerID, store.LedgerFilter{})
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	byID := map[string]*Agent{}
-	clients := map[string]map[string]bool{}
-	for _, e := range evs {
-		a := byID[e.AgentID]
-		if a == nil {
-			a = &Agent{AgentID: e.AgentID, FirstSeen: e.TS, IdentityVerified: true}
-			byID[e.AgentID] = a
-			clients[e.AgentID] = map[string]bool{}
-		}
-		a.Reads++
-		a.LastSeen = e.TS
-		a.IdentityVerified = a.IdentityVerified && e.IdentityVerified
-		if e.Client != "" {
-			clients[e.AgentID][e.Client] = true
-		}
-	}
-	out := make([]Agent, 0, len(byID))
-	for id, a := range byID {
-		a.Clients = make([]string, 0, len(clients[id]))
-		for c := range clients[id] {
-			a.Clients = append(a.Clients, c)
-		}
-		sort.Strings(a.Clients)
-		out = append(out, *a)
-	}
-	sort.Slice(out, func(i, j int) bool {
-		if !out[i].LastSeen.Equal(out[j].LastSeen) {
-			return out[i].LastSeen.After(out[j].LastSeen)
-		}
-		return out[i].AgentID < out[j].AgentID
-	})
-	writeJSON(w, http.StatusOK, map[string]any{"agents": out})
-}
-
 // ---- helpers
 
 type apiError struct {
@@ -374,10 +345,12 @@ func writeErr(w http.ResponseWriter, err error) {
 	switch {
 	case errors.As(err, &ae):
 		writeError(w, ae.status, ae.code, ae.message)
-	case errors.Is(err, profile.ErrInvalid):
+	case errors.Is(err, profile.ErrInvalid), errors.Is(err, grants.ErrInvalid):
 		writeError(w, http.StatusBadRequest, "invalid", err.Error())
 	case errors.Is(err, store.ErrNotFound):
-		writeError(w, http.StatusNotFound, "not_found", "entry not found")
+		writeError(w, http.StatusNotFound, "not_found", err.Error())
+	case errors.Is(err, store.ErrInvalidState):
+		writeError(w, http.StatusConflict, "invalid_state", err.Error())
 	case errors.Is(err, store.ErrConflict):
 		writeError(w, http.StatusConflict, "version_conflict", err.Error())
 	case errors.Is(err, store.ErrDuplicateKey):

@@ -16,7 +16,6 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/vibed-project/StewarD/internal/grants"
 	"github.com/vibed-project/StewarD/internal/identity"
 	"github.com/vibed-project/StewarD/internal/profile"
 	"github.com/vibed-project/StewarD/internal/resolve"
@@ -233,8 +232,20 @@ func TestServe(t *testing.T) {
 		t.Errorf("GET /: %d", resp.StatusCode)
 	}
 
-	// REST: create an entry
-	resp, err = http.Post(base+"/v1/entries", "application/json",
+	// REST needs the admin token serve created next to the database.
+	tokB, err := os.ReadFile(filepath.Join(filepath.Dir(db), "admin.token"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi, _ := os.Stat(filepath.Join(filepath.Dir(db), "admin.token")); fi.Mode().Perm() != 0o600 {
+		t.Errorf("admin.token mode = %o", fi.Mode().Perm())
+	}
+	token := strings.TrimSpace(string(tokB))
+	admin := &http.Client{Transport: headerRT{http.Header{"Authorization": {"Bearer " + token}}}}
+	if resp, err := http.Post(base+"/v1/entries", "application/json", strings.NewReader(`{}`)); err != nil || resp.StatusCode != 401 {
+		t.Errorf("REST without token: %v %v", resp.StatusCode, err)
+	}
+	resp, err = admin.Post(base+"/v1/entries", "application/json",
 		strings.NewReader(`{"scope":"user","category":"boundary","value":{"text":"Never push to main."}}`))
 	if err != nil {
 		t.Fatal(err)
@@ -244,20 +255,15 @@ func TestServe(t *testing.T) {
 		t.Fatalf("POST /v1/entries: %d", resp.StatusCode)
 	}
 
-	// MCP over streamable HTTP with an issued key (REST for this arrives
-	// with the admin API; the database is shared, so issue it directly).
-	kst, err := openStore(ctx, db)
-	if err != nil {
-		t.Fatal(err)
+	// Issue a key for an HTTP client, then use MCP over streamable HTTP.
+	resp, err = admin.Post(base+"/v1/agents", "application/json", strings.NewReader(`{"agent_id":"smoke"}`))
+	if err != nil || resp.StatusCode != 201 {
+		t.Fatalf("issue key: %v %v", resp.StatusCode, err)
 	}
-	key, _, err := identity.IssueKey(ctx, kst, ownerID, "smoke", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := kst.ReplaceGrant(ctx, grants.Default("G1", ownerID, "smoke", time.Now())); err != nil {
-		t.Fatal(err)
-	}
-	kst.Close()
+	var issued struct{ Key string }
+	json.NewDecoder(resp.Body).Decode(&issued)
+	resp.Body.Close()
+	key := issued.Key
 	tr := &mcp.StreamableClientTransport{Endpoint: base + "/mcp",
 		HTTPClient: &http.Client{Transport: headerRT{http.Header{"Authorization": {"Bearer " + key}}}}}
 	cs, err := mcp.NewClient(&mcp.Implementation{Name: "smoke-client", Version: "1"}, nil).Connect(ctx, tr, nil)
@@ -274,7 +280,7 @@ func TestServe(t *testing.T) {
 	cs.Close()
 
 	// REST: the read is in the ledger
-	resp, err = http.Get(base + "/v1/ledger?agent=smoke")
+	resp, err = admin.Get(base + "/v1/ledger?agent=smoke")
 	if err != nil {
 		t.Fatal(err)
 	}

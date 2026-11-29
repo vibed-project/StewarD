@@ -156,12 +156,21 @@ func cmdServe(ctx context.Context, args []string, stderr io.Writer) error {
 	}
 	defer st.Close()
 
+	tokenPath := adminTokenPath(*dbPath)
+	token, _, err := identity.LoadOrCreateSecret(tokenPath, identity.AdminTokenPrefix, identity.MintAdminToken)
+	if err != nil {
+		return err
+	}
+	apiHandler, err := api.New(st, ownerID, token)
+	if err != nil {
+		return err
+	}
 	mcpSrv, err := mcpserver.New(resolve.New(st, ownerID), mcpserver.HTTPCaller())
 	if err != nil {
 		return err
 	}
 	mux := http.NewServeMux()
-	mux.Handle("/v1/", api.New(st, ownerID))
+	mux.Handle("/v1/", apiHandler)
 	mux.Handle("/mcp", mcpserver.HTTPHandler(mcpSrv))
 	mux.Handle("/", webui.Handler())
 
@@ -171,7 +180,7 @@ func cmdServe(ctx context.Context, args []string, stderr io.Writer) error {
 	}
 	srv := &http.Server{Handler: api.Guard(mux), ReadHeaderTimeout: 10 * time.Second}
 	url := "http://" + ln.Addr().String()
-	log.Info("stewardd serving", "url", url, "mcp", url+"/mcp", "db", *dbPath, "version", version.Version)
+	log.Info("stewardd serving", "url", url, "mcp", url+"/mcp", "db", *dbPath, "admin_token", tokenPath, "version", version.Version)
 
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(ln) }()
@@ -348,6 +357,10 @@ func defaultDBPath() string {
 	}
 	return filepath.Join(home, ".local", "share", "steward", "steward.db")
 }
+
+// adminTokenPath is where serve keeps the admin token: next to the
+// database (ADR-0008).
+func adminTokenPath(dbPath string) string { return filepath.Join(filepath.Dir(dbPath), "admin.token") }
 
 // openStore creates the directory (0700) and the database file (0600) if
 // needed, then opens it. SQLite gives its -wal and -shm files the database

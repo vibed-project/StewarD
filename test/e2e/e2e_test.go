@@ -26,14 +26,12 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/oklog/ulid/v2"
-
-	"github.com/vibed-project/StewarD/internal/grants"
-	"github.com/vibed-project/StewarD/internal/store"
-	"github.com/vibed-project/StewarD/internal/store/sqlite"
 )
 
-var bin string // path to the stewardd binary built in TestMain
+var (
+	bin        string // path to the stewardd binary built in TestMain
+	adminToken string // read from admin.token after serve starts
+)
 
 func TestMain(m *testing.M) {
 	dir, err := os.MkdirTemp("", "steward-e2e-bin")
@@ -104,6 +102,11 @@ func startServe(t *testing.T, db string) (string, func()) {
 		}
 	}
 	t.Cleanup(stop)
+	tok, err := os.ReadFile(filepath.Join(filepath.Dir(db), "admin.token"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminToken = strings.TrimSpace(string(tok))
 	return base, stop
 }
 
@@ -180,6 +183,7 @@ func doJSON(t *testing.T, method, url string, body, out any) int {
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	req.Header.Set("Authorization", "Bearer "+adminToken)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -246,47 +250,59 @@ func refsOfView(v view) string {
 	return strings.Join(s, ",")
 }
 
-// approvePending approves every pending key and gives its agent the default
-// grant, as the user would in the UI. It opens the shared database directly
-// until the REST admin API exists; serve and the stdio clients keep running.
-func approvePending(t *testing.T, ctx context.Context, db string) {
+type agentInfo struct {
+	AgentID string `json:"agent_id"`
+	Status  string `json:"status"`
+	Reads   int    `json:"reads"`
+	Keys    []struct {
+		ID          string `json:"id"`
+		Status      string `json:"status"`
+		Fingerprint string `json:"fingerprint"`
+	} `json:"keys"`
+	ActiveGrant *struct {
+		ID string `json:"id"`
+	} `json:"active_grant"`
+}
+
+func agentsOf(t *testing.T, base string) []agentInfo {
 	t.Helper()
-	st, err := sqlite.Open(ctx, db, sqlite.Options{})
-	if err != nil {
-		t.Fatal(err)
+	var out struct{ Agents []agentInfo }
+	if code := doJSON(t, "GET", base+"/v1/agents", nil, &out); code != 200 {
+		t.Fatalf("agents: %d", code)
 	}
-	defer st.Close()
-	keys, err := st.ListKeys(ctx, "local", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, k := range keys {
-		if k.Status != store.KeyPending {
-			continue
-		}
-		if _, err := st.ApproveKey(ctx, "local", k.ID); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := st.ReplaceGrant(ctx, grants.Default(ulid.Make().String(), "local", k.AgentID, time.Now())); err != nil {
-			t.Fatal(err)
+	return out.Agents
+}
+
+// approvePending approves every pending key through the REST API the UI
+// uses, after checking it shows the fingerprint the client reported.
+func approvePending(t *testing.T, base string, fingerprints map[string]string) {
+	t.Helper()
+	for _, a := range agentsOf(t, base) {
+		for _, k := range a.Keys {
+			if k.Status != "pending" {
+				continue
+			}
+			if fingerprints[a.AgentID] != k.Fingerprint {
+				t.Errorf("%s: UI fingerprint %s, client reported %s", a.AgentID, k.Fingerprint, fingerprints[a.AgentID])
+			}
+			if code := doJSON(t, "POST", base+"/v1/keys/"+k.ID+"/approve", nil, nil); code != 200 {
+				t.Fatalf("approve %s: %d", a.AgentID, code)
+			}
 		}
 	}
 }
 
-func revokeGrant(t *testing.T, ctx context.Context, db, agent string) {
+func revokeGrant(t *testing.T, base, agent string) {
 	t.Helper()
-	st, err := sqlite.Open(ctx, db, sqlite.Options{})
-	if err != nil {
-		t.Fatal(err)
+	for _, a := range agentsOf(t, base) {
+		if a.AgentID == agent && a.ActiveGrant != nil {
+			if code := doJSON(t, "POST", base+"/v1/grants/"+a.ActiveGrant.ID+"/revoke", nil, nil); code != 200 {
+				t.Fatalf("revoke grant: %d", code)
+			}
+			return
+		}
 	}
-	defer st.Close()
-	g, err := st.CurrentGrant(ctx, "local", agent)
-	if err != nil || g == nil {
-		t.Fatalf("current grant of %s: %v %v", agent, g, err)
-	}
-	if _, err := st.RevokeGrant(ctx, "local", g.ID); err != nil {
-		t.Fatal(err)
-	}
+	t.Fatalf("%s has no active grant", agent)
 }
 
 // TestDoneCriteria covers M1 ("two different MCP clients receive their
@@ -319,18 +335,35 @@ func TestDoneCriteria(t *testing.T) {
 	codex := stdioClient(t, ctx, db, cfg, "codex", "codex-cli")
 
 	// M2: new clients get nothing until the user approves them.
+	fingerprints := map[string]string{}
 	for _, cs := range []*mcp.ClientSession{claude, codex} {
 		v := resolveVia(t, ctx, cs, "first contact")
 		if v.Access.Decision != "pending" || len(v.Entries) != 0 || v.IdentityVerified || v.Access.KeyFingerprint == "" {
 			t.Fatalf("new client view = %+v", v)
 		}
+		fingerprints[v.AgentID] = v.Access.KeyFingerprint
+	}
+	// An agent on this machine cannot approve itself without the admin token.
+	for _, a := range agentsOf(t, base) {
+		req, _ := http.NewRequest("POST", base+"/v1/keys/"+a.Keys[0].ID+"/approve", nil)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Errorf("self-approval without the admin token: %d", resp.StatusCode)
+		}
+	}
+	if v := resolveVia(t, ctx, claude, "still pending"); v.Access.Decision != "pending" {
+		t.Fatalf("after failed self-approval: %s", v.Access.Decision)
 	}
 	for _, agent := range []string{"claude-code", "codex"} {
 		if fi, err := os.Stat(filepath.Join(cfg, "steward", "keys", agent+".key")); err != nil || fi.Mode().Perm() != 0o600 {
 			t.Errorf("key file for %s: %v %v", agent, fi, err)
 		}
 	}
-	approvePending(t, ctx, db)
+	approvePending(t, base, fingerprints)
 
 	cv := resolveVia(t, ctx, claude, "write release notes")
 	xv := resolveVia(t, ctx, codex, "review PR 42")
@@ -369,15 +402,15 @@ func TestDoneCriteria(t *testing.T) {
 
 	// The served API (what the UI shows) has every read with entries and versions.
 	evs := ledgerEvents(t, base)
-	if len(evs) != 5 {
-		t.Fatalf("ledger has %d events, want 5", len(evs))
+	if len(evs) != 6 {
+		t.Fatalf("ledger has %d events, want 6", len(evs))
 	}
-	for _, e := range evs[:2] {
+	for _, e := range evs[:3] {
 		if e.Decision != "pending" || len(e.Entries) != 0 || e.IdentityVerified {
 			t.Errorf("first-contact event = %+v", e)
 		}
 	}
-	evs = evs[2:]
+	evs = evs[3:]
 	checks := []struct {
 		agent, client, purpose string
 		v                      view
@@ -399,15 +432,8 @@ func TestDoneCriteria(t *testing.T) {
 		t.Errorf("session ids: %q %q %q (want two processes, codex's reads in one session)", evs[0].SessionID, evs[1].SessionID, evs[2].SessionID)
 	}
 
-	var agents struct {
-		Agents []struct {
-			AgentID string `json:"agent_id"`
-			Reads   int    `json:"reads"`
-		}
-	}
-	doJSON(t, "GET", base+"/v1/agents", nil, &agents)
-	if len(agents.Agents) != 2 {
-		t.Errorf("agents = %+v", agents.Agents)
+	if as := agentsOf(t, base); len(as) != 2 || as[0].Status != "approved" || as[1].Status != "approved" {
+		t.Errorf("agents = %+v", as)
 	}
 
 	// An edit is visible to the next read and recorded as a new version.
@@ -420,7 +446,7 @@ func TestDoneCriteria(t *testing.T) {
 	if !strings.Contains(texts(cv2), "release/*") {
 		t.Errorf("edit not visible: %s", texts(cv2))
 	}
-	evs = ledgerEvents(t, base)[2:]
+	evs = ledgerEvents(t, base)[3:]
 	if refsOf(evs[0]) == refsOf(evs[3]) || !strings.Contains(refsOf(evs[3]), push.ID+"@2") || !strings.Contains(refsOf(evs[0]), push.ID+"@1") {
 		t.Errorf("versions not recorded: first %s, last %s", refsOf(evs[0]), refsOf(evs[3]))
 	}
@@ -434,7 +460,7 @@ func TestDoneCriteria(t *testing.T) {
 	}
 
 	// M2: revoking stops the next resolve, in the running client process.
-	revokeGrant(t, ctx, db, "codex")
+	revokeGrant(t, base, "codex")
 	if v := resolveVia(t, ctx, codex, "after revoke"); v.Access.Decision != "denied" || len(v.Entries) != 0 {
 		t.Errorf("after revoke = %+v", v)
 	}
@@ -444,7 +470,7 @@ func TestDoneCriteria(t *testing.T) {
 
 	// The chain verifies from the CLI too, while serve is still running.
 	out, err := exec.Command(bin, "ledger", "verify", "--db", db).CombinedOutput()
-	if err != nil || !strings.Contains(string(out), "OK: 8 records verified.") {
+	if err != nil || !strings.Contains(string(out), "OK: 9 records verified.") {
 		t.Errorf("ledger verify: %v\n%s", err, out)
 	}
 

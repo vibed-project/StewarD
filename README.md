@@ -11,8 +11,9 @@ what, when, and for what purpose.
 > machine, self-reported agent identity; see [Limits of M1](#limits-of-m1).
 > M2 (client keys, grants, consent) is being built on `main`. Resolve
 > already enforces it: a new client gets nothing until it is approved.
-> Approving through the UI, REST or CLI lands in the next commits, so
-> `main` is not usable day to day until M2 is finished.
+> Approving works through the REST API (with the admin token); the UI
+> login and the CLI land in the next commits, so the UI on `main` shows
+> "unauthorized" until then.
 
 ## What it is, and what it is not
 

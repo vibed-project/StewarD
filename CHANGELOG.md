@@ -15,7 +15,13 @@
   HTTP clients authenticate with `Authorization: Bearer`.
 - MCP tool `request_access(categories, reason)`: records an access
   request for the user to decide; grants nothing.
-- Not yet: approving through REST, UI or CLI.
+- REST admin API: every `/v1` route needs the admin token (`serve`
+  creates `admin.token`, 0600, next to the database; `POST /v1/session`
+  exchanges it for the UI cookie). New routes to issue keys for HTTP
+  clients, approve and revoke keys and agents, set and revoke grants,
+  and approve or reject access requests; `/v1/agents` now reports keys,
+  status, active grant, open request, reads and attempts.
+- Not yet: the UI login and agents page, and the CLI.
 
 ## Unreleased — M1 (local MVP)
 
