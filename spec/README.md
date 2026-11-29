@@ -12,4 +12,4 @@ commit.
 | [mcp.md](mcp.md) | MCP resources and tools | M1 draft |
 | [resolved-view.schema.json](resolved-view.schema.json) | Resolve output (MCP, REST) | M1 draft |
 | [hcp-mapping.md](hcp-mapping.md) | Human Context Protocol alignment | Stub |
-| openapi.yaml | REST API | Added with the REST commit |
+| [openapi.yaml](openapi.yaml) | REST API | M1 draft |

@@ -1,0 +1,253 @@
+openapi: 3.1.0
+info:
+  title: StewarD REST API
+  version: 0.1.0-m1
+  description: |
+    REST API for the StewarD web UI and admin tools (M1, local mode).
+
+    **Access (M1).** No authentication. The API is served on loopback only.
+    Requests must address a loopback host (`localhost`, `127.0.0.1`, `[::1]`),
+    otherwise 403 `forbidden_host` (DNS-rebinding defence). Cross-origin
+    browser requests with non-safe methods are rejected with 403 (CSRF
+    defence). Request bodies must be `application/json`, at most 64 KiB, with
+    no unknown fields.
+
+    **Writes.** In M1 only `user`, `workspace:<id>` and `agent:<id>` scopes
+    can be written. Entries in `org` or `team` scope cannot be created,
+    changed or deleted (400 `scope_not_editable`). `source` is always `user`.
+    Updates and deletes name the version they replace (optimistic
+    concurrency); a stale version gives 409 `version_conflict`.
+servers:
+  - url: http://127.0.0.1:7474
+paths:
+  /v1/entries:
+    get:
+      summary: List profile entries
+      parameters:
+        - name: include_deleted
+          in: query
+          schema: { type: boolean, default: false }
+      responses:
+        "200":
+          description: Entries ordered by id
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [entries]
+                properties:
+                  entries: { type: array, items: { $ref: "profile.schema.json" } }
+        "400": { $ref: "#/components/responses/Error" }
+    post:
+      summary: Create a profile entry
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EntryInput" }
+      responses:
+        "201":
+          description: Created (version 1)
+          headers:
+            Location: { schema: { type: string }, description: "/v1/entries/{id}" }
+          content:
+            application/json:
+              schema: { $ref: "profile.schema.json" }
+        "400": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "415": { $ref: "#/components/responses/Error" }
+  /v1/entries/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      summary: Get an entry (also returns a soft-deleted entry, with deleted_at)
+      responses:
+        "200":
+          description: Current state
+          content:
+            application/json:
+              schema: { $ref: "profile.schema.json" }
+        "404": { $ref: "#/components/responses/Error" }
+    put:
+      summary: Replace the content of a live entry
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/EntryInput"
+                - type: object
+                  required: [version]
+                  properties:
+                    version: { type: integer, minimum: 1, description: The version being replaced }
+      responses:
+        "200":
+          description: Updated (version incremented)
+          content:
+            application/json:
+              schema: { $ref: "profile.schema.json" }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Soft-delete a live entry
+      parameters:
+        - name: version
+          in: query
+          required: true
+          schema: { type: integer, minimum: 1 }
+          description: The version being deleted
+      responses:
+        "200":
+          description: The deleted entry (deleted_at set, version incremented)
+          content:
+            application/json:
+              schema: { $ref: "profile.schema.json" }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /v1/entries/{id}/versions/{version}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: version, in: path, required: true, schema: { type: integer, minimum: 1 } }
+    get:
+      summary: Get an entry as it was at a version (what a ledger record delivered)
+      responses:
+        "200":
+          description: The entry at that version
+          content:
+            application/json:
+              schema: { $ref: "profile.schema.json" }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/ledger:
+    get:
+      summary: List access events (ascending seq)
+      parameters:
+        - { name: agent, in: query, schema: { type: string }, description: Only events for this agent id }
+        - { name: entry, in: query, schema: { type: string }, description: Only events that delivered this entry (any version) }
+        - { name: from, in: query, schema: { type: string, format: date-time }, description: Inclusive }
+        - { name: to, in: query, schema: { type: string, format: date-time }, description: Exclusive }
+      responses:
+        "200":
+          description: Events
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [events]
+                properties:
+                  events: { type: array, items: { $ref: "#/components/schemas/AccessEvent" } }
+        "400": { $ref: "#/components/responses/Error" }
+  /v1/ledger/verify:
+    get:
+      summary: Verify the hash chain (see ledger.md)
+      parameters:
+        - { name: head_seq, in: query, schema: { type: integer, minimum: 1 }, description: Recorded head seq; give with head_hash }
+        - { name: head_hash, in: query, schema: { type: string, pattern: "^[0-9a-f]{64}$" } }
+      responses:
+        "200":
+          description: Verification result (ok false is still 200)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, count]
+                properties:
+                  ok: { type: boolean }
+                  count: { type: integer, description: Events checked before the result }
+                  head:
+                    type: object
+                    properties:
+                      seq: { type: integer }
+                      hash: { type: string }
+                  broken_seq: { type: integer }
+                  reason: { type: string, description: Human-readable, not normative }
+        "400": { $ref: "#/components/responses/Error" }
+  /v1/agents:
+    get:
+      summary: Agents seen in the ledger, most recently seen first
+      description: Agent ids are self-reported in M1 and are never used for authorization.
+      responses:
+        "200":
+          description: Agents
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [agents]
+                properties:
+                  agents:
+                    type: array
+                    items:
+                      type: object
+                      required: [agent_id, clients, reads, first_seen, last_seen, identity_verified]
+                      properties:
+                        agent_id: { type: string }
+                        clients: { type: array, items: { type: string } }
+                        reads: { type: integer }
+                        first_seen: { type: string, format: date-time }
+                        last_seen: { type: string, format: date-time }
+                        identity_verified: { type: boolean, description: True only if every read was verified }
+components:
+  schemas:
+    EntryInput:
+      type: object
+      additionalProperties: false
+      required: [scope, category, value]
+      properties:
+        scope: { type: string, description: "user, workspace:<id> or agent:<id> in M1" }
+        category: { enum: [style, preference, expectation, boundary, context] }
+        key: { type: string, pattern: "^[a-z][a-z0-9_.-]{0,63}$" }
+        value:
+          type: object
+          additionalProperties: false
+          required: [text]
+          properties:
+            text: { type: string, minLength: 1, maxLength: 4096 }
+        sensitivity: { enum: [public, normal, restricted], default: normal }
+        version: { type: integer, description: PUT only }
+    AccessEvent:
+      description: See ledger.md for field semantics and the hash.
+      type: object
+      required: [id, owner_id, seq, ts, agent_id, identity_verified, client, session_id, workspace_id, purpose, entries, grant_id, prev_hash, hash]
+      properties:
+        id: { type: string }
+        owner_id: { type: string }
+        seq: { type: integer, minimum: 1 }
+        ts: { type: string, format: date-time }
+        agent_id: { type: string }
+        identity_verified: { type: boolean }
+        client: { type: string }
+        session_id: { type: string }
+        workspace_id: { type: string }
+        purpose: { type: string }
+        entries:
+          type: array
+          items:
+            type: object
+            required: [id, version]
+            properties:
+              id: { type: string }
+              version: { type: integer, minimum: 1 }
+        grant_id: { type: [string, "null"] }
+        prev_hash: { type: string }
+        hash: { type: string }
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              enum: [invalid, not_found, version_conflict, duplicate_key, scope_not_editable, unsupported_media_type, forbidden_host, internal]
+            message: { type: string }
+  responses:
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
