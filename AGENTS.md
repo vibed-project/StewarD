@@ -30,7 +30,7 @@ or the spec must be changed in the same commit.
 | `internal/profile` | Entries, scopes, merge engine (pure) |
 | `internal/ledger` | Access events, hash chain, verify (pure) |
 | `internal/grants` | Grants, scope patterns, grant filter (pure) |
-| `internal/identity` | Caller (unverified in M1) |
+| `internal/identity` | Caller, client keys, key files, key check |
 | `internal/resolve` | Merge + ledger append in one transaction |
 | `internal/store`, `store/sqlite` | Repository interfaces, SQLite driver |
 | `internal/mcpserver` | MCP tool and resource |

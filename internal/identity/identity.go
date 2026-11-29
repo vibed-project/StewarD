@@ -1,9 +1,9 @@
 // Package identity describes who is calling StewarD.
 //
-// M1 has no verified identity: the agent id comes from the client's launch
-// configuration or a request header, and Verified is always false
-// (ADR-0005). Nothing may authorize on an unverified Caller; it only
-// selects the agent scope and labels the ledger. M2 adds client keys.
+// Client keys (keys.go, ADR-0006) make identity verifiable: a key is
+// minted on first stdio connect or issued by the user, stored only as a
+// hash, and approved once. Self-reported names (client, session) are for
+// display only; nothing authorizes on them.
 package identity
 
 import (
