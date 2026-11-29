@@ -1,0 +1,28 @@
+# Binaries
+/bin/
+*.test
+*.out
+
+# Local Go caches (podman toolchain, see scripts/go-in-podman.sh)
+/.gocache/
+/.gomodcache/
+
+# Local data
+/data/
+*.db
+*.db-wal
+*.db-shm
+
+# Web
+node_modules/
+web/dist/
+
+# OS / IDE
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Environment
+.env
+.env.local
