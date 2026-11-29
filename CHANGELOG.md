@@ -27,7 +27,10 @@
   fingerprint to compare), a grant editor (boundaries fixed), access
   requests, grants, keys, revoking, and issuing keys for HTTP clients;
   the ledger shows each read's decision, key and grant.
-- Not yet: the CLI (`stewardd ui`, `stewardd agents`).
+- CLI: `stewardd ui` prints the login link (`--open` opens it);
+  `stewardd agents list|approve|add|revoke`. `approve` and `add` refuse
+  without a terminal and need the fingerprint or agent id typed in;
+  revoking works anywhere.
 
 ## Unreleased — M1 (local MVP)
 

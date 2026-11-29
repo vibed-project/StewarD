@@ -45,6 +45,11 @@ Usage:
   stewardd mcp    --agent ID [--workspace ID] [--key-file PATH] [--db PATH]
       MCP over stdio for one client. The first run creates the client's key
       and registers it as pending; the user approves it once.
+  stewardd ui     [--db PATH] [--addr 127.0.0.1:7474] [--open]
+      Print the link that logs you in to the web UI.
+  stewardd agents list | approve AGENT | add AGENT | revoke AGENT [--key FP]
+      See and decide which agents may read your profile. approve and add
+      ask you to confirm at a terminal.
   stewardd ledger verify [--db PATH] [--head-seq N --head-hash HEX] [--json]
       Recompute the ledger hash chain. Exit status 1 if it is broken.
   stewardd version
@@ -87,6 +92,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		err = cmdServe(ctx, args[1:], stderr)
 	case "mcp":
 		err = cmdMCP(ctx, args[1:], stderr)
+	case "ui":
+		err = cmdUI(args[1:], stdout, stderr)
+	case "agents":
+		err = cmdAgents(ctx, args[1:], stdout, stderr)
 	case "ledger":
 		if len(args) < 2 || args[1] != "verify" {
 			err = usageError{"usage: stewardd ledger verify [flags]"}

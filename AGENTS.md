@@ -26,7 +26,7 @@ or the spec must be changed in the same commit.
 
 | Package | Role |
 |---|---|
-| `cmd/stewardd` | CLI: serve, mcp, ledger verify |
+| `cmd/stewardd` | CLI: serve, mcp, ui, agents, ledger verify |
 | `internal/profile` | Entries, scopes, merge engine (pure) |
 | `internal/ledger` | Access events, hash chain, verify (pure) |
 | `internal/grants` | Grants, scope patterns, grant filter (pure) |
