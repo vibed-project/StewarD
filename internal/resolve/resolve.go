@@ -73,6 +73,7 @@ func (s *Service) Resolve(ctx context.Context, caller identity.Caller, purpose s
 		WorkspaceID:      caller.WorkspaceID,
 		Purpose:          purpose,
 		Entries:          []ledger.EntryRef{},
+		Decision:         ledger.DecisionDelivered, // M2 authorization lands in a later commit
 	}
 	if err := draft.Validate(); err != nil {
 		return View{}, fmt.Errorf("%w: %v", ErrInvalidRequest, err)

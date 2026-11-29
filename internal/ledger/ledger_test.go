@@ -13,7 +13,7 @@ import (
 var t0 = time.Date(2026, 11, 29, 9, 30, 0, 123456789, time.UTC)
 
 func draft(purpose string, refs ...EntryRef) Draft {
-	return Draft{OwnerID: "local", AgentID: "claude-code", Client: "claude-code", SessionID: "s1", Purpose: purpose, Entries: refs}
+	return Draft{OwnerID: "local", AgentID: "claude-code", Client: "claude-code", SessionID: "s1", Purpose: purpose, Entries: refs, Decision: DecisionDelivered}
 }
 
 // chain builds n valid events.
@@ -39,7 +39,7 @@ func TestHashMatchesSpecIndependently(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantCanonical := `{"agent_id":"claude-code","client":"claude-code","entries":[{"id":"E1","version":3},{"id":"E2","version":1}],` +
+	wantCanonical := `{"agent_id":"claude-code","client":"claude-code","decision":"delivered","entries":[{"id":"E1","version":3},{"id":"E2","version":1}],` +
 		`"grant_id":null,"id":"EV1","identity_verified":false,"owner_id":"local","prev_hash":"` + GenesisHash + `",` +
 		`"purpose":"write release notes","seq":1,"session_id":"s1","ts":"2026-11-29T09:30:00.123Z","workspace_id":""}`
 	got, err := Canonical(e)
@@ -54,6 +54,74 @@ func TestHashMatchesSpecIndependently(t *testing.T) {
 	h.Write([]byte(wantCanonical))
 	if want := hex.EncodeToString(h.Sum(nil)); e.Hash != want {
 		t.Errorf("hash = %s, want %s", e.Hash, want)
+	}
+}
+
+// M1 records have no decision or key_id. Both are omitted from their
+// canonical form, so the hashes M1 wrote still verify (spec/ledger.md).
+func TestM1RecordHashUnchanged(t *testing.T) {
+	d := draft("write release notes", EntryRef{ID: "E1", Version: 3})
+	e, err := Next(nil, d, "EV1", t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.Decision = "" // as stored by M1
+	m1Canonical := `{"agent_id":"claude-code","client":"claude-code","entries":[{"id":"E1","version":3}],` +
+		`"grant_id":null,"id":"EV1","identity_verified":false,"owner_id":"local","prev_hash":"` + GenesisHash + `",` +
+		`"purpose":"write release notes","seq":1,"session_id":"s1","ts":"2026-11-29T09:30:00.123Z","workspace_id":""}`
+	got, err := Canonical(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != m1Canonical {
+		t.Fatalf("canonical =\n%s\nwant the M1 form\n%s", got, m1Canonical)
+	}
+	h := sha256.New()
+	h.Write(make([]byte, 32))
+	h.Write([]byte(m1Canonical))
+	e.Hash = hex.EncodeToString(h.Sum(nil))
+	if r := Verify([]Event{e}, nil); !r.OK {
+		t.Fatalf("M1 record does not verify: %+v", r)
+	}
+}
+
+func TestKeyIDIsHashed(t *testing.T) {
+	d := draft("p")
+	d.Decision, d.KeyID = DecisionPending, "K1"
+	e, err := Next(nil, d, "EV1", t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, _ := Canonical(e)
+	if !strings.Contains(string(c), `"decision":"pending"`) || !strings.Contains(string(c), `"key_id":"K1"`) {
+		t.Fatalf("canonical = %s", c)
+	}
+	e.KeyID = "K2"
+	if r := Verify([]Event{e}, nil); r.OK {
+		t.Error("changing key_id was not detected")
+	}
+}
+
+func TestDraftDecisionRules(t *testing.T) {
+	g := "G1"
+	for name, mut := range map[string]func(*Draft){
+		"missing decision":     func(d *Draft) { d.Decision = "" },
+		"unknown decision":     func(d *Draft) { d.Decision = "maybe" },
+		"pending with entries": func(d *Draft) { d.Decision = DecisionPending },
+		"denied with a grant":  func(d *Draft) { d.Decision, d.Entries, d.GrantID = DecisionDenied, nil, &g },
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := draft("p", EntryRef{ID: "E1", Version: 1})
+			mut(&d)
+			if err := d.Validate(); err == nil {
+				t.Error("accepted")
+			}
+		})
+	}
+	d := draft("p")
+	d.Decision = DecisionDenied
+	if err := d.Validate(); err != nil {
+		t.Errorf("denied without entries: %v", err)
 	}
 }
 

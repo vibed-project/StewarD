@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -276,8 +277,8 @@ func TestReopenKeepsDataAndSchema(t *testing.T) {
 	}
 	var n int
 	s2.DB().QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&n)
-	if n != 1 {
-		t.Errorf("schema_migrations rows = %d, want 1", n)
+	if want := len(mustGlob(t, "migrations/*.sql")); n != want {
+		t.Errorf("schema_migrations rows = %d, want %d (each migration once)", n, want)
 	}
 	var mode string
 	s2.DB().QueryRow(`PRAGMA journal_mode`).Scan(&mode)
@@ -362,4 +363,13 @@ func TestConcurrentWritersAcrossHandles(t *testing.T) {
 	if ok.Load() != 1 || conflict.Load() != 19 {
 		t.Fatalf("updates: %d ok, %d conflict; want 1 and 19", ok.Load(), conflict.Load())
 	}
+}
+
+func mustGlob(t *testing.T, pattern string) []string {
+	t.Helper()
+	names, err := fs.Glob(migrationFS, pattern)
+	if err != nil || len(names) == 0 {
+		t.Fatalf("glob %s: %v %v", pattern, names, err)
+	}
+	return names
 }

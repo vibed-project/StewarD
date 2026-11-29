@@ -90,7 +90,8 @@ type Input struct {
 
 // New builds a grant from in. It always includes boundary (ADR-0007),
 // removes duplicates, puts categories in delivery order and keeps the
-// given scope order. expires_at must be after now.
+// given scope order. expires_at must be after now. Times are truncated to
+// milliseconds, the precision the store keeps.
 func New(in Input, id, ownerID, agentID string, now time.Time) (Grant, error) {
 	var problems []string
 	cats := []profile.Category{profile.CategoryBoundary}
@@ -126,7 +127,7 @@ func New(in Input, id, ownerID, agentID string, now time.Time) (Grant, error) {
 
 	var exp *time.Time
 	if in.ExpiresAt != nil {
-		t := in.ExpiresAt.UTC()
+		t := in.ExpiresAt.UTC().Truncate(time.Millisecond)
 		if !t.After(now) {
 			problems = append(problems, "expires_at must be in the future")
 		}
@@ -135,7 +136,7 @@ func New(in Input, id, ownerID, agentID string, now time.Time) (Grant, error) {
 	g := Grant{
 		ID: id, OwnerID: ownerID, AgentID: agentID,
 		Categories: cats, Scopes: scopes, IncludeRestricted: in.IncludeRestricted,
-		ExpiresAt: exp, CreatedAt: now.UTC(),
+		ExpiresAt: exp, CreatedAt: now.UTC().Truncate(time.Millisecond),
 	}
 	if len(problems) == 0 {
 		if err := g.Validate(); err != nil {

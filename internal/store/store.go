@@ -84,6 +84,8 @@ type Tx interface {
 	EntryWriter
 	LedgerReader
 	LedgerWriter
+	AccessReader
+	AccessWriter
 }
 
 // Store is a StewarD repository. Its own methods each run in their own

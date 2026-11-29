@@ -14,7 +14,7 @@ import (
 )
 
 func ev(agent, purpose string, refs ...ledger.EntryRef) ledger.Draft {
-	return ledger.Draft{OwnerID: "local", AgentID: agent, Client: agent, Purpose: purpose, Entries: refs}
+	return ledger.Draft{OwnerID: "local", AgentID: agent, Client: agent, Purpose: purpose, Entries: refs, Decision: ledger.DecisionDelivered}
 }
 
 func verifyStored(t *testing.T, s *Store, owner string) ledger.Result {

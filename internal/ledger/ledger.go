@@ -29,6 +29,26 @@ const TimeLayout = "2006-01-02T15:04:05.000Z"
 // MaxPurposeLen is the maximum length of a stated purpose, in characters.
 const MaxPurposeLen = 256
 
+// Decision is the outcome of a resolve (spec/access.md). M1 records have
+// none; they were all deliveries.
+type Decision string
+
+const (
+	DecisionDelivered Decision = "delivered"
+	DecisionPending   Decision = "pending"
+	DecisionDenied    Decision = "denied"
+)
+
+// Valid reports whether d is a known decision. The empty decision is
+// valid only on records written before M2.
+func (d Decision) Valid() bool {
+	switch d {
+	case DecisionDelivered, DecisionPending, DecisionDenied:
+		return true
+	}
+	return false
+}
+
 // EntryRef identifies one delivered entry version.
 type EntryRef struct {
 	ID      string `json:"id"`
@@ -47,6 +67,8 @@ type Draft struct {
 	Purpose          string
 	Entries          []EntryRef
 	GrantID          *string
+	Decision         Decision // required for new records
+	KeyID            string   // the client key used, if known
 }
 
 // Validate checks a draft before it is appended.
@@ -62,6 +84,11 @@ func (d Draft) Validate() error {
 		p = append(p, "purpose is required")
 	} else if n := utf8.RuneCountInString(d.Purpose); n > MaxPurposeLen {
 		p = append(p, fmt.Sprintf("purpose is %d characters, maximum is %d", n, MaxPurposeLen))
+	}
+	if !d.Decision.Valid() {
+		p = append(p, fmt.Sprintf("decision %q is not delivered, pending or denied", d.Decision))
+	} else if d.Decision != DecisionDelivered && (len(d.Entries) > 0 || d.GrantID != nil) {
+		p = append(p, "only a delivered record may list entries or a grant")
 	}
 	for i, r := range d.Entries {
 		if r.ID == "" || r.Version < 1 {
@@ -88,6 +115,8 @@ type Event struct {
 	Purpose          string     `json:"purpose"`
 	Entries          []EntryRef `json:"entries"`
 	GrantID          *string    `json:"grant_id"`
+	Decision         Decision   `json:"decision,omitempty"` // omitted on M1 records, so their hashes are unchanged
+	KeyID            string     `json:"key_id,omitempty"`
 	PrevHash         string     `json:"prev_hash"`
 	Hash             string     `json:"hash"`
 }
@@ -158,6 +187,8 @@ func Next(head *Event, d Draft, id string, ts time.Time) (Event, error) {
 		Purpose:          d.Purpose,
 		Entries:          append([]EntryRef{}, d.Entries...),
 		GrantID:          d.GrantID,
+		Decision:         d.Decision,
+		KeyID:            d.KeyID,
 		PrevHash:         GenesisHash,
 	}
 	if head != nil {
