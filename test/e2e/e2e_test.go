@@ -1,0 +1,363 @@
+//go:build e2e
+
+// Package e2e runs the M1 done criterion against the built stewardd binary:
+// two MCP clients, each a real stdio subprocess, receive their correctly
+// merged profiles, and the served API shows both reads with entries and
+// versions. Run with `make test-e2e`.
+package e2e
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+var bin string // path to the stewardd binary built in TestMain
+
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "steward-e2e-bin")
+	if err != nil {
+		panic(err)
+	}
+	bin = filepath.Join(dir, "stewardd")
+	build := exec.Command("go", "build", "-o", bin, "../../cmd/stewardd")
+	build.Stdout, build.Stderr = os.Stdout, os.Stderr
+	if err := build.Run(); err != nil {
+		fmt.Fprintln(os.Stderr, "building stewardd:", err)
+		os.Exit(1)
+	}
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
+}
+
+var urlRe = regexp.MustCompile(`url=(http://127\.0\.0\.1:\d+)`)
+
+// startServe runs `stewardd serve` and returns its base URL and a stop func
+// that interrupts it and asserts a clean exit.
+func startServe(t *testing.T, db string) (string, func()) {
+	t.Helper()
+	cmd := exec.Command(bin, "serve", "--db", db, "--addr", "127.0.0.1:0")
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	found := make(chan string, 1)
+	go func() {
+		sc := bufio.NewScanner(stderr)
+		sent := false
+		for sc.Scan() {
+			if m := urlRe.FindStringSubmatch(sc.Text()); m != nil && !sent {
+				found <- m[1]
+				sent = true
+			}
+		}
+	}()
+	var base string
+	select {
+	case base = <-found:
+	case <-time.After(15 * time.Second):
+		cmd.Process.Kill()
+		t.Fatal("stewardd serve did not report its URL")
+	}
+	stopped := false
+	stop := func() {
+		if stopped {
+			return
+		}
+		stopped = true
+		cmd.Process.Signal(syscall.SIGINT)
+		done := make(chan error, 1)
+		go func() { done <- cmd.Wait() }()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Errorf("serve exited with %v", err)
+			}
+		case <-time.After(10 * time.Second):
+			cmd.Process.Kill()
+			t.Error("serve did not stop on SIGINT")
+		}
+	}
+	t.Cleanup(stop)
+	return base, stop
+}
+
+// stdioClient launches `stewardd mcp` as a subprocess, like an MCP host does.
+func stdioClient(t *testing.T, ctx context.Context, db, agent, clientName string) *mcp.ClientSession {
+	t.Helper()
+	cmd := exec.Command(bin, "mcp", "--db", db, "--agent", agent)
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: clientName, Version: "1.0"}, nil).
+		Connect(ctx, &mcp.CommandTransport{Command: cmd}, nil)
+	if err != nil {
+		t.Fatalf("connect %s: %v", agent, err)
+	}
+	t.Cleanup(func() { cs.Close() })
+	return cs
+}
+
+type viewEntry struct {
+	ID       string                `json:"id"`
+	Version  int                   `json:"version"`
+	Scope    string                `json:"scope"`
+	Category string                `json:"category"`
+	Value    struct{ Text string } `json:"value"`
+	Shadowed []string              `json:"shadowed"`
+}
+
+type view struct {
+	AgentID          string      `json:"agent_id"`
+	IdentityVerified bool        `json:"identity_verified"`
+	AccessEventID    string      `json:"access_event_id"`
+	Entries          []viewEntry `json:"entries"`
+}
+
+func resolveVia(t *testing.T, ctx context.Context, cs *mcp.ClientSession, purpose string) view {
+	t.Helper()
+	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "resolve", Arguments: map[string]any{"purpose": purpose}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.IsError {
+		t.Fatalf("resolve error: %+v", res.Content)
+	}
+	b, _ := json.Marshal(res.StructuredContent)
+	var v view
+	if err := json.Unmarshal(b, &v); err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+func texts(v view) string {
+	var s []string
+	for _, e := range v.Entries {
+		s = append(s, e.Value.Text)
+	}
+	return strings.Join(s, " | ")
+}
+
+func doJSON(t *testing.T, method, url string, body, out any) int {
+	t.Helper()
+	var r io.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		r = bytes.NewReader(b)
+	}
+	req, _ := http.NewRequest(method, url, r)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if out != nil {
+		if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+			t.Fatalf("%s %s: %v", method, url, err)
+		}
+	}
+	return resp.StatusCode
+}
+
+type createdEntry struct {
+	ID      string `json:"id"`
+	Version int    `json:"version"`
+}
+
+func create(t *testing.T, base string, e map[string]any) createdEntry {
+	t.Helper()
+	var out createdEntry
+	if code := doJSON(t, "POST", base+"/v1/entries", e, &out); code != 201 {
+		t.Fatalf("create %v: %d", e, code)
+	}
+	return out
+}
+
+type event struct {
+	Seq              int    `json:"seq"`
+	AgentID          string `json:"agent_id"`
+	Client           string `json:"client"`
+	SessionID        string `json:"session_id"`
+	Purpose          string `json:"purpose"`
+	IdentityVerified bool   `json:"identity_verified"`
+	Entries          []struct {
+		ID      string `json:"id"`
+		Version int    `json:"version"`
+	} `json:"entries"`
+}
+
+func ledgerEvents(t *testing.T, base string) []event {
+	t.Helper()
+	var out struct{ Events []event }
+	if code := doJSON(t, "GET", base+"/v1/ledger", nil, &out); code != 200 {
+		t.Fatalf("ledger: %d", code)
+	}
+	return out.Events
+}
+
+func refsOf(e event) string {
+	var s []string
+	for _, r := range e.Entries {
+		s = append(s, fmt.Sprintf("%s@%d", r.ID, r.Version))
+	}
+	return strings.Join(s, ",")
+}
+
+func refsOfView(v view) string {
+	var s []string
+	for _, e := range v.Entries {
+		s = append(s, fmt.Sprintf("%s@%d", e.ID, e.Version))
+	}
+	return strings.Join(s, ",")
+}
+
+// TestM1DoneCriterion: "two different MCP clients receive their correctly
+// merged profile, and the UI shows both reads with entries and versions".
+func TestM1DoneCriterion(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	db := filepath.Join(t.TempDir(), "steward.db")
+	base, stopServe := startServe(t, db)
+
+	// The user writes their profile through the API the UI uses.
+	push := create(t, base, map[string]any{"scope": "user", "category": "boundary", "key": "git.push_main",
+		"value": map[string]any{"text": "Never push to main."}})
+	style := create(t, base, map[string]any{"scope": "user", "category": "style", "key": "length",
+		"value": map[string]any{"text": "Short answers."}})
+	codexStyle := create(t, base, map[string]any{"scope": "agent:codex", "category": "style", "key": "length",
+		"value": map[string]any{"text": "Detailed reviews."}})
+	create(t, base, map[string]any{"scope": "agent:codex", "category": "boundary", "key": "git.push_main",
+		"value": map[string]any{"text": "Never force-push."}})
+	create(t, base, map[string]any{"scope": "agent:claude-code", "category": "preference",
+		"value": map[string]any{"text": "Prefers Go."}})
+	create(t, base, map[string]any{"scope": "user", "category": "context", "key": "employer", "sensitivity": "restricted",
+		"value": map[string]any{"text": "SECRET employer"}})
+
+	// Two different MCP clients, each a separate stdio process, as hosts launch them.
+	claude := stdioClient(t, ctx, db, "claude-code", "Claude Code")
+	codex := stdioClient(t, ctx, db, "codex", "codex-cli")
+
+	cv := resolveVia(t, ctx, claude, "write release notes")
+	xv := resolveVia(t, ctx, codex, "review PR 42")
+
+	if got, want := texts(cv), "Never push to main. | Short answers. | Prefers Go."; got != want {
+		t.Errorf("claude-code view:\n got %s\nwant %s", got, want)
+	}
+	// Codex: user boundary kept alongside its own same-key boundary;
+	// its style overrides the user's and lists it as shadowed.
+	if got, want := texts(xv), "Never push to main. | Never force-push. | Detailed reviews."; got != want {
+		t.Errorf("codex view:\n got %s\nwant %s", got, want)
+	}
+	for _, e := range xv.Entries {
+		if e.ID == codexStyle.ID && (len(e.Shadowed) != 1 || e.Shadowed[0] != style.ID) {
+			t.Errorf("codex style shadowed = %v, want [%s]", e.Shadowed, style.ID)
+		}
+	}
+	for _, v := range []view{cv, xv} {
+		if strings.Contains(texts(v), "SECRET") {
+			t.Errorf("%s received a restricted entry", v.AgentID)
+		}
+		if v.IdentityVerified {
+			t.Errorf("%s marked verified in M1", v.AgentID)
+		}
+	}
+
+	// The resource is a recorded read too.
+	rr, err := codex.ReadResource(ctx, &mcp.ReadResourceParams{URI: "steward://profile/resolved"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rv view
+	if err := json.Unmarshal([]byte(rr.Contents[0].Text), &rv); err != nil || texts(rv) != texts(xv) {
+		t.Errorf("resource view = %s (%v)", texts(rv), err)
+	}
+
+	// The served API (what the UI shows) has every read with entries and versions.
+	evs := ledgerEvents(t, base)
+	if len(evs) != 3 {
+		t.Fatalf("ledger has %d events, want 3", len(evs))
+	}
+	checks := []struct {
+		agent, client, purpose string
+		v                      view
+	}{
+		{"claude-code", "Claude Code", "write release notes", cv},
+		{"codex", "codex-cli", "review PR 42", xv},
+		{"codex", "codex-cli", "resource:read", rv},
+	}
+	for i, c := range checks {
+		e := evs[i]
+		if e.AgentID != c.agent || e.Client != c.client || e.Purpose != c.purpose || e.IdentityVerified {
+			t.Errorf("event %d = %+v", i+1, e)
+		}
+		if refsOf(e) != refsOfView(c.v) {
+			t.Errorf("event %d entries %s, view delivered %s", i+1, refsOf(e), refsOfView(c.v))
+		}
+	}
+	if evs[0].SessionID == evs[1].SessionID || evs[1].SessionID != evs[2].SessionID {
+		t.Errorf("session ids: %q %q %q (want two processes, codex's reads in one session)", evs[0].SessionID, evs[1].SessionID, evs[2].SessionID)
+	}
+
+	var agents struct {
+		Agents []struct {
+			AgentID string `json:"agent_id"`
+			Reads   int    `json:"reads"`
+		}
+	}
+	doJSON(t, "GET", base+"/v1/agents", nil, &agents)
+	if len(agents.Agents) != 2 {
+		t.Errorf("agents = %+v", agents.Agents)
+	}
+
+	// An edit is visible to the next read and recorded as a new version.
+	upd := map[string]any{"scope": "user", "category": "boundary", "key": "git.push_main",
+		"value": map[string]any{"text": "Never push to main or release/*."}, "version": push.Version}
+	if code := doJSON(t, "PUT", base+"/v1/entries/"+push.ID, upd, nil); code != 200 {
+		t.Fatalf("update: %d", code)
+	}
+	cv2 := resolveVia(t, ctx, claude, "second task")
+	if !strings.Contains(texts(cv2), "release/*") {
+		t.Errorf("edit not visible: %s", texts(cv2))
+	}
+	evs = ledgerEvents(t, base)
+	if refsOf(evs[0]) == refsOf(evs[3]) || !strings.Contains(refsOf(evs[3]), push.ID+"@2") || !strings.Contains(refsOf(evs[0]), push.ID+"@1") {
+		t.Errorf("versions not recorded: first %s, last %s", refsOf(evs[0]), refsOf(evs[3]))
+	}
+	// The content each read delivered is still retrievable by version.
+	var old struct {
+		Value struct{ Text string } `json:"value"`
+	}
+	doJSON(t, "GET", fmt.Sprintf("%s/v1/entries/%s/versions/1", base, push.ID), nil, &old)
+	if old.Value.Text != "Never push to main." {
+		t.Errorf("version 1 text = %q", old.Value.Text)
+	}
+
+	// The chain verifies from the CLI too, while serve is still running.
+	out, err := exec.Command(bin, "ledger", "verify", "--db", db).CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "OK: 4 records verified.") {
+		t.Errorf("ledger verify: %v\n%s", err, out)
+	}
+
+	claude.Close()
+	codex.Close()
+	stopServe()
+}

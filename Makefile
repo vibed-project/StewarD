@@ -44,3 +44,8 @@ web:
 
 web-check:
 	cd web && npm run typecheck
+
+# End-to-end: builds stewardd and drives it with real stdio MCP subprocesses.
+.PHONY: test-e2e
+test-e2e:
+	$(GO) test -tags e2e -count=1 -v ./test/e2e/

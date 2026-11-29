@@ -40,6 +40,8 @@ return "not implemented".
   `make web-check`. Never branch on `Response.statusText`.
 - Merge rules and boundary handling: table-driven tests, always.
 - Ledger changes: tests for chain integrity and tamper detection.
+- `make test-e2e` builds `stewardd` and drives it with real stdio MCP
+  subprocesses (the M1 done criterion); run it before calling a change done.
 - Every API change (MCP, REST, schema) updates `/spec` in the same commit.
 - Self-reported agent names are displayed, never used for authorization.
 - No telemetry, no outbound network calls.
