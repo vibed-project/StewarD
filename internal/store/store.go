@@ -1,0 +1,68 @@
+// Package store defines the repository interfaces StewarD's services use.
+// Drivers live in subpackages (sqlite now, postgres in M4); nothing above
+// this package imports a driver (ADR-0001).
+package store
+
+import (
+	"context"
+	"errors"
+
+	"github.com/vibed-project/StewarD/internal/profile"
+)
+
+var (
+	// ErrNotFound: the entry does not exist for this owner, or is deleted
+	// and the operation needs a live entry.
+	ErrNotFound = errors.New("not found")
+	// ErrConflict: the expected version does not match the stored version.
+	ErrConflict = errors.New("version conflict")
+	// ErrDuplicateKey: a live entry with the same owner, scope, category
+	// and key already exists (spec/merge-rules.md).
+	ErrDuplicateKey = errors.New("duplicate merge key at this scope")
+)
+
+// ListOptions filters ListEntries.
+type ListOptions struct {
+	IncludeDeleted bool
+}
+
+// EntryReader reads profile entries.
+type EntryReader interface {
+	// ListEntries returns the owner's entries ordered by id.
+	ListEntries(ctx context.Context, ownerID string, opts ListOptions) ([]profile.Entry, error)
+	// GetEntry returns the current state of an entry, including a
+	// soft-deleted one (DeletedAt set).
+	GetEntry(ctx context.Context, ownerID, id string) (profile.Entry, error)
+	// GetEntryVersion returns the entry as it was at the given version.
+	GetEntryVersion(ctx context.Context, ownerID, id string, version int) (profile.Entry, error)
+}
+
+// EntryWriter changes profile entries. Every change increments the version
+// and records the new version in the entry's history.
+type EntryWriter interface {
+	// CreateEntry validates the content fields of e (scope, category, key,
+	// value, schema, sensitivity, source) and stores it as version 1. The
+	// store assigns id, owner, version and timestamps.
+	CreateEntry(ctx context.Context, ownerID string, e profile.Entry) (profile.Entry, error)
+	// UpdateEntry replaces the content fields of a live entry if its
+	// current version is expectedVersion. Source (provenance) is kept.
+	UpdateEntry(ctx context.Context, ownerID, id string, expectedVersion int, e profile.Entry) (profile.Entry, error)
+	// DeleteEntry soft-deletes a live entry if its current version is
+	// expectedVersion. The deletion is a new version.
+	DeleteEntry(ctx context.Context, ownerID, id string, expectedVersion int) (profile.Entry, error)
+}
+
+// Tx is the set of operations available inside a transaction.
+type Tx interface {
+	EntryReader
+	EntryWriter
+}
+
+// Store is a StewarD repository. Its own methods each run in their own
+// transaction; InTx groups several operations atomically.
+type Store interface {
+	Tx
+	// InTx runs fn in one write transaction. fn's error rolls it back.
+	InTx(ctx context.Context, fn func(Tx) error) error
+	Close() error
+}

@@ -16,7 +16,9 @@ must remove entry content but keep ledger records.
   access event without the `hash` field, serialized with RFC 8785 JSON
   Canonicalization Scheme. Hashes are stored and exported as lowercase hex.
 - **Content:** events hold entry ids and versions only, never values. Hard
-  delete therefore leaves no profile content in the ledger.
+  delete therefore leaves no profile content in the ledger. The store
+  keeps every entry version (`entry_versions`) so the UI can show what a
+  recorded `{id, version}` said; hard delete (M5) must remove those rows too.
 - **Atomicity:** a resolve reads the entries and appends its event in one
   transaction. In SQLite that is `BEGIN IMMEDIATE` (WAL mode, busy
   timeout), so several stdio processes serialize on the write lock and
