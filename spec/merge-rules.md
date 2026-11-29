@@ -47,6 +47,7 @@ ascending, then key, then id.
   "workspace_id": "kontor",
   "identity_verified": false,
   "access_event_id": "01J...",
+  "resolved_at": "2026-11-29T09:30:00.123Z",
   "entries": [
     {
       "id": "01J...", "version": 3, "scope": "user", "category": "boundary",
@@ -56,6 +57,12 @@ ascending, then key, then id.
   ]
 }
 ```
+
+`workspace_id` is omitted when the caller has none. `resolved_at` and
+`access_event_id` are the `ts` and `id` of the access event written for
+this resolve; the event's `entries` list exactly the `{id, version}` pairs
+of the view, in the same order. Entry `key` is omitted when empty;
+`shadowed` is always an array.
 
 ## Test matrix (must be covered by table-driven tests)
 
