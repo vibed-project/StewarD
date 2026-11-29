@@ -2,7 +2,8 @@
 
 Read [README.md](README.md), then [docs/adr/](docs/adr/) and [spec/](spec/).
 User-facing docs: [docs/connecting-clients.md](docs/connecting-clients.md),
-[docs/ledger.md](docs/ledger.md).
+[docs/ledger.md](docs/ledger.md),
+[docs/security-model.md](docs/security-model.md).
 ADRs and spec are normative: if code and spec disagree, the code is wrong
 or the spec must be changed in the same commit.
 
@@ -39,16 +40,12 @@ or the spec must be changed in the same commit.
 | `internal/webui` | Embedded UI (built from `web/`) |
 | `test/e2e` | End-to-end test against the built binary |
 
-## Current milestone: M2 (consent and identity)
+## Current milestone: M2 done; M3 not started
 
-M1 is done (entries, merge engine, SQLite store, ledger, MCP `resolve`
-and resource, REST, minimal UI). M2 adds, per ADR-0006/0007/0008 and
-[spec/access.md](spec/access.md): client keys (minted on first stdio
-connect, issued for HTTP), grants with the boundary and public rules,
-the resolve decision (`delivered`/`pending`/`denied`) in the ledger,
-`request_access`, the admin token for `/v1` and the UI, and
-`stewardd agents` CLI commands. Done when a new agent gets nothing until
-the user approves it, and revoking stops the next resolve.
+M1 (local MVP) and M2 (consent and identity: client keys, grants, the
+delivered/pending/denied decision, `request_access`, admin token, Agents
+UI, `stewardd agents`) are complete. M3 (proposals and typed contracts)
+starts with a plan and ADRs approved by the maintainer.
 
 Out of scope until the milestone moves: proposals, JSON Schema
 validation, `check_outcome`, Postgres, OIDC, org/team editing, Helm,
@@ -65,8 +62,10 @@ implemented".
   `make web-check`. Never branch on `Response.statusText`.
 - Merge rules and boundary handling: table-driven tests, always.
 - Ledger changes: tests for chain integrity and tamper detection.
-- `make test-e2e` builds `stewardd` and drives it with real stdio MCP
-  subprocesses (the M1 done criterion); run it before calling a change done.
+- `make test-e2e` builds `stewardd` and drives it with real stdio and
+  HTTP MCP clients (the M1 and M2 done criteria); run it before calling
+  a change done. It sets XDG_CONFIG_HOME so key files never touch the
+  real user's configuration.
 - Every API change (MCP, REST, schema) updates `/spec` in the same commit.
 - Self-reported agent names are displayed, never used for authorization;
   authorization uses the client key and the active grant only.

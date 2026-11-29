@@ -1,36 +1,34 @@
 # Changelog
 
-## Unreleased — M2 (consent and identity), in progress
+## Unreleased — M2 (consent and identity)
 
-- ADR-0006/0007/0008 and spec/access.md: client keys, grants, the
-  delivered/pending/denied decision, access requests, admin token.
-- Grant model and grant filter; merge can include restricted entries
-  when a grant allows them.
-- Store: client keys, immutable grants, access requests; ledger records
-  gain `decision` and `key_id` (M1 records verify unchanged).
-- Client key minting, private key files and key checks.
-- Resolve enforces keys and grants: decision delivered/pending/denied
-  in the view (`access`) and the ledger; stdio `stewardd mcp` creates a
-  key file on first run and registers it as pending (`--key-file`);
-  HTTP clients authenticate with `Authorization: Bearer`.
-- MCP tool `request_access(categories, reason)`: records an access
-  request for the user to decide; grants nothing.
-- REST admin API: every `/v1` route needs the admin token (`serve`
-  creates `admin.token`, 0600, next to the database; `POST /v1/session`
-  exchanges it for the UI cookie). New routes to issue keys for HTTP
-  clients, approve and revoke keys and agents, set and revoke grants,
-  and approve or reject access requests; `/v1/agents` now reports keys,
-  status, active grant, open request, reads and attempts.
-- Web UI: login through a `#login=<token>` link (the token is exchanged
-  for the cookie and removed from the address bar) or by pasting the
-  token; an Agents page with new clients waiting for approval (key
-  fingerprint to compare), a grant editor (boundaries fixed), access
-  requests, grants, keys, revoking, and issuing keys for HTTP clients;
-  the ledger shows each read's decision, key and grant.
-- CLI: `stewardd ui` prints the login link (`--open` opens it);
-  `stewardd agents list|approve|add|revoke`. `approve` and `add` refuse
-  without a terminal and need the fingerprint or agent id typed in;
-  revoking works anywhere.
+A new agent gets nothing until you approve it, and revoking stops its
+next read. ADR-0006/0007/0008, spec/access.md, docs/security-model.md.
+
+- **Client keys.** `stewardd mcp` creates a key file on first start
+  (`--key-file` to choose it) and registers the key as waiting; HTTP
+  clients use a key you issue, sent as `Authorization: Bearer`. Only
+  key hashes are stored; you compare a short fingerprint to approve.
+- **Grants.** One per agent: categories, scopes, restricted entries and
+  expiry. Boundaries are always delivered to approved agents; public
+  entries go to approved agents regardless of category; unapproved
+  agents get nothing. Grants are immutable; changing one replaces it.
+- **Decisions in every read.** `resolve` and the resource return
+  `access.decision` (`delivered`, `pending` or `denied`) and a message
+  saying what the user has to do; the ledger records the decision, key
+  and grant for every read, refused ones included. M1 records verify
+  unchanged.
+- **`request_access(categories, reason)`** MCP tool: the agent asks, you
+  decide; it grants nothing by itself.
+- **Admin token.** The REST API needs it; `stewardd ui` prints a link
+  that logs the UI in. New REST routes for agents, keys, grants and
+  access requests.
+- **UI.** Login, an Agents page (approvals with fingerprints, grant
+  editor, requests, revoking, HTTP keys) and decisions in the ledger.
+- **CLI.** `stewardd ui`, `stewardd agents list|approve|add|revoke`;
+  approving needs you at a terminal.
+- Writes within one process are queued, so a revocation is never starved
+  by concurrent reads.
 
 ## Unreleased — M1 (local MVP)
 

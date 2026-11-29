@@ -7,9 +7,12 @@ reasoning in [ADR-0004](adr/ADR-0004-ledger-hash-chain.md).
 
 ## What a record contains
 
-Agent id, whether its identity was verified (never, in M1), client name,
-session, workspace, purpose, time, and the `{id, version}` of every entry
-delivered. Records never contain entry text. The UI looks up what a
+Agent id, whether its identity was verified (an approved client key),
+the decision (`delivered`, `pending` or `denied`), the client key and
+grant used, client name, session, workspace, purpose, time, and the
+`{id, version}` of every entry delivered. Refused reads are recorded too.
+Records never contain entry text. Records written before M2 have no
+decision or key and still verify. The UI looks up what a
 version said in the entry history.
 
 ## Verifying

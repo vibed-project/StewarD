@@ -7,13 +7,9 @@ this context asks StewarD for it, and StewarD records each read in an
 append-only, hash-chained ledger, so you can always see which agent read
 what, when, and for what purpose.
 
-> **Status: pre-alpha.** M1 (local MVP) is complete: single user, single
-> machine, self-reported agent identity; see [Limits of M1](#limits-of-m1).
-> M2 (client keys, grants, consent) is being built on `main`. Resolve
-> already enforces it: a new client gets nothing until it is approved.
-> Approving works in the UI (`stewardd ui` prints the login link), the
-> REST API and `stewardd agents`. The README and client guide are
-> updated for M2 in the next commit.
+> **Status: pre-alpha.** M1 (local MVP) and M2 (consent and identity)
+> are complete: single user, single machine, per-client keys you approve,
+> grants per agent. See [Limits](#limits).
 
 ## What it is, and what it is not
 
@@ -34,9 +30,10 @@ StewarD works on its own with any MCP client.
 make build                      # builds bin/stewardd (needs podman; no host Go)
 cp bin/stewardd ~/.local/bin/   # or anywhere on your PATH
 stewardd serve                  # UI, REST API and MCP on http://127.0.0.1:7474
+stewardd ui                     # in another terminal: prints the link that logs you in
 ```
 
-Open <http://127.0.0.1:7474>, add a few entries, for example:
+Open the link `stewardd ui` printed, and add a few entries, for example:
 
 | Category | Applies to | Text |
 |---|---|---|
@@ -52,9 +49,14 @@ The short version for Claude Code:
 claude mcp add steward -- stewardd mcp --agent claude-code
 ```
 
-Each agent calls the `resolve` tool with a purpose and receives the
-entries that apply to it. The **Who read what** tab shows every read,
-with the exact entry versions delivered.
+**A new agent gets nothing until you approve it.** On its first start
+the client creates its own key and tells you its fingerprint (in its
+StewarD answer). Open the **Agents** tab, check that the fingerprint
+matches, and approve it, choosing what it may read. From then on the
+agent calls `resolve` with a purpose and receives the entries you
+granted. The **Who read what** tab shows every read, including refused
+ones, with the exact entry versions delivered. Revoking an agent or its
+grant takes effect on its very next read.
 
 ## How entries merge
 
@@ -62,13 +64,30 @@ Scopes, weakest to strongest: `org` → `team` → `user` → `workspace:<id>`
 → `agent:<id>`. For entries with the same category and key, the stronger
 scope wins. **Boundaries never get overridden**: a stronger scope can add
 boundaries but never remove a weaker one. Entries without a key never
-collide. `restricted` entries are never delivered in M1. The full rules
-are in [spec/merge-rules.md](spec/merge-rules.md).
+collide. The full rules are in [spec/merge-rules.md](spec/merge-rules.md).
+
+## Grants
+
+Each approved agent has one grant: which categories it may read, from
+which scopes, whether it also gets entries you marked `restricted`, and
+optionally until when. Two rules always hold:
+
+- **Boundaries are always delivered** to an approved agent, so it knows
+  your hard constraints.
+- **Entries marked `public`** go to every approved agent, whatever
+  categories its grant lists. Agents you have not approved get nothing,
+  not even public entries.
+
+Agents can ask for more with the `request_access` tool; the request
+waits in the Agents tab until you allow or decline it. Details:
+[spec/access.md](spec/access.md), [ADR-0007](docs/adr/ADR-0007-grants-and-consent.md).
 
 ## The ledger
 
 Every read (tool call or resource read) appends one record: agent, client,
-session, purpose, time and the `{id, version}` of every entry delivered.
+session, purpose, time, the decision (`delivered`, `pending` or
+`denied`), the client key and grant used, and the `{id, version}` of
+every entry delivered.
 Records form a SHA-256 hash chain, so changing, removing or reordering
 records is detectable:
 
@@ -83,28 +102,38 @@ removal of the newest records is detectable too.
 
 ```
 stewardd serve  [--db PATH] [--addr 127.0.0.1:7474]
-stewardd mcp    --agent ID [--workspace ID] [--db PATH]
+stewardd ui     [--db PATH] [--addr 127.0.0.1:7474] [--open]
+stewardd mcp    --agent ID [--workspace ID] [--key-file PATH] [--db PATH]
+stewardd agents list [--json]
+stewardd agents approve AGENT          # asks you to type the fingerprint
+stewardd agents add AGENT              # key for an HTTP client, shown once
+stewardd agents revoke AGENT [--key FINGERPRINT]
 stewardd ledger verify [--db PATH] [--head-seq N --head-hash HEX] [--json]
 stewardd version
 ```
 
 The database defaults to `~/Library/Application Support/steward/steward.db`
 on macOS and `$XDG_DATA_HOME/steward/steward.db` (or
-`~/.local/share/steward/steward.db`) elsewhere. It is created readable by
-you only.
+`~/.local/share/steward/steward.db`) elsewhere. The admin token for the
+UI and REST API (`admin.token`) sits next to it; client keys are in
+`~/Library/Application Support/steward/keys/` (macOS) or
+`$XDG_CONFIG_HOME/steward/keys/`. All of them are readable by you only.
 
-## Limits of M1
+## Limits
 
-- **Agent identity is self-reported.** The agent id comes from the
-  client's configuration (`--agent`) or a header. The ledger records it
-  as unverified, and nothing grants access based on it. Verified client
-  keys and per-agent consent arrive in M2.
-- **No grants yet.** Any connected agent receives all non-restricted
-  entries for its scopes. Restricted entries are never delivered.
-- **Local only.** `serve` listens on loopback only and has no login; it
-  rejects requests from web pages (cross-origin and DNS-rebinding
-  checks). Any process running as you can use it, just as it could read
-  the database file.
+- **Local mode trusts your user account.** Keys, grants and the admin
+  token stop new clients from reading silently, stop a second client
+  from borrowing an approved agent's name, and stop agents from approving
+  themselves through the API or the CLI. They do not stop code running
+  as you that reads the key files, the token or the database directly.
+  Separate OS users, or the shared service (M4), give real separation.
+  See [docs/security-model.md](docs/security-model.md).
+- **One key file per agent name by default.** Two installs started with
+  the same `--agent` share a key unless you give each its own
+  `--key-file`.
+- **Loopback only.** `serve` listens on loopback, needs the admin token
+  for `/v1`, and rejects requests from web pages (cross-origin and
+  DNS-rebinding checks).
 - **Free text only.** Typed expectations and boundaries, proposals from
   agents, export and delete come in later milestones.
 
