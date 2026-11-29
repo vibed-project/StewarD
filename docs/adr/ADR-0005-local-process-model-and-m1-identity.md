@@ -1,7 +1,8 @@
 # ADR-0005: Local process model and M1 agent identity
 
 ## Status
-Accepted (2026-11-29). The identity part is superseded by M2 client keys.
+Accepted (2026-11-29). The identity part is superseded by
+[ADR-0006](ADR-0006-local-client-keys.md) (M2 client keys).
 
 ## Context
 In local mode most MCP clients launch their server over stdio, one process

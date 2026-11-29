@@ -4,14 +4,18 @@ Normative source: [ADR-0003](../docs/adr/ADR-0003-merge-and-boundary-rule.md).
 
 ## Input
 
-- The owner's non-deleted entries.
+- The owner's non-deleted entries that pass the caller's grant filter
+  ([access.md](access.md), M2). The filter runs before merge, so an
+  entry the agent may not see never shadows one it may. Only a
+  `delivered` decision merges anything.
 - The caller: `agent_id` (required) and `workspace_id` (optional).
 
 ## Candidate set
 
 An entry is a candidate when its scope is `org`, `team`, `user`,
 `workspace:<caller workspace>` or `agent:<caller agent>`, it is not
-deleted, and its sensitivity is not `restricted`.
+deleted, and it passed the grant filter (which decides about
+`restricted` entries; M1 excluded them always).
 
 ## Rank
 
@@ -45,9 +49,10 @@ ascending, then key, then id.
   "owner_id": "local",
   "agent_id": "claude-code",
   "workspace_id": "kontor",
-  "identity_verified": false,
+  "identity_verified": true,
   "access_event_id": "01J...",
   "resolved_at": "2026-11-29T09:30:00.123Z",
+  "access": {"decision": "delivered", "grant_id": "01J...", "key_fingerprint": "a1b2c3d4e5f60718", "message": "..."},
   "entries": [
     {
       "id": "01J...", "version": 3, "scope": "user", "category": "boundary",
@@ -61,7 +66,7 @@ ascending, then key, then id.
 `workspace_id` is omitted when the caller has none. `resolved_at` and
 `access_event_id` are the `ts` and `id` of the access event written for
 this resolve; the event's `entries` list exactly the `{id, version}` pairs
-of the view, in the same order. Entry `key` is omitted when empty;
+of the view, in the same order. `access` is described in [mcp.md](mcp.md). Entry `key` is omitted when empty;
 `shadowed` is always an array.
 
 ## Test matrix (must be covered by table-driven tests)
@@ -76,6 +81,7 @@ of the view, in the same order. Entry `key` is omitted when empty;
 8. Agent-scope non-boundary entry with a boundary's key does not shadow
    the boundary (different category).
 9. Deleted entries are excluded and do not shadow.
-10. Restricted entries are excluded and do not shadow.
+10. Entries removed by the grant filter (including restricted entries
+    without `include_restricted`) are excluded and do not shadow.
 11. All five levels present: correct winner and shadowed list.
 12. Output order is deterministic regardless of input order.

@@ -28,6 +28,9 @@ than another.
 5. **Excluded from every resolve:** soft-deleted entries; entries with
    `sensitivity = restricted` (M1 never delivers them; M2 makes them
    grantable).
+   *Amended by [ADR-0007](ADR-0007-grants-and-consent.md):* from M2 the
+   grant filter runs before merge and decides which entries, including
+   restricted ones, are candidates.
 6. **Ordering of the result:** by category in the order `boundary, style,
    preference, expectation, context`, then scope weakest to strongest,
    then key, then id. The order is deterministic so that identical inputs

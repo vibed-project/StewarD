@@ -16,7 +16,10 @@ or the spec must be changed in the same commit.
 | Resolve | Merging the entries an agent may see into one view, and recording it. |
 | Access event | One ledger record of a resolve. |
 | Ledger | Append-only, per-owner hash chain of access events. |
-| Grant | Permission for an agent to read categories in scopes (M2). |
+| Client key | An agent's credential; `pending`, `approved` or `revoked` (ADR-0006). |
+| Grant | Permission for an agent to read categories in scopes; immutable (ADR-0007). |
+| Decision | A resolve's outcome: `delivered`, `pending` or `denied`. |
+| Access request | An agent asking for more categories; only the user turns it into a grant. |
 | Proposal | An agent-suggested entry awaiting the user's decision (M3). |
 
 ## Package map
@@ -34,19 +37,22 @@ or the spec must be changed in the same commit.
 | `internal/webui` | Embedded UI (built from `web/`) |
 | `test/e2e` | End-to-end test against the built binary |
 
-## Current milestone: M1 (local MVP)
+## Current milestone: M2 (consent and identity)
 
-In scope: entries with categories and user/workspace/agent scopes; the merge
-engine (all five scope levels, boundary rule); SQLite store; the ledger with
-hash chain and `stewardd ledger verify`; MCP `resolve` tool and
-`steward://profile/resolved` resource over stdio and streamable HTTP; REST
-entries CRUD and `GET /v1/ledger`; a minimal web UI (edit entries, view ledger).
+M1 is done (entries, merge engine, SQLite store, ledger, MCP `resolve`
+and resource, REST, minimal UI). M2 adds, per ADR-0006/0007/0008 and
+[spec/access.md](spec/access.md): client keys (minted on first stdio
+connect, issued for HTTP), grants with the boundary and public rules,
+the resolve decision (`delivered`/`pending`/`denied`) in the ledger,
+`request_access`, the admin token for `/v1` and the UI, and
+`stewardd agents` CLI commands. Done when a new agent gets nothing until
+the user approves it, and revoking stops the next resolve.
 
-Out of scope until the milestone moves: grants and consent, client keys,
-proposals, JSON Schema validation, `check_outcome`, `request_access`,
-Postgres, OIDC, org/team editing, Helm, export/delete, family adapters,
-HCP mapping beyond a stub. Do not add placeholder packages or tools that
-return "not implemented".
+Out of scope until the milestone moves: proposals, JSON Schema
+validation, `check_outcome`, Postgres, OIDC, org/team editing, Helm,
+export/delete, family adapters, encryption at rest, HCP mapping beyond a
+stub. Do not add placeholder packages or tools that return "not
+implemented".
 
 ## Rules
 
@@ -60,7 +66,8 @@ return "not implemented".
 - `make test-e2e` builds `stewardd` and drives it with real stdio MCP
   subprocesses (the M1 done criterion); run it before calling a change done.
 - Every API change (MCP, REST, schema) updates `/spec` in the same commit.
-- Self-reported agent names are displayed, never used for authorization.
+- Self-reported agent names are displayed, never used for authorization;
+  authorization uses the client key and the active grant only.
 - No telemetry, no outbound network calls.
 - Small commits, conventional commit titles (`feat(ledger): ...`).
 - This repo is local-only until the maintainer says otherwise: do not create

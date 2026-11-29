@@ -1,11 +1,16 @@
 openapi: 3.1.0
 info:
   title: StewarD REST API
-  version: 0.1.0-m1
+  version: 0.2.0-m2
   description: |
-    REST API for the StewarD web UI and admin tools (M1, local mode).
+    REST API for the StewarD web UI and admin tools (local mode).
 
-    **Access (M1).** No authentication. The API is served on loopback only.
+    **Authentication (M2, ADR-0008).** Every `/v1` route except
+    `POST /v1/session` needs the admin token, sent as
+    `Authorization: Bearer stwa_...` or in the `steward_admin` cookie.
+    Without it the response is 401 `unauthorized`. See access.md.
+
+    **Transport.** The API is served on loopback only.
     Requests must address a loopback host (`localhost`, `127.0.0.1`, `[::1]`),
     otherwise 403 `forbidden_host` (DNS-rebinding defence). Cross-origin
     browser requests with non-safe methods are rejected with 403 (CSRF
@@ -17,9 +22,43 @@ info:
     changed or deleted (400 `scope_not_editable`). `source` is always `user`.
     Updates and deletes name the version they replace (optimistic
     concurrency); a stale version gives 409 `version_conflict`.
+
+    **Agents, keys, grants, requests (M2, ADR-0006/0007).** Grants are
+    immutable: creating a grant for an agent revokes its active grant in
+    the same transaction. Key and request transitions that are not
+    allowed give 409 `invalid_state`.
+security:
+  - adminBearer: []
+  - adminCookie: []
 servers:
   - url: http://127.0.0.1:7474
 paths:
+  /v1/session:
+    post:
+      summary: Exchange the admin token for the UI cookie
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [token]
+              properties:
+                token: { type: string }
+      responses:
+        "204":
+          description: Cookie set
+          headers:
+            Set-Cookie: { schema: { type: string }, description: "steward_admin=...; HttpOnly; SameSite=Strict; Path=/" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Clear the UI cookie
+      responses:
+        "204": { description: Cookie cleared }
+        "401": { $ref: "#/components/responses/Error" }
   /v1/entries:
     get:
       summary: List profile entries
@@ -167,8 +206,11 @@ paths:
         "400": { $ref: "#/components/responses/Error" }
   /v1/agents:
     get:
-      summary: Agents seen in the ledger, most recently seen first
-      description: Agent ids are self-reported in M1 and are never used for authorization.
+      summary: Agents, most recently seen first
+      description: |
+        Agents with a registered key, plus agent ids seen only in the
+        ledger (status `unknown`, for example M1 reads or denied reads
+        without a key).
       responses:
         "200":
           description: Agents
@@ -178,20 +220,253 @@ paths:
                 type: object
                 required: [agents]
                 properties:
-                  agents:
-                    type: array
-                    items:
-                      type: object
-                      required: [agent_id, clients, reads, first_seen, last_seen, identity_verified]
-                      properties:
-                        agent_id: { type: string }
-                        clients: { type: array, items: { type: string } }
-                        reads: { type: integer }
-                        first_seen: { type: string, format: date-time }
-                        last_seen: { type: string, format: date-time }
-                        identity_verified: { type: boolean, description: True only if every read was verified }
+                  agents: { type: array, items: { $ref: "#/components/schemas/Agent" } }
+    post:
+      summary: Issue an approved key for an HTTP client (shown once)
+      description: Creates the agent if needed, an approved key and, if the agent has no active grant, the default grant.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [agent_id]
+              properties:
+                agent_id: { type: string }
+      responses:
+        "201":
+          description: The key. It is not retrievable again.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [key, client_key]
+                properties:
+                  key: { type: string, description: "stwd_..." }
+                  client_key: { $ref: "#/components/schemas/ClientKey" }
+        "400": { $ref: "#/components/responses/Error" }
+  /v1/agents/{agent_id}/revoke:
+    parameters:
+      - { name: agent_id, in: path, required: true, schema: { type: string } }
+    post:
+      summary: Revoke all of the agent's keys and its active grant
+      responses:
+        "200":
+          description: The agent after revocation
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Agent" }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/keys/{id}/approve:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      summary: Approve a pending key
+      description: Also creates a grant — the one given, or the default grant if the agent has no active grant and none is given.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                grant: { $ref: "#/components/schemas/GrantInput" }
+      responses:
+        "200":
+          description: Approved
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [client_key]
+                properties:
+                  client_key: { $ref: "#/components/schemas/ClientKey" }
+                  grant: { $ref: "#/components/schemas/Grant" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /v1/keys/{id}/revoke:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      summary: Revoke a key (final)
+      responses:
+        "200":
+          description: Revoked
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ClientKey" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /v1/grants:
+    get:
+      summary: List grants, newest first
+      parameters:
+        - { name: agent, in: query, schema: { type: string } }
+        - { name: include_inactive, in: query, schema: { type: boolean, default: false } }
+      responses:
+        "200":
+          description: Grants
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [grants]
+                properties:
+                  grants: { type: array, items: { $ref: "#/components/schemas/Grant" } }
+    post:
+      summary: Create a grant (replaces the agent's active grant)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/GrantInput"
+                - type: object
+                  required: [agent_id]
+                  properties:
+                    agent_id: { type: string }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Grant" }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/grants/{id}/revoke:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      summary: Revoke a grant
+      responses:
+        "200":
+          description: Revoked
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Grant" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /v1/requests:
+    get:
+      summary: List access requests, newest first
+      parameters:
+        - { name: status, in: query, schema: { enum: [open, approved, rejected, superseded] } }
+      responses:
+        "200":
+          description: Requests
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [requests]
+                properties:
+                  requests: { type: array, items: { $ref: "#/components/schemas/AccessRequest" } }
+  /v1/requests/{id}/approve:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      summary: Approve an open request (creates the grant; approves a pending key)
+      responses:
+        "200":
+          description: Approved
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [request, grant]
+                properties:
+                  request: { $ref: "#/components/schemas/AccessRequest" }
+                  grant: { $ref: "#/components/schemas/Grant" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /v1/requests/{id}/reject:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      summary: Reject an open request
+      responses:
+        "200":
+          description: Rejected
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccessRequest" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
 components:
+  securitySchemes:
+    adminBearer: { type: http, scheme: bearer, description: "Admin token stwa_... (ADR-0008)" }
+    adminCookie: { type: apiKey, in: cookie, name: steward_admin }
   schemas:
+    Category: { enum: [style, preference, expectation, boundary, context] }
+    ClientKey:
+      description: See access.md. The key itself is never returned except once on issue.
+      type: object
+      required: [id, agent_id, fingerprint, status, origin, client, created_at]
+      properties:
+        id: { type: string }
+        agent_id: { type: string }
+        fingerprint: { type: string, pattern: "^[0-9a-f]{16}$" }
+        status: { enum: [pending, approved, revoked] }
+        origin: { enum: [stdio, issued] }
+        client: { type: string }
+        created_at: { type: string, format: date-time }
+        approved_at: { type: string, format: date-time }
+        revoked_at: { type: string, format: date-time }
+        last_used_at: { type: string, format: date-time }
+    GrantInput:
+      type: object
+      additionalProperties: false
+      properties:
+        categories: { type: array, items: { $ref: "#/components/schemas/Category" }, minItems: 1, description: "boundary is added if missing; default all" }
+        scopes: { type: array, items: { type: string }, minItems: 1, description: "org, team, user, workspace:*, workspace:<id>, agent; default all" }
+        include_restricted: { type: boolean, default: false }
+        expires_at: { type: [string, "null"], format: date-time }
+    Grant:
+      type: object
+      required: [id, owner_id, agent_id, categories, scopes, include_restricted, expires_at, created_at, revoked_at, active]
+      properties:
+        id: { type: string }
+        owner_id: { type: string }
+        agent_id: { type: string }
+        categories: { type: array, items: { $ref: "#/components/schemas/Category" } }
+        scopes: { type: array, items: { type: string } }
+        include_restricted: { type: boolean }
+        expires_at: { type: [string, "null"], format: date-time }
+        created_at: { type: string, format: date-time }
+        revoked_at: { type: [string, "null"], format: date-time }
+        active: { type: boolean, description: Derived at response time }
+    AccessRequest:
+      type: object
+      required: [id, agent_id, key_id, categories, reason, status, created_at]
+      properties:
+        id: { type: string }
+        agent_id: { type: string }
+        key_id: { type: string }
+        categories: { type: array, items: { $ref: "#/components/schemas/Category" } }
+        reason: { type: string }
+        status: { enum: [open, approved, rejected, superseded] }
+        created_at: { type: string, format: date-time }
+        decided_at: { type: string, format: date-time }
+    Agent:
+      type: object
+      required: [agent_id, status, keys, clients, reads, identity_verified]
+      properties:
+        agent_id: { type: string }
+        status:
+          enum: [approved, pending, revoked, unknown]
+          description: "approved: has an approved key; pending: has a pending key and no approved one; revoked: all keys revoked; unknown: seen only in the ledger"
+        keys: { type: array, items: { $ref: "#/components/schemas/ClientKey" } }
+        active_grant: { $ref: "#/components/schemas/Grant" }
+        open_request: { $ref: "#/components/schemas/AccessRequest" }
+        clients: { type: array, items: { type: string } }
+        reads: { type: integer, description: Access events with decision delivered (or M1 records) }
+        attempts: { type: integer, description: Access events with decision pending or denied }
+        first_seen: { type: string, format: date-time }
+        last_seen: { type: string, format: date-time }
+        identity_verified: { type: boolean, description: True if the agent has an approved key }
     EntryInput:
       type: object
       additionalProperties: false
@@ -209,7 +484,7 @@ components:
         sensitivity: { enum: [public, normal, restricted], default: normal }
         version: { type: integer, description: PUT only }
     AccessEvent:
-      description: See ledger.md for field semantics and the hash.
+      description: See ledger.md for field semantics and the hash. decision and key_id are absent on M1 records.
       type: object
       required: [id, owner_id, seq, ts, agent_id, identity_verified, client, session_id, workspace_id, purpose, entries, grant_id, prev_hash, hash]
       properties:
@@ -219,6 +494,8 @@ components:
         ts: { type: string, format: date-time }
         agent_id: { type: string }
         identity_verified: { type: boolean }
+        decision: { enum: [delivered, pending, denied] }
+        key_id: { type: string }
         client: { type: string }
         session_id: { type: string }
         workspace_id: { type: string }
@@ -243,7 +520,7 @@ components:
           required: [code, message]
           properties:
             code:
-              enum: [invalid, not_found, version_conflict, duplicate_key, scope_not_editable, unsupported_media_type, forbidden_host, internal]
+              enum: [invalid, not_found, version_conflict, duplicate_key, scope_not_editable, invalid_state, unsupported_media_type, unauthorized, forbidden_host, internal]
             message: { type: string }
   responses:
     Error:

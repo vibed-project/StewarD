@@ -9,9 +9,21 @@
     "owner_id": { "type": "string" },
     "agent_id": { "type": "string" },
     "workspace_id": { "type": "string", "description": "Omitted when the caller has no workspace." },
-    "identity_verified": { "type": "boolean", "description": "Always false in M1 (ADR-0005)." },
+    "identity_verified": { "type": "boolean", "description": "True only when the caller used an approved client key (ADR-0006)." },
     "access_event_id": { "type": "string" },
     "resolved_at": { "type": "string", "format": "date-time" },
+    "access": {
+      "type": "object",
+      "description": "The resolve decision (access.md). entries is empty unless decision is delivered. Becomes required when M2 resolve lands.",
+      "additionalProperties": false,
+      "required": ["decision", "message"],
+      "properties": {
+        "decision": { "enum": ["delivered", "pending", "denied"] },
+        "grant_id": { "type": "string", "description": "Set when decision is delivered." },
+        "key_fingerprint": { "type": "string", "pattern": "^[0-9a-f]{16}$", "description": "Fingerprint of the client key used, when there was one." },
+        "message": { "type": "string", "description": "Human-readable; tells the agent what the user has to do. Not normative." }
+      }
+    },
     "entries": {
       "type": "array",
       "items": {

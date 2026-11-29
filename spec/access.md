@@ -1,0 +1,156 @@
+# Access: client keys, grants, decisions, admin token
+
+Normative sources:
+[ADR-0006](../docs/adr/ADR-0006-local-client-keys.md) (client keys),
+[ADR-0007](../docs/adr/ADR-0007-grants-and-consent.md) (grants and the decision),
+[ADR-0008](../docs/adr/ADR-0008-local-admin-token.md) (admin token). Status: M2 draft.
+
+## Client key
+
+| | |
+|---|---|
+| Format | `stwd_` + base32 (RFC 4648 alphabet, lowercase, no padding) of 32 random bytes, 57 characters in all |
+| Stored | `key_hash = lower_hex(SHA-256(key as UTF-8))`; the key itself is never stored |
+| Fingerprint | first 16 characters of `key_hash` (`a1b2c3d4e5f60718`); UIs may show it in groups of 4 (`a1b2-c3d4-e5f6-0718`) |
+| States | `pending` → `approved` → `revoked`; also `pending` → `revoked`. Revoked keys stay revoked. |
+| Bound to | exactly one `agent_id` |
+
+### ClientKey record
+
+| Field | Type | Notes |
+|---|---|---|
+| id | string (ULID) | |
+| owner_id | string | |
+| agent_id | string | Slug, `profile.ValidID` |
+| fingerprint | string | 16 hex characters |
+| status | `pending` \| `approved` \| `revoked` | |
+| origin | `stdio` \| `issued` | `stdio`: minted on first connect; `issued`: created by the user (CLI or UI) |
+| client | string | Last self-reported client name, for display only |
+| created_at, approved_at?, revoked_at?, last_used_at? | RFC 3339 | |
+
+### Key file (stdio)
+
+- Default path: `<config dir>/steward/keys/<agent_id>.key`. The config
+  dir is `$XDG_CONFIG_HOME`, or on macOS
+  `~/Library/Application Support`, or otherwise `~/.config`. Override it
+  with `--key-file PATH`.
+- Contents: the key followed by a newline. Mode 0600, directory 0700.
+  Created with `O_EXCL`.
+- At startup, `stewardd mcp`:
+  - creates a key if the file is missing;
+  - registers the key as `pending` if its hash is unknown;
+  - then logs the fingerprint and status to stderr.
+- A file with a different mode, or contents that do not parse, is an
+  error. It is not replaced.
+
+### HTTP
+
+`Authorization: Bearer stwd_...` on every `/mcp` request. The agent id
+is the key's `agent_id`. `X-Steward-Agent` is ignored for identity, and
+`X-Steward-Workspace` still selects the workspace. A request with no key
+or an unknown key is answered normally, with a `denied` decision. It
+never registers a key.
+
+## Grant
+
+| Field | Type | Notes |
+|---|---|---|
+| id | string (ULID) | |
+| owner_id, agent_id | string | |
+| categories | array of category, non-empty, no duplicates | Always contains `boundary` |
+| scopes | array of scope pattern, non-empty, no duplicates | See below |
+| include_restricted | boolean | Default `false` |
+| expires_at | RFC 3339 or null | Must be in the future when the grant is created |
+| created_at | RFC 3339 | |
+| revoked_at | RFC 3339 or null | |
+
+- Grants are immutable. An update revokes the old grant and creates a
+  new one in the same transaction.
+- An agent has at most one active grant. Active means
+  `revoked_at IS NULL` and (`expires_at` is null or `now < expires_at`).
+- The default grant: all five categories;
+  `[org, team, user, workspace:*, agent]`; `include_restricted: false`;
+  no expiry.
+
+### Scope patterns
+
+| Pattern | Matches |
+|---|---|
+| `org`, `team`, `user` | that scope |
+| `workspace:*` | any workspace scope (the resolve still only considers the caller's workspace) |
+| `workspace:<id>` | that workspace |
+| `agent` | `agent:<caller agent_id>` |
+
+## Grant filter (before merge)
+
+An entry is a candidate for an approved caller with active grant `g`
+when all of the following hold:
+
+1. it is not deleted;
+2. its scope is one the resolve considers (merge-rules.md);
+3. its scope matches a pattern in `g.scopes`;
+4. its category is in `g.categories`, or it is a `boundary`, or its
+   sensitivity is `public`;
+5. its sensitivity is not `restricted`, or `g.include_restricted` is
+   true.
+
+The candidates are then merged as in merge-rules.md.
+
+### Test matrix (table-driven)
+
+1. Category not granted: excluded.
+2. Boundary with the category list missing `boundary`: still included.
+   (The list cannot be saved without it; the filter also guarantees it.)
+3. Public entry in an ungranted category, granted scope: included.
+4. Public entry in an ungranted scope: excluded.
+5. Restricted without `include_restricted`: excluded. With it: included.
+6. Restricted public entry without `include_restricted`: excluded.
+7. `workspace:*` matches the caller's workspace; `workspace:a` does not
+   match `workspace:b`.
+8. `agent` matches only the caller's own agent scope.
+9. An ungranted stronger-scope entry does not shadow a granted weaker
+   one.
+10. Expired or revoked grant: not active.
+
+## Decision
+
+| Condition, checked in this order | `decision` | `identity_verified` | Entries | `grant_id` |
+|---|---|---|---|---|
+| No key, unknown key, key bound to another agent, revoked key | `denied` | false | none | null |
+| Key `pending` | `pending` | false | none | null |
+| Key `approved`, no active grant | `denied` | true | none | null |
+| Key `approved`, active grant | `delivered` | true | filtered and merged | grant id |
+
+The decision is taken inside the transaction that appends the access
+event. Every resolve and resource read appends exactly one event,
+whatever the decision.
+
+## Access request
+
+| Field | Type | Notes |
+|---|---|---|
+| id | string (ULID) | |
+| owner_id, agent_id | string | |
+| key_id | string | The key that made the request |
+| categories | array of category, non-empty | |
+| reason | string, 1..256 characters, not blank | |
+| status | `open` \| `approved` \| `rejected` \| `superseded` | |
+| created_at, decided_at? | RFC 3339 | |
+
+- An agent has at most one `open` request. A new one supersedes it.
+- Requests from revoked or unknown keys are refused.
+- Approving creates the grant: the active grant (or the default scopes)
+  with the requested categories added. If the key was pending, it is
+  approved in the same transaction.
+
+## Admin token
+
+- Format: `stwa_` + base32 of 32 random bytes, stored in
+  `<directory of the database>/admin.token` with mode 0600.
+- Required on every `/v1` request except `POST /v1/session`, as
+  `Authorization: Bearer` or in the cookie `steward_admin`. Missing or
+  wrong: 401 `unauthorized`.
+- `POST /v1/session {"token": "..."}`: a valid token gives 204 and sets
+  the cookie `steward_admin=<token>; HttpOnly; SameSite=Strict; Path=/`.
+  A wrong token gives 401.
+- `DELETE /v1/session` clears the cookie.
