@@ -2,9 +2,44 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
+	"sync"
 	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/vibed-project/StewarD/internal/identity"
+	"github.com/vibed-project/StewarD/internal/profile"
+	"github.com/vibed-project/StewarD/internal/resolve"
 )
+
+// syncBuffer is a goroutine-safe buffer for capturing a running command's output.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+func (s *syncBuffer) String() string { s.mu.Lock(); defer s.mu.Unlock(); return s.b.String() }
+
+func runCmd(t *testing.T, args ...string) (int, string, string) {
+	t.Helper()
+	var out, errOut bytes.Buffer
+	code := run(context.Background(), args, &out, &errOut)
+	return code, out.String(), errOut.String()
+}
 
 func TestRun(t *testing.T) {
 	tests := []struct {
@@ -16,21 +51,249 @@ func TestRun(t *testing.T) {
 	}{
 		{name: "no args prints usage", args: nil, wantCode: 2, wantErr: "Usage:"},
 		{name: "version", args: []string{"version"}, wantCode: 0, wantOut: "stewardd dev"},
-		{name: "help", args: []string{"--help"}, wantCode: 0, wantOut: "Usage:"},
+		{name: "help", args: []string{"--help"}, wantCode: 0, wantOut: "stewardd serve"},
 		{name: "unknown command", args: []string{"nope"}, wantCode: 2, wantErr: `unknown command "nope"`},
+		{name: "mcp needs agent", args: []string{"mcp"}, wantCode: 2, wantErr: "--agent is required"},
+		{name: "serve refuses non-loopback", args: []string{"serve", "--addr", "0.0.0.0:7474"}, wantCode: 2, wantErr: "not a loopback address"},
+		{name: "serve refuses LAN address", args: []string{"serve", "--addr", "192.168.1.5:7474"}, wantCode: 2, wantErr: "not a loopback address"},
+		{name: "unknown flag", args: []string{"serve", "--bogus"}, wantCode: 2, wantErr: "flag provided but not defined"},
+		{name: "stray argument", args: []string{"mcp", "--agent", "a", "extra"}, wantCode: 2, wantErr: `unexpected argument "extra"`},
+		{name: "ledger without verify", args: []string{"ledger"}, wantCode: 2, wantErr: "stewardd ledger verify"},
+		{name: "half a head", args: []string{"ledger", "verify", "--head-seq", "3"}, wantCode: 2, wantErr: "must be given together"},
+		{name: "verify missing database", args: []string{"ledger", "verify", "--db", "/nonexistent/steward.db"}, wantCode: 1, wantErr: "/nonexistent/steward.db"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var out, errOut bytes.Buffer
-			if got := run(tt.args, &out, &errOut); got != tt.wantCode {
-				t.Fatalf("exit code = %d, want %d", got, tt.wantCode)
+			code, out, errOut := runCmd(t, tt.args...)
+			if code != tt.wantCode {
+				t.Fatalf("exit code = %d, want %d (stderr %q)", code, tt.wantCode, errOut)
 			}
-			if tt.wantOut != "" && !strings.Contains(out.String(), tt.wantOut) {
-				t.Errorf("stdout = %q, want substring %q", out.String(), tt.wantOut)
+			if tt.wantOut != "" && !strings.Contains(out, tt.wantOut) {
+				t.Errorf("stdout = %q, want substring %q", out, tt.wantOut)
 			}
-			if tt.wantErr != "" && !strings.Contains(errOut.String(), tt.wantErr) {
-				t.Errorf("stderr = %q, want substring %q", errOut.String(), tt.wantErr)
+			if tt.wantErr != "" && !strings.Contains(errOut, tt.wantErr) {
+				t.Errorf("stderr = %q, want substring %q", errOut, tt.wantErr)
 			}
 		})
+	}
+}
+
+func TestOpenStoreCreatesPrivateFiles(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "nested", "steward")
+	path := filepath.Join(dir, "steward.db")
+	st, err := openStore(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	for p, want := range map[string]os.FileMode{dir: 0o700, path: 0o600} {
+		fi, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := fi.Mode().Perm(); got != want {
+			t.Errorf("%s mode = %o, want %o", p, got, want)
+		}
+	}
+	// Reopening an existing file works.
+	st, err = openStore(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+}
+
+func TestDefaultDBPathHonoursXDG(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", "/tmp/xdg")
+	if got := defaultDBPath(); got != "/tmp/xdg/steward/steward.db" {
+		t.Errorf("defaultDBPath() = %q", got)
+	}
+}
+
+// seed creates a database with two recorded reads and returns its path.
+func seed(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "steward.db")
+	st, err := openStore(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if _, err := st.CreateEntry(context.Background(), ownerID, profile.Entry{Scope: profile.UserScope(), Category: profile.CategoryStyle,
+		Value: profile.Value{Text: "Brief."}, Sensitivity: profile.SensitivityNormal, Source: profile.SourceUser}); err != nil {
+		t.Fatal(err)
+	}
+	svc := resolve.New(st, ownerID)
+	for _, a := range []string{"claude-code", "codex"} {
+		if _, err := svc.Resolve(context.Background(), identity.Unverified(a, "", "", ""), "p"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return path
+}
+
+var headHashRe = regexp.MustCompile(`head hash ([0-9a-f]{64})`)
+
+func TestLedgerVerify(t *testing.T) {
+	db := seed(t)
+	code, out, _ := runCmd(t, "ledger", "verify", "--db", db)
+	if code != 0 || !strings.Contains(out, "OK: 2 records verified.") {
+		t.Fatalf("verify: %d %q", code, out)
+	}
+	m := headHashRe.FindStringSubmatch(out)
+	if m == nil {
+		t.Fatalf("no head hash in %q", out)
+	}
+
+	if code, out, _ := runCmd(t, "ledger", "verify", "--db", db, "--head-seq", "2", "--head-hash", m[1]); code != 0 {
+		t.Errorf("verify against own head: %d %q", code, out)
+	}
+	if code, out, _ := runCmd(t, "ledger", "verify", "--db", db, "--head-seq", "3", "--head-hash", m[1]); code != 1 || !strings.Contains(out, "events removed") {
+		t.Errorf("verify against a later head: %d %q", code, out)
+	}
+
+	code, out, _ = runCmd(t, "ledger", "verify", "--db", db, "--json")
+	var r struct {
+		OK    bool `json:"ok"`
+		Count int  `json:"count"`
+	}
+	if err := json.Unmarshal([]byte(out), &r); err != nil || code != 0 || !r.OK || r.Count != 2 {
+		t.Errorf("json: %d %q %v", code, out, err)
+	}
+}
+
+func TestLedgerVerifyDetectsTampering(t *testing.T) {
+	db := seed(t)
+	st, err := openStore(context.Background(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{`DROP TRIGGER access_events_no_update`, `UPDATE access_events SET purpose = 'x' WHERE seq = 2`} {
+		if _, err := st.DB().Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st.Close()
+	code, out, _ := runCmd(t, "ledger", "verify", "--db", db)
+	if code != 1 || !strings.Contains(out, "BROKEN at seq 2") {
+		t.Errorf("verify tampered: %d %q", code, out)
+	}
+}
+
+func TestLedgerVerifyEmpty(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "steward.db")
+	st, _ := openStore(context.Background(), path)
+	st.Close()
+	if code, out, _ := runCmd(t, "ledger", "verify", "--db", path); code != 0 || !strings.Contains(out, "empty") {
+		t.Errorf("verify empty: %d %q", code, out)
+	}
+}
+
+type headerRT struct{ h http.Header }
+
+func (rt headerRT) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	for k, v := range rt.h {
+		r.Header[k] = v
+	}
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+var urlRe = regexp.MustCompile(`url=(http://127\.0\.0\.1:\d+)`)
+
+// Smoke test: serve on a random port, use UI, REST and MCP, shut down.
+func TestServe(t *testing.T) {
+	db := filepath.Join(t.TempDir(), "steward.db")
+	ctx, cancel := context.WithCancel(context.Background())
+	stderr := &syncBuffer{}
+	done := make(chan int, 1)
+	go func() { done <- run(ctx, []string{"serve", "--db", db, "--addr", "127.0.0.1:0"}, io.Discard, stderr) }()
+
+	var base string
+	for deadline := time.Now().Add(10 * time.Second); base == ""; {
+		if m := urlRe.FindStringSubmatch(stderr.String()); m != nil {
+			base = m[1]
+		} else if time.Now().After(deadline) {
+			t.Fatalf("serve did not start: %s", stderr.String())
+		} else {
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+
+	// UI
+	resp, err := http.Get(base + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || !strings.Contains(string(body), `<div id="root">`) {
+		t.Errorf("GET /: %d", resp.StatusCode)
+	}
+
+	// REST: create an entry
+	resp, err = http.Post(base+"/v1/entries", "application/json",
+		strings.NewReader(`{"scope":"user","category":"boundary","value":{"text":"Never push to main."}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 201 {
+		t.Fatalf("POST /v1/entries: %d", resp.StatusCode)
+	}
+
+	// MCP over streamable HTTP
+	tr := &mcp.StreamableClientTransport{Endpoint: base + "/mcp",
+		HTTPClient: &http.Client{Transport: headerRT{http.Header{"X-Steward-Agent": {"smoke"}}}}}
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "smoke-client", Version: "1"}, nil).Connect(ctx, tr, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "resolve", Arguments: map[string]any{"purpose": "smoke test"}})
+	if err != nil || res.IsError {
+		t.Fatalf("resolve: %v %+v", err, res)
+	}
+	if text := res.Content[0].(*mcp.TextContent).Text; !strings.Contains(text, "Never push to main.") {
+		t.Errorf("resolve text = %q", text)
+	}
+	cs.Close()
+
+	// REST: the read is in the ledger
+	resp, err = http.Get(base + "/v1/ledger?agent=smoke")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lg struct {
+		Events []struct {
+			Client  string `json:"client"`
+			Purpose string `json:"purpose"`
+		} `json:"events"`
+	}
+	json.NewDecoder(resp.Body).Decode(&lg)
+	resp.Body.Close()
+	if len(lg.Events) != 1 || lg.Events[0].Client != "smoke-client" || lg.Events[0].Purpose != "smoke test" {
+		t.Errorf("ledger = %+v", lg.Events)
+	}
+
+	// Guard is applied to everything served.
+	req, _ := http.NewRequest("GET", base+"/v1/entries", nil)
+	req.Host = "evil.example"
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 403 {
+		t.Errorf("rebinding host: %d", resp.StatusCode)
+	}
+
+	cancel()
+	select {
+	case code := <-done:
+		if code != 0 {
+			t.Errorf("serve exit code = %d: %s", code, stderr.String())
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("serve did not shut down")
 	}
 }
