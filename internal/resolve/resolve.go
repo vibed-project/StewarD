@@ -8,6 +8,7 @@ package resolve
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -15,6 +16,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/vibed-project/StewarD/internal/contracts"
 	"github.com/vibed-project/StewarD/internal/grants"
 	"github.com/vibed-project/StewarD/internal/identity"
 	"github.com/vibed-project/StewarD/internal/ledger"
@@ -38,6 +40,7 @@ type Entry struct {
 	Category profile.Category `json:"category"`
 	Key      string           `json:"key,omitempty"`
 	Value    profile.Value    `json:"value"`
+	Schema   json.RawMessage  `json:"schema,omitempty"` // typed entries (spec/templates.md)
 	Shadowed []string         `json:"shadowed"`
 }
 
@@ -132,7 +135,7 @@ func (s *Service) Resolve(ctx context.Context, caller identity.Caller, purpose s
 				e := r.Entry
 				view.Entries = append(view.Entries, Entry{
 					ID: e.ID, Version: e.Version, Scope: e.Scope, Category: e.Category,
-					Key: e.Key, Value: e.Value, Shadowed: r.Shadowed,
+					Key: e.Key, Value: e.Value, Schema: schemaOrNil(e.Schema), Shadowed: r.Shadowed,
 				})
 				draft.Entries = append(draft.Entries, ledger.EntryRef{ID: e.ID, Version: e.Version})
 			}
@@ -274,4 +277,12 @@ func (s *Service) RequestAccess(ctx context.Context, caller identity.Caller, cat
 		return store.AccessRequest{}, fmt.Errorf("request access: %w", err)
 	}
 	return out, nil
+}
+
+// schemaOrNil drops a null schema so free-text entries carry no schema field.
+func schemaOrNil(raw json.RawMessage) json.RawMessage {
+	if contracts.IsNull(raw) {
+		return nil
+	}
+	return raw
 }

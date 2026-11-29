@@ -1,7 +1,6 @@
 package profile
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +8,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/vibed-project/StewarD/internal/contracts"
 )
 
 // Category is the kind of statement an entry makes.
@@ -76,9 +77,11 @@ const MaxTextLen = 4096
 
 var keyPattern = regexp.MustCompile(`^[a-z][a-z0-9_.-]{0,63}$`)
 
-// Value is an entry's content. M1 carries free text only (ADR-0002).
+// Value is an entry's content: the statement as text, and for typed
+// entries the data the schema describes (ADR-0002, ADR-0009).
 type Value struct {
-	Text string `json:"text"`
+	Text string          `json:"text"`
+	Data json.RawMessage `json:"data,omitempty"`
 }
 
 // Entry is one statement authored by the user.
@@ -136,8 +139,8 @@ func (e Entry) ValidateContent() error {
 	} else if n := utf8.RuneCountInString(e.Value.Text); n > MaxTextLen {
 		p = append(p, fmt.Sprintf("value.text is %d characters, maximum is %d", n, MaxTextLen))
 	}
-	if !schemaIsNull(e.Schema) {
-		p = append(p, "schema must be null (typed entries arrive in M3)")
+	if err := contracts.ValidateEntry(string(e.Category), e.Schema, e.Value.Data); err != nil {
+		p = append(p, strings.TrimPrefix(err.Error(), contracts.ErrInvalid.Error()+": "))
 	}
 	if !e.Sensitivity.Valid() {
 		p = append(p, fmt.Sprintf("unknown sensitivity %q", e.Sensitivity))
@@ -151,10 +154,8 @@ func (e Entry) ValidateContent() error {
 	return nil
 }
 
-func schemaIsNull(raw json.RawMessage) bool {
-	t := bytes.TrimSpace(raw)
-	return len(t) == 0 || bytes.Equal(t, []byte("null"))
-}
+// Typed reports whether the entry has a schema (ADR-0009).
+func (e Entry) Typed() bool { return !contracts.IsNull(e.Schema) }
 
 func validSource(s string) bool {
 	if s == SourceUser {

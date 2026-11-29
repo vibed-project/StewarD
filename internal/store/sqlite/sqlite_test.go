@@ -2,9 +2,11 @@ package sqlite
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -61,7 +63,7 @@ func TestCreateGetList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.ID != e.ID || got.Scope != e.Scope || got.Value != e.Value || !got.CreatedAt.Equal(e.CreatedAt) || got.Schema != nil {
+	if got.ID != e.ID || got.Scope != e.Scope || !reflect.DeepEqual(got.Value, e.Value) || !got.CreatedAt.Equal(e.CreatedAt) || got.Schema != nil {
 		t.Errorf("get = %+v, want %+v", got, e)
 	}
 	list, err := s.ListEntries(ctx, "local", store.ListOptions{})
@@ -372,4 +374,34 @@ func mustGlob(t *testing.T, pattern string) []string {
 		t.Fatalf("glob %s: %v %v", pattern, names, err)
 	}
 	return names
+}
+
+func TestTypedEntryRoundTrip(t *testing.T) {
+	s := open(t)
+	e := content(profile.UserScope(), profile.CategoryBoundary, "git", "Never push to main.")
+	e.Schema = json.RawMessage(`{ "template": "forbidden_actions" }`)
+	e.Value.Data = json.RawMessage(`{"actions":["git.push:main"]}`)
+	c, err := s.CreateEntry(ctx, "local", e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.GetEntry(ctx, "local", c.ID)
+	if string(got.Schema) != `{"template":"forbidden_actions"}` || string(got.Value.Data) != `{"actions":["git.push:main"]}` {
+		t.Fatalf("stored schema %s data %s", got.Schema, got.Value.Data)
+	}
+	// An update back to free text clears schema and data; history keeps both.
+	upd := content(profile.UserScope(), profile.CategoryBoundary, "git", "Never push to main (free text).")
+	if _, err := s.UpdateEntry(ctx, "local", c.ID, 1, upd); err != nil {
+		t.Fatal(err)
+	}
+	cur, _ := s.GetEntry(ctx, "local", c.ID)
+	v1, _ := s.GetEntryVersion(ctx, "local", c.ID, 1)
+	if cur.Schema != nil || cur.Value.Data != nil || string(v1.Schema) != `{"template":"forbidden_actions"}` || v1.Value.Data == nil {
+		t.Errorf("current %+v, v1 %+v", cur, v1)
+	}
+	bad := e
+	bad.Value.Data = json.RawMessage(`{"actions":[]}`)
+	if _, err := s.CreateEntry(ctx, "local", bad); !errors.Is(err, profile.ErrInvalid) {
+		t.Errorf("invalid typed data: %v", err)
+	}
 }

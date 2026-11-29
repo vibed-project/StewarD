@@ -31,6 +31,7 @@ or the spec must be changed in the same commit.
 |---|---|
 | `cmd/stewardd` | CLI: serve, mcp, ui, agents, ledger verify |
 | `internal/profile` | Entries, scopes, merge engine (pure) |
+| `internal/contracts` | Typed entries: templates, custom schemas, checks, comparators (pure) |
 | `internal/ledger` | Access events, hash chain, verify (pure) |
 | `internal/grants` | Grants, scope patterns, grant filter (pure) |
 | `internal/identity` | Caller, client keys, key files, key check |

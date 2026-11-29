@@ -10,8 +10,9 @@ export interface Entry {
   scope: string;
   category: Category;
   key?: string;
-  value: { text: string };
-  schema: null;
+  value: { text: string; data?: unknown };
+  /** null for free text; {template} or {json_schema} for typed entries (spec/templates.md). */
+  schema: null | { template: string } | { json_schema: unknown };
   sensitivity: Sensitivity;
   source: string;
   version: number;
@@ -24,7 +25,8 @@ export interface EntryInput {
   scope: string;
   category: Category;
   key?: string;
-  value: { text: string };
+  value: { text: string; data?: unknown };
+  schema?: Entry["schema"];
   sensitivity: Sensitivity;
   version?: number;
 }

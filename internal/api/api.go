@@ -82,6 +82,7 @@ type EntryInput struct {
 	Category    profile.Category    `json:"category"`
 	Key         string              `json:"key,omitempty"`
 	Value       profile.Value       `json:"value"`
+	Schema      json.RawMessage     `json:"schema,omitempty"`      // typed entries (ADR-0009)
 	Sensitivity profile.Sensitivity `json:"sensitivity,omitempty"` // default normal
 	// Version is required on PUT: the version being replaced.
 	Version int `json:"version,omitempty"`
@@ -109,7 +110,7 @@ func (in EntryInput) toEntry() (profile.Entry, error) {
 	if in.Sensitivity == "" {
 		in.Sensitivity = profile.SensitivityNormal
 	}
-	return profile.Entry{Scope: scope, Category: in.Category, Key: in.Key, Value: in.Value,
+	return profile.Entry{Scope: scope, Category: in.Category, Key: in.Key, Value: in.Value, Schema: in.Schema,
 		Sensitivity: in.Sensitivity, Source: profile.SourceUser}, nil
 }
 

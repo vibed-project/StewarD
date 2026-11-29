@@ -106,8 +106,9 @@ agent can see under its grant, and checks `result` against it.
 - The result body is never stored.
 - A free-text expectation returns `not_checkable`.
 - `result` is at most 64 KiB of JSON.
-- Errors are human-readable. At most 20 are returned; the error count is
-  exact.
+- Errors are human-readable. At most 20 are returned; for templates the
+  error count is exact. For custom schemas the validator reports the
+  first failure, so a failed check has exactly one error.
 
 ## Comparators in merge
 

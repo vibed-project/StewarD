@@ -1,6 +1,7 @@
 package sqlite
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/oklog/ulid/v2"
 
+	"github.com/vibed-project/StewarD/internal/contracts"
 	"github.com/vibed-project/StewarD/internal/profile"
 	"github.com/vibed-project/StewarD/internal/store"
 )
@@ -104,6 +106,7 @@ func (t *tx) CreateEntry(ctx context.Context, ownerID string, in profile.Entry) 
 		Category:    in.Category,
 		Key:         in.Key,
 		Value:       in.Value,
+		Schema:      schemaOrNil(in.Schema),
 		Sensitivity: in.Sensitivity,
 		Source:      in.Source,
 		Version:     1,
@@ -115,8 +118,8 @@ func (t *tx) CreateEntry(ctx context.Context, ownerID string, in profile.Entry) 
 		return profile.Entry{}, err
 	}
 	_, err = t.q.ExecContext(ctx,
-		`INSERT INTO entries (`+entryColumns+`) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, 1, ?, ?, NULL)`,
-		e.ID, e.OwnerID, e.Scope.String(), string(e.Category), e.Key, string(value),
+		`INSERT INTO entries (`+entryColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, NULL)`,
+		e.ID, e.OwnerID, e.Scope.String(), string(e.Category), e.Key, string(value), schemaArg(e.Schema),
 		string(e.Sensitivity), e.Source, formatTime(now), formatTime(now))
 	if isUniqueViolation(err) {
 		return profile.Entry{}, store.ErrDuplicateKey
@@ -142,10 +145,10 @@ func (t *tx) UpdateEntry(ctx context.Context, ownerID, id string, expectedVersio
 	}
 	now := formatTime(t.now())
 	_, err = t.q.ExecContext(ctx,
-		`UPDATE entries SET scope = ?, category = ?, key = ?, value = ?, sensitivity = ?,
+		`UPDATE entries SET scope = ?, category = ?, key = ?, value = ?, schema = ?, sensitivity = ?,
 		        version = version + 1, updated_at = ?
 		  WHERE owner_id = ? AND id = ? AND version = ?`,
-		in.Scope.String(), string(in.Category), in.Key, string(value), string(in.Sensitivity),
+		in.Scope.String(), string(in.Category), in.Key, string(value), schemaArg(in.Schema), string(in.Sensitivity),
 		now, ownerID, id, expectedVersion)
 	if isUniqueViolation(err) {
 		return profile.Entry{}, store.ErrDuplicateKey
@@ -244,4 +247,23 @@ func scanEntry(r scanner) (profile.Entry, error) {
 		e.DeletedAt = &d
 	}
 	return e, nil
+}
+
+// schemaArg stores a null schema as SQL NULL and a typed one as compact JSON.
+func schemaArg(raw json.RawMessage) any {
+	if contracts.IsNull(raw) {
+		return nil
+	}
+	var b bytes.Buffer
+	if err := json.Compact(&b, raw); err != nil {
+		return string(raw) // validated before; keep as is
+	}
+	return b.String()
+}
+
+func schemaOrNil(raw json.RawMessage) json.RawMessage {
+	if v := schemaArg(raw); v != nil {
+		return json.RawMessage(v.(string))
+	}
+	return nil
 }

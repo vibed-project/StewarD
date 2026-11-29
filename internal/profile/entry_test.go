@@ -3,6 +3,7 @@ package profile
 import (
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -38,7 +39,17 @@ func TestValidateContent(t *testing.T) {
 		{name: "bad key", mutate: func(e *Entry) { e.Key = "Git Push" }, wantErr: "key"},
 		{name: "empty text", mutate: func(e *Entry) { e.Value.Text = "  \n" }, wantErr: "value.text is required"},
 		{name: "text too long", mutate: func(e *Entry) { e.Value.Text = strings.Repeat("a", MaxTextLen+1) }, wantErr: "maximum is 4096"},
-		{name: "schema set", mutate: func(e *Entry) { e.Schema = json.RawMessage(`{"type":"object"}`) }, wantErr: "schema must be null"},
+		{name: "schema without a form", mutate: func(e *Entry) { e.Schema = json.RawMessage(`{"type":"object"}`) }, wantErr: "template or json_schema"},
+		{name: "typed boundary", mutate: func(e *Entry) {
+			e.Category, e.Schema, e.Value.Data = CategoryBoundary, json.RawMessage(`{"template":"forbidden_actions"}`), json.RawMessage(`{"actions":["git.push:main"]}`)
+		}},
+		{name: "typed data invalid", mutate: func(e *Entry) {
+			e.Category, e.Schema, e.Value.Data = CategoryBoundary, json.RawMessage(`{"template":"forbidden_actions"}`), json.RawMessage(`{"actions":[]}`)
+		}, wantErr: "value.data"},
+		{name: "typed style", mutate: func(e *Entry) {
+			e.Category, e.Schema, e.Value.Data = CategoryStyle, json.RawMessage(`{"template":"checklist"}`), json.RawMessage(`{"items":[{"id":"a","text":"x"}]}`)
+		}, wantErr: "expectations and boundaries only"},
+		{name: "data without schema", mutate: func(e *Entry) { e.Value.Data = json.RawMessage(`{"x":1}`) }, wantErr: "needs a schema"},
 		{name: "unknown sensitivity", mutate: func(e *Entry) { e.Sensitivity = "secret" }, wantErr: "unknown sensitivity"},
 		{name: "empty source", mutate: func(e *Entry) { e.Source = "" }, wantErr: "source"},
 		{name: "proposal without agent", mutate: func(e *Entry) { e.Source = "agent_proposal:" }, wantErr: "source"},
@@ -102,7 +113,7 @@ func TestEntryJSONMatchesSpecShape(t *testing.T) {
 	if err := json.Unmarshal(b, &back); err != nil {
 		t.Fatal(err)
 	}
-	if back.Scope != e.Scope || back.Value != e.Value || !back.CreatedAt.Equal(ts) {
+	if back.Scope != e.Scope || !reflect.DeepEqual(back.Value, e.Value) || !back.CreatedAt.Equal(ts) {
 		t.Errorf("round trip = %+v, want %+v", back, e)
 	}
 }

@@ -13,6 +13,9 @@ interface Draft {
   key: string;
   text: string;
   sensitivity: Sensitivity;
+  /** Typed part, carried through unchanged until the typed editor exists. */
+  schema: Entry["schema"];
+  data?: unknown;
 }
 
 const emptyDraft = (category: Category): Draft => ({
@@ -22,6 +25,7 @@ const emptyDraft = (category: Category): Draft => ({
   key: "",
   text: "",
   sensitivity: "normal",
+  schema: null,
 });
 
 function draftFrom(e: Entry): Draft {
@@ -33,12 +37,18 @@ function draftFrom(e: Entry): Draft {
     key: e.key ?? "",
     text: e.value.text,
     sensitivity: e.sensitivity,
+    schema: e.schema ?? null,
+    data: e.value.data,
   };
 }
 
 function toInput(d: Draft): EntryInput {
   const scope = d.scopeKind === "user" ? "user" : `${d.scopeKind}:${d.scopeId.trim()}`;
   const input: EntryInput = { scope, category: d.category, value: { text: d.text }, sensitivity: d.sensitivity };
+  if (d.schema) {
+    input.schema = d.schema;
+    input.value.data = d.data;
+  }
   if (d.key.trim()) input.key = d.key.trim();
   return input;
 }
