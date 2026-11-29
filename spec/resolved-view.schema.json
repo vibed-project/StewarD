@@ -77,7 +77,8 @@
           "scope",
           "category",
           "value",
-          "shadowed"
+          "shadowed",
+          "tightened"
         ],
         "properties": {
           "id": {
@@ -130,7 +131,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Boundaries this one replaced because it is at least as strict (ADR-0010). Always present from M3 on."
+            "description": "Boundaries this one replaced because it is at least as strict (ADR-0010)."
           }
         }
       }

@@ -48,8 +48,9 @@ comparable template ([templates.md](templates.md)):
   Among equally strict ones, the strongest scope wins, then the lowest id;
 - otherwise every one of them is delivered, as for free-text boundaries.
 
-`tightened` never contains an entry the caller could not see (the grant
-filter runs first). The comparator matrix is in
+`tightened` lists the replaced boundaries strongest scope first, then
+by id, like `shadowed`. It never contains an entry the caller could not
+see (the grant filter runs first). The comparator matrix is in
 [templates.md](templates.md#comparator-test-matrix).
 
 ## Output order

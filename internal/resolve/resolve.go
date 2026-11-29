@@ -34,14 +34,15 @@ var ErrInvalidRequest = errors.New("invalid resolve request")
 
 // Entry is one delivered entry in a View.
 type Entry struct {
-	ID       string           `json:"id"`
-	Version  int              `json:"version"`
-	Scope    profile.Scope    `json:"scope"`
-	Category profile.Category `json:"category"`
-	Key      string           `json:"key,omitempty"`
-	Value    profile.Value    `json:"value"`
-	Schema   json.RawMessage  `json:"schema,omitempty"` // typed entries (spec/templates.md)
-	Shadowed []string         `json:"shadowed"`
+	ID        string           `json:"id"`
+	Version   int              `json:"version"`
+	Scope     profile.Scope    `json:"scope"`
+	Category  profile.Category `json:"category"`
+	Key       string           `json:"key,omitempty"`
+	Value     profile.Value    `json:"value"`
+	Schema    json.RawMessage  `json:"schema,omitempty"` // typed entries (spec/templates.md)
+	Shadowed  []string         `json:"shadowed"`
+	Tightened []string         `json:"tightened"` // boundaries replaced by a stricter one (ADR-0010)
 }
 
 // Access is the decision part of a View (spec/access.md).
@@ -135,7 +136,7 @@ func (s *Service) Resolve(ctx context.Context, caller identity.Caller, purpose s
 				e := r.Entry
 				view.Entries = append(view.Entries, Entry{
 					ID: e.ID, Version: e.Version, Scope: e.Scope, Category: e.Category,
-					Key: e.Key, Value: e.Value, Schema: schemaOrNil(e.Schema), Shadowed: r.Shadowed,
+					Key: e.Key, Value: e.Value, Schema: schemaOrNil(e.Schema), Shadowed: r.Shadowed, Tightened: r.Tightened,
 				})
 				draft.Entries = append(draft.Entries, ledger.EntryRef{ID: e.ID, Version: e.Version})
 			}

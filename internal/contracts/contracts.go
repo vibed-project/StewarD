@@ -369,6 +369,12 @@ var templates = map[string]*template{
 	},
 }
 
+// Comparable reports whether boundaries of this template can be compared.
+func Comparable(template string) bool {
+	t, ok := templates[template]
+	return ok && t.compare != nil
+}
+
 // Templates returns the template names in a stable order.
 func Templates() []string { return []string{Checklist, ForbiddenActions, NumericLimit} }
 

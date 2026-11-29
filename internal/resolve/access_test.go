@@ -357,3 +357,29 @@ func TestRequestAccess(t *testing.T) {
 		t.Errorf("requests wrote %d access events", len(evs))
 	}
 }
+
+// A stricter typed boundary replaces a looser one in the view; the ledger
+// lists only what was delivered (ADR-0010).
+func TestTightenedBoundaryThroughResolve(t *testing.T) {
+	f := setup(t)
+	mk := func(s profile.Scope, actions string) profile.Entry {
+		t.Helper()
+		e, err := f.st.CreateEntry(ctx, "local", profile.Entry{Scope: s, Category: profile.CategoryBoundary, Key: "git",
+			Value:  profile.Value{Text: "No pushes to " + actions, Data: []byte(`{"actions":[` + actions + `]}`)},
+			Schema: []byte(`{"template":"forbidden_actions"}`), Sensitivity: profile.SensitivityNormal, Source: profile.SourceUser})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	strict := mk(profile.UserScope(), `"git.push:main","git.push:release"`)
+	loose := mk(profile.AgentScope("a"), `"git.push:main"`)
+	v := f.resolve(t, f.approve(t, "a"))
+	if len(v.Entries) != 1 || v.Entries[0].ID != strict.ID || fmt.Sprint(v.Entries[0].Tightened) != "["+loose.ID+"]" ||
+		string(v.Entries[0].Schema) != `{"template":"forbidden_actions"}` || v.Entries[0].Value.Data == nil {
+		t.Fatalf("view = %+v", v.Entries)
+	}
+	if ev := f.lastEvent(t); len(ev.Entries) != 1 || ev.Entries[0].ID != strict.ID {
+		t.Errorf("ledger = %+v", ev.Entries)
+	}
+}

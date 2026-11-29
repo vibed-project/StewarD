@@ -294,3 +294,139 @@ func TestMergeShadowedNeverNil(t *testing.T) {
 		}
 	}
 }
+
+// typed builds a keyed typed boundary (or expectation, via cat).
+func typed(id string, s Scope, cat Category, key, template, data string) Entry {
+	x := e(id, s, cat, key)
+	x.Schema = []byte(`{"template":"` + template + `"}`)
+	x.Value.Data = []byte(data)
+	return x
+}
+
+func fa(actions ...string) string {
+	return `{"actions":["` + strings.Join(actions, `","`) + `"]}`
+}
+
+func nl(metric, bound string, v int) string {
+	return fmt.Sprintf(`{"metric":%q,"unit":"lines","bound":%q,"value":%d}`, metric, bound, v)
+}
+
+// renderT is "id", "id~tightened1,tightened2" in delivery order.
+func renderT(rs []Resolved) []string {
+	out := make([]string, 0, len(rs))
+	for _, r := range rs {
+		s := r.Entry.ID
+		if len(r.Tightened) > 0 {
+			s += "~" + strings.Join(r.Tightened, ",")
+		}
+		if r.Shadowed == nil || r.Tightened == nil {
+			s += "!nil"
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+// Cases follow the comparator matrix in spec/templates.md.
+func TestMergeTypedBoundaries(t *testing.T) {
+	B, X := CategoryBoundary, CategoryExpectation
+	U, A, W := UserScope(), AgentScope("claude-code"), WorkspaceScope("kontor")
+	tests := []struct {
+		name    string
+		entries []Entry
+		want    []string
+	}{
+		{"1 weaker scope stricter: user wins", []Entry{
+			typed("u", U, B, "git", "forbidden_actions", fa("a", "b")),
+			typed("a", A, B, "git", "forbidden_actions", fa("a"))}, []string{"u~a"}},
+		{"2 stronger scope stricter: agent wins", []Entry{
+			typed("u", U, B, "git", "forbidden_actions", fa("a")),
+			typed("a", A, B, "git", "forbidden_actions", fa("a", "b"))}, []string{"a~u"}},
+		{"3 incomparable sets: both", []Entry{
+			typed("u", U, B, "git", "forbidden_actions", fa("a", "b")),
+			typed("a", A, B, "git", "forbidden_actions", fa("a", "c"))}, []string{"u", "a"}},
+		{"4 equal sets: stronger scope", []Entry{
+			typed("u", U, B, "git", "forbidden_actions", fa("a", "b")),
+			typed("a", A, B, "git", "forbidden_actions", fa("b", "a"))}, []string{"a~u"}},
+		{"5 lower max wins even at a weaker scope", []Entry{
+			typed("u", U, B, "size", "numeric_limit", nl("pr.lines", "max", 400)),
+			typed("a", A, B, "size", "numeric_limit", nl("pr.lines", "max", 600))}, []string{"u~a"}},
+		{"6 higher min wins", []Entry{
+			typed("u", U, B, "cov", "numeric_limit", nl("cov", "min", 2)),
+			typed("a", A, B, "cov", "numeric_limit", nl("cov", "min", 3))}, []string{"a~u"}},
+		{"7 different metric: both", []Entry{
+			typed("u", U, B, "size", "numeric_limit", nl("pr.lines", "max", 400)),
+			typed("a", A, B, "size", "numeric_limit", nl("pr.files", "max", 10))}, []string{"u", "a"}},
+		{"8 different templates under one key: both", []Entry{
+			typed("u", U, B, "git", "forbidden_actions", fa("a")),
+			typed("a", A, B, "git", "numeric_limit", nl("m", "max", 1))}, []string{"u", "a"}},
+		{"9 typed and free text under one key: both", []Entry{
+			typed("u", U, B, "git", "forbidden_actions", fa("a", "b")),
+			e("a", A, B, "git")}, []string{"u", "a"}},
+		{"10 custom-schema boundaries: never compared", func() []Entry {
+			c1, c2 := e("u", U, B, "host"), e("a", A, B, "host")
+			for _, c := range []*Entry{&c1, &c2} {
+				c.Schema, c.Value.Data = []byte(`{"json_schema":{"type":"object"}}`), []byte(`{}`)
+			}
+			return []Entry{c1, c2}
+		}(), []string{"u", "a"}},
+		{"11 chain of three: the strictest replaces both", []Entry{
+			typed("w", W, B, "git", "forbidden_actions", fa("a")),
+			typed("u", U, B, "git", "forbidden_actions", fa("a", "b")),
+			typed("a", A, B, "git", "forbidden_actions", fa("a", "b", "c"))}, []string{"a~w,u"}},
+		{"12 one member covers two incomparable ones", []Entry{
+			typed("w", W, B, "git", "forbidden_actions", fa("a")),
+			typed("u", U, B, "git", "forbidden_actions", fa("b")),
+			typed("a", A, B, "git", "forbidden_actions", fa("a", "b"))}, []string{"a~w,u"}},
+		{"13 no strictest member: all", []Entry{
+			typed("w", W, B, "git", "forbidden_actions", fa("a")),
+			typed("u", U, B, "git", "forbidden_actions", fa("b")),
+			typed("a", A, B, "git", "forbidden_actions", fa("c"))}, []string{"u", "w", "a"}},
+		{"14 expectations are never tightened", []Entry{
+			typed("u", U, X, "size", "numeric_limit", nl("pr.lines", "max", 400)),
+			typed("a", A, X, "size", "numeric_limit", nl("pr.lines", "max", 600))}, []string{"a>u"}},
+		{"different keys are separate groups", []Entry{
+			typed("u", U, B, "git", "forbidden_actions", fa("a", "b")),
+			typed("a", A, B, "mail", "forbidden_actions", fa("a"))}, []string{"u", "a"}},
+		{"unkeyed typed boundaries are additive", []Entry{
+			typed("u", U, B, "", "forbidden_actions", fa("a", "b")),
+			typed("a", A, B, "", "forbidden_actions", fa("a"))}, []string{"u", "a"}},
+		{"deleted stricter boundary does not tighten", []Entry{
+			deleted(typed("u", U, B, "git", "forbidden_actions", fa("a", "b"))),
+			typed("a", A, B, "git", "forbidden_actions", fa("a"))}, []string{"a"}},
+		{"restricted stricter boundary does not tighten", []Entry{
+			restricted(typed("u", U, B, "git", "forbidden_actions", fa("a", "b"))),
+			typed("a", A, B, "git", "forbidden_actions", fa("a"))}, []string{"a"}},
+		{"another agent's stricter boundary does not tighten", []Entry{
+			typed("o", AgentScope("codex"), B, "git", "forbidden_actions", fa("a", "b")),
+			typed("u", U, B, "git", "forbidden_actions", fa("a"))}, []string{"u"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for _, en := range tt.entries {
+				if err := en.ValidateContent(); err != nil && !en.Deleted() {
+					t.Fatalf("fixture %s invalid: %v", en.ID, err)
+				}
+			}
+			got := Merge(tt.entries, claude)
+			var r []string
+			if tt.name == "14 expectations are never tightened" {
+				r = render(got)
+			} else {
+				r = renderT(got)
+			}
+			if fmt.Sprint(r) != fmt.Sprint(tt.want) {
+				t.Errorf("merge = %v, want %v", r, tt.want)
+			}
+			// Deterministic: same result for every input order.
+			rng := rand.New(rand.NewSource(7))
+			for range 20 {
+				in := append([]Entry(nil), tt.entries...)
+				rng.Shuffle(len(in), func(i, j int) { in[i], in[j] = in[j], in[i] })
+				if again := Merge(in, claude); !reflect.DeepEqual(again, got) {
+					t.Fatalf("order-dependent result: %v vs %v", renderT(again), renderT(got))
+				}
+			}
+		})
+	}
+}
