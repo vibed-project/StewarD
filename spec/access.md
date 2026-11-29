@@ -104,7 +104,10 @@ The candidates are then merged as in merge-rules.md.
 3. Public entry in an ungranted category, granted scope: included.
 4. Public entry in an ungranted scope: excluded.
 5. Restricted without `include_restricted`: excluded. With it: included.
-6. Restricted public entry without `include_restricted`: excluded.
+6. Restricted entry with `include_restricted` but in an ungranted
+   category: excluded (sensitivity is one value, so a restricted entry
+   is never public). A restricted boundary still needs
+   `include_restricted`.
 7. `workspace:*` matches the caller's workspace; `workspace:a` does not
    match `workspace:b`.
 8. `agent` matches only the caller's own agent scope.

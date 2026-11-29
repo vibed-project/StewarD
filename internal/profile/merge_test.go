@@ -146,6 +146,16 @@ func TestMerge(t *testing.T) {
 			want: []string{"u1"},
 		},
 		{
+			name:   "10b restricted entries take part when the caller allows them",
+			caller: Caller{AgentID: "claude-code", WorkspaceID: "kontor", IncludeRestricted: true},
+			entries: []Entry{
+				e("u1", UserScope(), CategoryContext, "employer"),
+				restricted(e("a1", AgentScope("claude-code"), CategoryContext, "employer")),
+				restricted(e("ub", UserScope(), CategoryBoundary, "x")),
+			},
+			want: []string{"ub", "a1>u1"},
+		},
+		{
 			name:   "11 all five levels: strongest wins, rest shadowed strongest first",
 			caller: claude,
 			entries: []Entry{

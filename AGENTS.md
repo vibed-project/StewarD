@@ -29,6 +29,7 @@ or the spec must be changed in the same commit.
 | `cmd/stewardd` | CLI: serve, mcp, ledger verify |
 | `internal/profile` | Entries, scopes, merge engine (pure) |
 | `internal/ledger` | Access events, hash chain, verify (pure) |
+| `internal/grants` | Grants, scope patterns, grant filter (pure) |
 | `internal/identity` | Caller (unverified in M1) |
 | `internal/resolve` | Merge + ledger append in one transaction |
 | `internal/store`, `store/sqlite` | Repository interfaces, SQLite driver |

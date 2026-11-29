@@ -31,6 +31,19 @@ var categoryOrder = map[Category]int{
 	CategoryContext:     4,
 }
 
+// Categories returns all categories in delivery order.
+func Categories() []Category {
+	return []Category{CategoryBoundary, CategoryStyle, CategoryPreference, CategoryExpectation, CategoryContext}
+}
+
+// Order returns c's position in delivery order (0 = boundary), or -1.
+func (c Category) Order() int {
+	if o, ok := categoryOrder[c]; ok {
+		return o
+	}
+	return -1
+}
+
 // Valid reports whether c is a known category.
 func (c Category) Valid() bool { _, ok := categoryOrder[c]; return ok }
 

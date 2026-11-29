@@ -3,11 +3,14 @@ package profile
 import "sort"
 
 // Caller identifies who a resolve is for. AgentID selects agent:<id>
-// entries; WorkspaceID, when set, selects workspace:<id> entries. In M1
-// both are self-reported (ADR-0005) and are never used for authorization.
+// entries; WorkspaceID, when set, selects workspace:<id> entries.
+// IncludeRestricted lets restricted entries take part; it is set only when
+// the entries were already filtered by a grant that allows them
+// (ADR-0007). Merge does no authorization itself.
 type Caller struct {
-	AgentID     string
-	WorkspaceID string
+	AgentID           string
+	WorkspaceID       string
+	IncludeRestricted bool
 }
 
 // Resolved is one delivered entry and the ids of same-key entries at weaker
@@ -61,7 +64,7 @@ func Merge(entries []Entry, caller Caller) []Resolved {
 
 // candidate reports whether e can take part in a resolve for caller.
 func candidate(e Entry, c Caller) bool {
-	if e.Deleted() || e.Sensitivity == SensitivityRestricted {
+	if e.Deleted() || (e.Sensitivity == SensitivityRestricted && !c.IncludeRestricted) {
 		return false
 	}
 	switch e.Scope.Kind {
