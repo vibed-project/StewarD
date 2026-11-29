@@ -17,6 +17,7 @@ import (
 	"github.com/oklog/ulid/v2"
 
 	"github.com/vibed-project/StewarD/internal/identity"
+	"github.com/vibed-project/StewarD/internal/ledger"
 	"github.com/vibed-project/StewarD/internal/profile"
 	"github.com/vibed-project/StewarD/internal/resolve"
 	"github.com/vibed-project/StewarD/internal/version"
@@ -25,46 +26,57 @@ import (
 // ResolvedURI is the resource holding the caller's resolved profile.
 const ResolvedURI = "steward://profile/resolved"
 
-// HTTP headers carrying the self-reported M1 caller (spec/mcp.md).
+// HTTP headers (spec/mcp.md). The agent header is a display label only;
+// identity comes from the client key in the Authorization header.
 const (
 	HeaderAgent     = "X-Steward-Agent"
 	HeaderWorkspace = "X-Steward-Workspace"
 )
 
+// UnknownAgent labels HTTP reads without a valid key or agent header.
+const UnknownAgent = "unknown"
+
 const instructions = `StewarD holds the user's own profile: how to talk to them, what they prefer, ` +
 	`what outcomes they expect and boundaries you must never cross. Call the resolve tool ` +
 	`with a short purpose at the start of a task and follow what it returns; boundaries ` +
-	`are hard constraints. Every read is recorded and visible to the user.`
+	`are hard constraints. Every read is recorded and visible to the user. If the result says ` +
+	`the decision is pending or denied, tell the user what it says (it names the key ` +
+	`fingerprint to approve) and do not retry in a loop.`
 
 //go:embed resolved-view.schema.json
 var resolvedViewSchemaJSON []byte
 
-// CallerFunc derives the caller for one request. M1 callers are
-// self-reported (ADR-0005).
+// CallerFunc derives the caller for one request; resolve decides whether
+// its key verifies it (ADR-0006).
 type CallerFunc func(ss *mcp.ServerSession, extra *mcp.RequestExtra) (identity.Caller, error)
 
 // StdioCaller returns the caller for a stdio server started with
 // --agent/--workspace. All requests share one session id generated at
 // startup, so the ledger can group a client session's reads.
-func StdioCaller(agentID, workspaceID string) CallerFunc {
+// key is the client key from the key file; the key must belong to agentID.
+func StdioCaller(agentID, workspaceID, key string) CallerFunc {
 	sessionID := ulid.Make().String()
 	return func(ss *mcp.ServerSession, _ *mcp.RequestExtra) (identity.Caller, error) {
-		return identity.Unverified(agentID, workspaceID, clientName(ss), sessionID), nil
+		return identity.Caller{AgentID: agentID, WorkspaceID: workspaceID, Client: clientName(ss),
+			SessionID: sessionID, Key: key}, nil
 	}
 }
 
-// HTTPCaller reads the caller from the X-Steward-* headers; the session id
-// is the MCP session id.
+// HTTPCaller reads the client key from "Authorization: Bearer", which also
+// decides the agent; X-Steward-Agent only labels reads without a valid key.
+// The session id is the MCP session id.
 func HTTPCaller() CallerFunc {
 	return func(ss *mcp.ServerSession, extra *mcp.RequestExtra) (identity.Caller, error) {
 		if extra == nil || extra.Header == nil {
 			return identity.Caller{}, errors.New("no HTTP headers on request")
 		}
-		agent := extra.Header.Get(HeaderAgent)
-		if agent == "" {
-			return identity.Caller{}, fmt.Errorf("missing %s header", HeaderAgent)
+		label := extra.Header.Get(HeaderAgent)
+		if !profile.ValidID(label) {
+			label = UnknownAgent
 		}
-		return identity.Unverified(agent, extra.Header.Get(HeaderWorkspace), clientName(ss), ss.ID()), nil
+		key, _ := strings.CutPrefix(extra.Header.Get("Authorization"), "Bearer ")
+		return identity.Caller{AgentID: label, AgentFromKey: true, WorkspaceID: extra.Header.Get(HeaderWorkspace),
+			Client: clientName(ss), SessionID: ss.ID(), Key: strings.TrimSpace(key)}, nil
 	}
 }
 
@@ -109,8 +121,9 @@ func New(svc *resolve.Service, callerFn CallerFunc) (*mcp.Server, error) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:  "resolve",
 		Title: "Resolve the user's profile",
-		Description: "Returns the user's profile entries that apply to you (style, preferences, expectations, " +
-			"boundaries, context), merged across scopes. Boundaries are hard constraints. Records the read with your purpose.",
+		Description: "Returns the user's profile entries that the user has granted you (style, preferences, expectations, " +
+			"boundaries, context), merged across scopes. Boundaries are hard constraints. Records the read with your purpose. " +
+			"A new client gets nothing until the user approves it; the result then says what the user has to do.",
 		InputSchema:  resolveInputSchema,
 		OutputSchema: &outSchema,
 		// Read-only from the agent's point of view: the only write is the
@@ -178,8 +191,15 @@ func Render(v resolve.View) string {
 	if v.IdentityVerified {
 		verified = "verified"
 	}
-	fmt.Fprintf(&b, "User profile from StewarD for agent %q (identity %s). This read is recorded as access event %s.\n",
-		v.AgentID, verified, v.AccessEventID)
+	fmt.Fprintf(&b, "User profile from StewarD for agent %q (identity %s, decision %s", v.AgentID, verified, v.Access.Decision)
+	if v.Access.KeyFingerprint != "" {
+		fmt.Fprintf(&b, ", key %s", identity.FormatFingerprint(v.Access.KeyFingerprint))
+	}
+	fmt.Fprintf(&b, "). This read is recorded as access event %s.\n", v.AccessEventID)
+	if v.Access.Decision != ledger.DecisionDelivered {
+		fmt.Fprintf(&b, "\n%s\n", v.Access.Message)
+		return b.String()
+	}
 	if len(v.Entries) == 0 {
 		b.WriteString("\nThe user has not shared any profile entries with you.\n")
 		return b.String()

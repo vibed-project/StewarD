@@ -10,9 +10,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/oklog/ulid/v2"
 
+	"github.com/vibed-project/StewarD/internal/grants"
+	"github.com/vibed-project/StewarD/internal/identity"
 	"github.com/vibed-project/StewarD/internal/ledger"
 	"github.com/vibed-project/StewarD/internal/profile"
 	"github.com/vibed-project/StewarD/internal/resolve"
@@ -41,10 +45,33 @@ func openStore(t *testing.T) *sqlite.Store {
 	return st
 }
 
-// connect starts a stdio-style server for agent and connects an in-memory client.
+// approvedKey issues an approved key for agent with the default grant.
+func approvedKey(t *testing.T, st *sqlite.Store, agent string) string {
+	t.Helper()
+	key, _, err := identity.IssueKey(ctx, st, "local", agent, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.ReplaceGrant(ctx, grants.Default(ulid.Make().String(), "local", agent, time.Now())); err != nil {
+		t.Fatal(err)
+	}
+	return key
+}
+
+// connect starts a stdio-style server for an approved agent and connects
+// an in-memory client.
 func connect(t *testing.T, st *sqlite.Store, agent, clientName string) *mcp.ClientSession {
 	t.Helper()
-	srv, err := New(resolve.New(st, "local"), StdioCaller(agent, ""))
+	key := ""
+	if agent != "" {
+		key = approvedKey(t, st, agent)
+	}
+	return connectWithKey(t, st, agent, key, clientName)
+}
+
+func connectWithKey(t *testing.T, st *sqlite.Store, agent, key, clientName string) *mcp.ClientSession {
+	t.Helper()
+	srv, err := New(resolve.New(st, "local"), StdioCaller(agent, "", key))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +151,7 @@ func TestTwoClientsOverMCP(t *testing.T) {
 		t.Errorf("codex view = %+v", xv.Entries)
 	}
 	text := cres.Content[0].(*mcp.TextContent).Text
-	for _, want := range []string{"Boundaries (hard constraints", "- Never push to main. [user]", "- Short answers. [user]", `agent "claude-code" (identity unverified)`, cv.AccessEventID} {
+	for _, want := range []string{"Boundaries (hard constraints", "- Never push to main. [user]", "- Short answers. [user]", `agent "claude-code" (identity verified, decision delivered, key `, cv.AccessEventID} {
 		if !strings.Contains(text, want) {
 			t.Errorf("text content missing %q:\n%s", want, text)
 		}
@@ -142,6 +169,29 @@ func TestTwoClientsOverMCP(t *testing.T) {
 	}
 	if len(evs[1].Entries) != 2 || evs[1].Entries[1].ID != xv.Entries[1].ID {
 		t.Errorf("codex event entries = %+v", evs[1].Entries)
+	}
+}
+
+func TestPendingClientGetsNothingAndIsToldWhatToDo(t *testing.T) {
+	st := openStore(t)
+	key, _ := identity.MintKey()
+	k, _, err := identity.RegisterStdioKey(ctx, st, "local", "new-agent", key, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs := connectWithKey(t, st, "new-agent", key, "c")
+	res, v := callResolve(t, cs, "p")
+	if res.IsError || v.Access.Decision != ledger.DecisionPending || len(v.Entries) != 0 {
+		t.Fatalf("result %+v view %+v", res, v)
+	}
+	text := res.Content[0].(*mcp.TextContent).Text
+	for _, want := range []string{"decision pending", identity.FormatFingerprint(k.Fingerprint), "stewardd ui"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("text missing %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "Never push to main.") {
+		t.Error("pending client received entries")
 	}
 }
 
@@ -188,14 +238,14 @@ func TestInvalidPurposeIsAToolErrorAndNotRecorded(t *testing.T) {
 
 func TestStdioWithoutAgentFails(t *testing.T) {
 	st := openStore(t)
-	cs := connect(t, st, "", "c")
+	cs := connectWithKey(t, st, "", "", "c")
 	res, _ := callResolve(t, cs, "p")
 	if !res.IsError {
 		t.Error("resolve without agent id succeeded")
 	}
 }
 
-// headerTransport adds the self-reported caller headers.
+// headerTransport adds caller headers.
 type headerTransport struct {
 	h    http.Header
 	base http.RoundTripper
@@ -234,9 +284,11 @@ func connectHTTP(t *testing.T, url string, h http.Header) *mcp.ClientSession {
 func TestStreamableHTTP(t *testing.T) {
 	st := openStore(t)
 	ts := httpServer(t, st)
-	cs := connectHTTP(t, ts.URL, http.Header{HeaderAgent: {"codex"}, HeaderWorkspace: {"kontor"}})
+	key := approvedKey(t, st, "codex")
+	// The agent header is only a label; the key decides the agent.
+	cs := connectHTTP(t, ts.URL, http.Header{"Authorization": {"Bearer " + key}, HeaderAgent: {"claims-to-be-claude"}, HeaderWorkspace: {"kontor"}})
 	_, v := callResolve(t, cs, "over http")
-	if v.AgentID != "codex" || v.WorkspaceID != "kontor" || len(v.Entries) != 2 || v.Entries[1].Value.Text != "Detailed answers." {
+	if v.AgentID != "codex" || !v.IdentityVerified || v.Access.Decision != ledger.DecisionDelivered || v.WorkspaceID != "kontor" || len(v.Entries) != 2 || v.Entries[1].Value.Text != "Detailed answers." {
 		t.Errorf("view = %+v", v)
 	}
 	evs := events(t, st)
@@ -245,15 +297,34 @@ func TestStreamableHTTP(t *testing.T) {
 	}
 }
 
-func TestStreamableHTTPRequiresAgentHeader(t *testing.T) {
+func TestStreamableHTTPWithoutValidKeyIsDeniedAndRecorded(t *testing.T) {
 	st := openStore(t)
-	cs := connectHTTP(t, httpServer(t, st).URL, http.Header{})
-	res, _ := callResolve(t, cs, "p")
-	if !res.IsError || !strings.Contains(res.Content[0].(*mcp.TextContent).Text, HeaderAgent) {
-		t.Errorf("result = %+v", res)
+	url := httpServer(t, st).URL
+	unknown, _ := identity.MintKey()
+	for _, tc := range []struct {
+		name  string
+		h     http.Header
+		agent string
+	}{
+		{"no headers", http.Header{}, UnknownAgent},
+		{"label only", http.Header{HeaderAgent: {"codex"}}, "codex"},
+		{"bad label", http.Header{HeaderAgent: {"a b"}}, UnknownAgent},
+		{"unknown key", http.Header{"Authorization": {"Bearer " + unknown}}, UnknownAgent},
+		{"not bearer", http.Header{"Authorization": {"Basic Zm9vOmJhcg=="}, HeaderAgent: {"codex"}}, "codex"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res, v := callResolve(t, connectHTTP(t, url, tc.h), "p")
+			if res.IsError || v.Access.Decision != ledger.DecisionDenied || len(v.Entries) != 0 || v.AgentID != tc.agent {
+				t.Errorf("result %+v view %+v", res, v)
+			}
+		})
 	}
-	if evs := events(t, st); len(evs) != 0 {
-		t.Errorf("recorded %d events", len(evs))
+	evs := events(t, st)
+	if len(evs) != 5 {
+		t.Fatalf("recorded %d events, want 5", len(evs))
+	}
+	if keys, _ := st.ListKeys(ctx, "local", ""); len(keys) != 0 {
+		t.Errorf("HTTP registered keys: %+v", keys)
 	}
 }
 
@@ -288,7 +359,7 @@ func TestEmbeddedSchemaMatchesSpec(t *testing.T) {
 }
 
 func TestRenderEmptyProfile(t *testing.T) {
-	out := Render(resolve.View{AgentID: "a", AccessEventID: "E", Entries: []resolve.Entry{}})
+	out := Render(resolve.View{AgentID: "a", AccessEventID: "E", Access: resolve.Access{Decision: ledger.DecisionDelivered}, Entries: []resolve.Entry{}})
 	if !strings.Contains(out, "has not shared any profile entries") {
 		t.Errorf("render = %q", out)
 	}

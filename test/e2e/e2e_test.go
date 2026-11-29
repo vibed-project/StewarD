@@ -1,9 +1,11 @@
 //go:build e2e
 
-// Package e2e runs the M1 done criterion against the built stewardd binary:
-// two MCP clients, each a real stdio subprocess, receive their correctly
-// merged profiles, and the served API shows both reads with entries and
-// versions. Run with `make test-e2e`.
+// Package e2e runs the milestone done criteria against the built stewardd
+// binary, with MCP clients as real stdio subprocesses. M1: two clients
+// receive their correctly merged profiles and the served API shows both
+// reads with entries and versions. M2: a new client gets nothing until the
+// user approves it, and revoking stops the next resolve. Run with
+// `make test-e2e`.
 package e2e
 
 import (
@@ -24,6 +26,11 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/oklog/ulid/v2"
+
+	"github.com/vibed-project/StewarD/internal/grants"
+	"github.com/vibed-project/StewarD/internal/store"
+	"github.com/vibed-project/StewarD/internal/store/sqlite"
 )
 
 var bin string // path to the stewardd binary built in TestMain
@@ -101,9 +108,12 @@ func startServe(t *testing.T, db string) (string, func()) {
 }
 
 // stdioClient launches `stewardd mcp` as a subprocess, like an MCP host does.
-func stdioClient(t *testing.T, ctx context.Context, db, agent, clientName string) *mcp.ClientSession {
+// XDG_CONFIG_HOME points at cfg so key files never land in the real
+// user's configuration.
+func stdioClient(t *testing.T, ctx context.Context, db, cfg, agent, clientName string) *mcp.ClientSession {
 	t.Helper()
 	cmd := exec.Command(bin, "mcp", "--db", db, "--agent", agent)
+	cmd.Env = append(os.Environ(), "XDG_CONFIG_HOME="+cfg)
 	cs, err := mcp.NewClient(&mcp.Implementation{Name: clientName, Version: "1.0"}, nil).
 		Connect(ctx, &mcp.CommandTransport{Command: cmd}, nil)
 	if err != nil {
@@ -123,10 +133,15 @@ type viewEntry struct {
 }
 
 type view struct {
-	AgentID          string      `json:"agent_id"`
-	IdentityVerified bool        `json:"identity_verified"`
-	AccessEventID    string      `json:"access_event_id"`
-	Entries          []viewEntry `json:"entries"`
+	AgentID          string `json:"agent_id"`
+	IdentityVerified bool   `json:"identity_verified"`
+	Access           struct {
+		Decision       string `json:"decision"`
+		KeyFingerprint string `json:"key_fingerprint"`
+		Message        string `json:"message"`
+	} `json:"access"`
+	AccessEventID string      `json:"access_event_id"`
+	Entries       []viewEntry `json:"entries"`
 }
 
 func resolveVia(t *testing.T, ctx context.Context, cs *mcp.ClientSession, purpose string) view {
@@ -199,6 +214,7 @@ type event struct {
 	SessionID        string `json:"session_id"`
 	Purpose          string `json:"purpose"`
 	IdentityVerified bool   `json:"identity_verified"`
+	Decision         string `json:"decision"`
 	Entries          []struct {
 		ID      string `json:"id"`
 		Version int    `json:"version"`
@@ -230,12 +246,58 @@ func refsOfView(v view) string {
 	return strings.Join(s, ",")
 }
 
-// TestM1DoneCriterion: "two different MCP clients receive their correctly
-// merged profile, and the UI shows both reads with entries and versions".
-func TestM1DoneCriterion(t *testing.T) {
+// approvePending approves every pending key and gives its agent the default
+// grant, as the user would in the UI. It opens the shared database directly
+// until the REST admin API exists; serve and the stdio clients keep running.
+func approvePending(t *testing.T, ctx context.Context, db string) {
+	t.Helper()
+	st, err := sqlite.Open(ctx, db, sqlite.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	keys, err := st.ListKeys(ctx, "local", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range keys {
+		if k.Status != store.KeyPending {
+			continue
+		}
+		if _, err := st.ApproveKey(ctx, "local", k.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.ReplaceGrant(ctx, grants.Default(ulid.Make().String(), "local", k.AgentID, time.Now())); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func revokeGrant(t *testing.T, ctx context.Context, db, agent string) {
+	t.Helper()
+	st, err := sqlite.Open(ctx, db, sqlite.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	g, err := st.CurrentGrant(ctx, "local", agent)
+	if err != nil || g == nil {
+		t.Fatalf("current grant of %s: %v %v", agent, g, err)
+	}
+	if _, err := st.RevokeGrant(ctx, "local", g.ID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestDoneCriteria covers M1 ("two different MCP clients receive their
+// correctly merged profile, and the UI shows both reads with entries and
+// versions") and M2 ("a new agent gets nothing until the user approves it,
+// and revoking stops the next resolve").
+func TestDoneCriteria(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	db := filepath.Join(t.TempDir(), "steward.db")
+	cfg := t.TempDir()
 	base, stopServe := startServe(t, db)
 
 	// The user writes their profile through the API the UI uses.
@@ -253,8 +315,22 @@ func TestM1DoneCriterion(t *testing.T) {
 		"value": map[string]any{"text": "SECRET employer"}})
 
 	// Two different MCP clients, each a separate stdio process, as hosts launch them.
-	claude := stdioClient(t, ctx, db, "claude-code", "Claude Code")
-	codex := stdioClient(t, ctx, db, "codex", "codex-cli")
+	claude := stdioClient(t, ctx, db, cfg, "claude-code", "Claude Code")
+	codex := stdioClient(t, ctx, db, cfg, "codex", "codex-cli")
+
+	// M2: new clients get nothing until the user approves them.
+	for _, cs := range []*mcp.ClientSession{claude, codex} {
+		v := resolveVia(t, ctx, cs, "first contact")
+		if v.Access.Decision != "pending" || len(v.Entries) != 0 || v.IdentityVerified || v.Access.KeyFingerprint == "" {
+			t.Fatalf("new client view = %+v", v)
+		}
+	}
+	for _, agent := range []string{"claude-code", "codex"} {
+		if fi, err := os.Stat(filepath.Join(cfg, "steward", "keys", agent+".key")); err != nil || fi.Mode().Perm() != 0o600 {
+			t.Errorf("key file for %s: %v %v", agent, fi, err)
+		}
+	}
+	approvePending(t, ctx, db)
 
 	cv := resolveVia(t, ctx, claude, "write release notes")
 	xv := resolveVia(t, ctx, codex, "review PR 42")
@@ -276,8 +352,8 @@ func TestM1DoneCriterion(t *testing.T) {
 		if strings.Contains(texts(v), "SECRET") {
 			t.Errorf("%s received a restricted entry", v.AgentID)
 		}
-		if v.IdentityVerified {
-			t.Errorf("%s marked verified in M1", v.AgentID)
+		if !v.IdentityVerified || v.Access.Decision != "delivered" {
+			t.Errorf("%s after approval: verified %v, decision %s", v.AgentID, v.IdentityVerified, v.Access.Decision)
 		}
 	}
 
@@ -293,9 +369,15 @@ func TestM1DoneCriterion(t *testing.T) {
 
 	// The served API (what the UI shows) has every read with entries and versions.
 	evs := ledgerEvents(t, base)
-	if len(evs) != 3 {
-		t.Fatalf("ledger has %d events, want 3", len(evs))
+	if len(evs) != 5 {
+		t.Fatalf("ledger has %d events, want 5", len(evs))
 	}
+	for _, e := range evs[:2] {
+		if e.Decision != "pending" || len(e.Entries) != 0 || e.IdentityVerified {
+			t.Errorf("first-contact event = %+v", e)
+		}
+	}
+	evs = evs[2:]
 	checks := []struct {
 		agent, client, purpose string
 		v                      view
@@ -306,7 +388,7 @@ func TestM1DoneCriterion(t *testing.T) {
 	}
 	for i, c := range checks {
 		e := evs[i]
-		if e.AgentID != c.agent || e.Client != c.client || e.Purpose != c.purpose || e.IdentityVerified {
+		if e.AgentID != c.agent || e.Client != c.client || e.Purpose != c.purpose || !e.IdentityVerified || e.Decision != "delivered" {
 			t.Errorf("event %d = %+v", i+1, e)
 		}
 		if refsOf(e) != refsOfView(c.v) {
@@ -338,7 +420,7 @@ func TestM1DoneCriterion(t *testing.T) {
 	if !strings.Contains(texts(cv2), "release/*") {
 		t.Errorf("edit not visible: %s", texts(cv2))
 	}
-	evs = ledgerEvents(t, base)
+	evs = ledgerEvents(t, base)[2:]
 	if refsOf(evs[0]) == refsOf(evs[3]) || !strings.Contains(refsOf(evs[3]), push.ID+"@2") || !strings.Contains(refsOf(evs[0]), push.ID+"@1") {
 		t.Errorf("versions not recorded: first %s, last %s", refsOf(evs[0]), refsOf(evs[3]))
 	}
@@ -351,9 +433,18 @@ func TestM1DoneCriterion(t *testing.T) {
 		t.Errorf("version 1 text = %q", old.Value.Text)
 	}
 
+	// M2: revoking stops the next resolve, in the running client process.
+	revokeGrant(t, ctx, db, "codex")
+	if v := resolveVia(t, ctx, codex, "after revoke"); v.Access.Decision != "denied" || len(v.Entries) != 0 {
+		t.Errorf("after revoke = %+v", v)
+	}
+	if v := resolveVia(t, ctx, claude, "unaffected"); v.Access.Decision != "delivered" {
+		t.Errorf("claude-code after codex revoke = %s", v.Access.Decision)
+	}
+
 	// The chain verifies from the CLI too, while serve is still running.
 	out, err := exec.Command(bin, "ledger", "verify", "--db", db).CombinedOutput()
-	if err != nil || !strings.Contains(string(out), "OK: 4 records verified.") {
+	if err != nil || !strings.Contains(string(out), "OK: 8 records verified.") {
 		t.Errorf("ledger verify: %v\n%s", err, out)
 	}
 

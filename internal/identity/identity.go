@@ -17,21 +17,25 @@ import (
 // MaxClientLen caps the self-reported client and session strings.
 const MaxClientLen = 128
 
-// Caller is the party a resolve is for.
+// maxKeyLen caps a presented key before it is parsed; longer is malformed.
+const maxKeyLen = 256
+
+// Caller is the party a resolve is for, as the transport saw it. Whether
+// it is verified is decided by resolve from Key (ADR-0006, spec/access.md).
 type Caller struct {
-	AgentID     string // selects agent:<id> entries
-	WorkspaceID string // optional, selects workspace:<id> entries
-	Client      string // client or tool name, display only
-	SessionID   string // transport session, display only
-	Verified    bool   // false in M1
+	// AgentID is the agent the caller names. Over stdio it comes from
+	// --agent and the key must belong to it. Over HTTP (AgentFromKey) it
+	// is only a label, used when no registered key is presented.
+	AgentID      string
+	AgentFromKey bool
+	WorkspaceID  string // optional, selects workspace:<id> entries
+	Client       string // client or tool name, display only
+	SessionID    string // transport session, display only
+	Key          string // presented client key, "" if none
 }
 
-// Unverified builds an M1 caller from self-reported values.
-func Unverified(agentID, workspaceID, client, sessionID string) Caller {
-	return Caller{AgentID: agentID, WorkspaceID: workspaceID, Client: client, SessionID: sessionID}
-}
-
-// Validate checks the caller's fields.
+// Validate checks the caller's fields. A missing or malformed Key is not
+// an error: resolve records it as a denied read.
 func (c Caller) Validate() error {
 	var p []string
 	if !profile.ValidID(c.AgentID) {
@@ -44,6 +48,9 @@ func (c Caller) Validate() error {
 		if utf8.RuneCountInString(v) > MaxClientLen {
 			p = append(p, fmt.Sprintf("%s is longer than %d characters", name, MaxClientLen))
 		}
+	}
+	if len(c.Key) > maxKeyLen {
+		p = append(p, "key is too long")
 	}
 	if len(p) > 0 {
 		return fmt.Errorf("invalid caller: %s", strings.Join(p, "; "))

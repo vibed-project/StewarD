@@ -18,6 +18,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	_ "modernc.org/sqlite" // registers the "sqlite" driver
@@ -40,6 +41,11 @@ type Options struct {
 type Store struct {
 	db  *sql.DB
 	now func() time.Time
+	// writeMu queues this process's write transactions. SQLite's busy
+	// handler is not fair, so without it a stream of resolves on other
+	// connections could starve a revocation past the busy timeout. Other
+	// processes still wait on the database lock (busy_timeout).
+	writeMu sync.Mutex
 }
 
 var _ store.Store = (*Store)(nil)
@@ -108,6 +114,8 @@ func (s *Store) InTx(ctx context.Context, fn func(store.Tx) error) error {
 }
 
 func (s *Store) inTx(ctx context.Context, fn func(*tx) error) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	sqlTx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("sqlite: begin: %w", err)

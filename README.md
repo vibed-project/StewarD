@@ -9,8 +9,10 @@ what, when, and for what purpose.
 
 > **Status: pre-alpha.** M1 (local MVP) is complete: single user, single
 > machine, self-reported agent identity; see [Limits of M1](#limits-of-m1).
-> M2 (client keys, grants, consent) is being built on `main`; until it
-> is finished, every connected agent still receives the full profile.
+> M2 (client keys, grants, consent) is being built on `main`. Resolve
+> already enforces it: a new client gets nothing until it is approved.
+> Approving through the UI, REST or CLI lands in the next commits, so
+> `main` is not usable day to day until M2 is finished.
 
 ## What it is, and what it is not
 

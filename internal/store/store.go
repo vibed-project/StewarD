@@ -93,6 +93,8 @@ type Tx interface {
 type Store interface {
 	Tx
 	// InTx runs fn in one write transaction. fn's error rolls it back.
+	// fn must use the Tx it is given, never the Store: drivers may queue
+	// write transactions, so a Store write inside fn can deadlock.
 	InTx(ctx context.Context, fn func(Tx) error) error
 	Close() error
 }

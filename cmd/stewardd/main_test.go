@@ -16,6 +16,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/vibed-project/StewarD/internal/grants"
 	"github.com/vibed-project/StewarD/internal/identity"
 	"github.com/vibed-project/StewarD/internal/profile"
 	"github.com/vibed-project/StewarD/internal/resolve"
@@ -58,6 +59,7 @@ func TestRun(t *testing.T) {
 		{name: "serve refuses LAN address", args: []string{"serve", "--addr", "192.168.1.5:7474"}, wantCode: 2, wantErr: "not a loopback address"},
 		{name: "unknown flag", args: []string{"serve", "--bogus"}, wantCode: 2, wantErr: "flag provided but not defined"},
 		{name: "stray argument", args: []string{"mcp", "--agent", "a", "extra"}, wantCode: 2, wantErr: `unexpected argument "extra"`},
+		{name: "mcp bad agent", args: []string{"mcp", "--agent", "../x"}, wantCode: 2, wantErr: "--agent"},
 		{name: "ledger without verify", args: []string{"ledger"}, wantCode: 2, wantErr: "stewardd ledger verify"},
 		{name: "half a head", args: []string{"ledger", "verify", "--head-seq", "3"}, wantCode: 2, wantErr: "must be given together"},
 		{name: "verify missing database", args: []string{"ledger", "verify", "--db", "/nonexistent/steward.db"}, wantCode: 1, wantErr: "/nonexistent/steward.db"},
@@ -125,7 +127,7 @@ func seed(t *testing.T) string {
 	}
 	svc := resolve.New(st, ownerID)
 	for _, a := range []string{"claude-code", "codex"} {
-		if _, err := svc.Resolve(context.Background(), identity.Unverified(a, "", "", ""), "p"); err != nil {
+		if _, err := svc.Resolve(context.Background(), identity.Caller{AgentID: a}, "p"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -242,9 +244,22 @@ func TestServe(t *testing.T) {
 		t.Fatalf("POST /v1/entries: %d", resp.StatusCode)
 	}
 
-	// MCP over streamable HTTP
+	// MCP over streamable HTTP with an issued key (REST for this arrives
+	// with the admin API; the database is shared, so issue it directly).
+	kst, err := openStore(ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, _, err := identity.IssueKey(ctx, kst, ownerID, "smoke", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := kst.ReplaceGrant(ctx, grants.Default("G1", ownerID, "smoke", time.Now())); err != nil {
+		t.Fatal(err)
+	}
+	kst.Close()
 	tr := &mcp.StreamableClientTransport{Endpoint: base + "/mcp",
-		HTTPClient: &http.Client{Transport: headerRT{http.Header{"X-Steward-Agent": {"smoke"}}}}}
+		HTTPClient: &http.Client{Transport: headerRT{http.Header{"Authorization": {"Bearer " + key}}}}}
 	cs, err := mcp.NewClient(&mcp.Implementation{Name: "smoke-client", Version: "1"}, nil).Connect(ctx, tr, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -295,5 +310,58 @@ func TestServe(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("serve did not shut down")
+	}
+}
+
+// The first stdio run creates a private key file and a pending key; the
+// state goes to stderr, never stdout (which carries the protocol).
+func TestStdioKeyFirstRunAndStates(t *testing.T) {
+	ctx := context.Background()
+	db := filepath.Join(t.TempDir(), "steward.db")
+	st, err := openStore(ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	path := filepath.Join(t.TempDir(), "keys", "claude-code.key")
+
+	var errOut bytes.Buffer
+	key, err := stdioKey(ctx, st, "claude-code", path, &errOut)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Stat(path); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("key file: %v %v", fi, err)
+	}
+	k, err := st.GetKeyByHash(ctx, ownerID, identity.Hash(key))
+	if err != nil || k.Status != "pending" {
+		t.Fatalf("registered key = %+v %v", k, err)
+	}
+	if out := errOut.String(); !strings.Contains(out, "was created in") || !strings.Contains(out, identity.FormatFingerprint(k.Fingerprint)) {
+		t.Errorf("first run stderr = %q", out)
+	}
+
+	for _, tc := range []struct {
+		prep  func()
+		agent string
+		want  string
+	}{
+		{func() {}, "claude-code", "is waiting for approval"},
+		{func() { st.ApproveKey(ctx, ownerID, k.ID) }, "claude-code", "is approved"},
+		{func() {}, "codex", `belongs to agent "claude-code"`},
+		{func() { st.RevokeKey(ctx, ownerID, k.ID) }, "claude-code", "was revoked"},
+	} {
+		tc.prep()
+		errOut.Reset()
+		again, err := stdioKey(ctx, st, tc.agent, path, &errOut)
+		if err != nil || again != key {
+			t.Fatalf("rerun: %v", err)
+		}
+		if !strings.Contains(errOut.String(), tc.want) {
+			t.Errorf("stderr = %q, want %q", errOut.String(), tc.want)
+		}
+	}
+	if keys, _ := st.ListKeys(ctx, ownerID, ""); len(keys) != 1 {
+		t.Errorf("reruns registered %d keys", len(keys))
 	}
 }

@@ -6,7 +6,11 @@ import (
 	"fmt"
 	"path/filepath"
 	"testing"
+	"time"
 
+	"github.com/oklog/ulid/v2"
+
+	"github.com/vibed-project/StewarD/internal/grants"
 	"github.com/vibed-project/StewarD/internal/identity"
 	"github.com/vibed-project/StewarD/internal/ledger"
 	"github.com/vibed-project/StewarD/internal/profile"
@@ -39,6 +43,25 @@ func (f fixture) add(t *testing.T, s profile.Scope, c profile.Category, key, tex
 		t.Fatal(err)
 	}
 	return e
+}
+
+// approve issues an approved key for agent with the default grant and
+// returns a caller presenting it (stdio style: the agent must match).
+func (f fixture) approve(t *testing.T, agent string) identity.Caller {
+	t.Helper()
+	key, _, err := identity.IssueKey(ctx, f.st, "local", agent, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.st.ReplaceGrant(ctx, grants.Default(ulid.Make().String(), "local", agent, time.Now())); err != nil {
+		t.Fatal(err)
+	}
+	return identity.Caller{AgentID: agent, Key: key}
+}
+
+func with(c identity.Caller, ws, client, session string) identity.Caller {
+	c.WorkspaceID, c.Client, c.SessionID = ws, client, session
+	return c
 }
 
 func (f fixture) events(t *testing.T) []ledger.Event {
@@ -78,11 +101,11 @@ func TestTwoAgentsGetTheirOwnMergedView(t *testing.T) {
 	f.add(t, profile.AgentScope("claude-code"), profile.CategoryPreference, "", "Prefers Go.", n)
 	f.add(t, profile.UserScope(), profile.CategoryContext, "employer", "secret", profile.SensitivityRestricted)
 
-	cv, err := f.svc.Resolve(ctx, identity.Unverified("claude-code", "", "Claude Code", "s1"), "write release notes")
+	cv, err := f.svc.Resolve(ctx, with(f.approve(t, "claude-code"), "", "Claude Code", "s1"), "write release notes")
 	if err != nil {
 		t.Fatal(err)
 	}
-	xv, err := f.svc.Resolve(ctx, identity.Unverified("codex", "", "codex-cli", "s2"), "review a PR")
+	xv, err := f.svc.Resolve(ctx, with(f.approve(t, "codex"), "", "codex-cli", "s2"), "review a PR")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +133,8 @@ func TestTwoAgentsGetTheirOwnMergedView(t *testing.T) {
 		if e.ID != tc.view.AccessEventID || !e.TS.Equal(tc.view.ResolvedAt) {
 			t.Errorf("event %d id/ts do not match the view", i)
 		}
-		if e.AgentID != tc.agent || e.Client != tc.client || e.SessionID != tc.session || e.Purpose != tc.reason || e.IdentityVerified {
+		if e.AgentID != tc.agent || e.Client != tc.client || e.SessionID != tc.session || e.Purpose != tc.reason ||
+			!e.IdentityVerified || e.Decision != ledger.DecisionDelivered || e.GrantID == nil || *e.GrantID != tc.view.Access.GrantID || e.KeyID == "" {
 			t.Errorf("event %d = %+v", i, e)
 		}
 		if fmt.Sprint(e.Entries) != fmt.Sprint(refs(tc.view)) {
@@ -122,10 +146,11 @@ func TestTwoAgentsGetTheirOwnMergedView(t *testing.T) {
 	}
 }
 
-func TestRestrictedNeverDeliveredOrRecorded(t *testing.T) {
+// The default grant does not include restricted entries.
+func TestRestrictedNotDeliveredByDefault(t *testing.T) {
 	f := setup(t)
 	secret := f.add(t, profile.UserScope(), profile.CategoryContext, "employer", "ACME", profile.SensitivityRestricted)
-	v, err := f.svc.Resolve(ctx, identity.Unverified("claude-code", "", "", ""), "p")
+	v, err := f.svc.Resolve(ctx, f.approve(t, "claude-code"), "p")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,10 +167,11 @@ func TestWorkspaceScope(t *testing.T) {
 	n := profile.SensitivityNormal
 	f.add(t, profile.UserScope(), profile.CategoryPreference, "lang", "English", n)
 	f.add(t, profile.WorkspaceScope("kontor"), profile.CategoryPreference, "lang", "German", n)
-	with, _ := f.svc.Resolve(ctx, identity.Unverified("a", "kontor", "", ""), "p")
-	without, _ := f.svc.Resolve(ctx, identity.Unverified("a", "", "", ""), "p")
-	if fmt.Sprint(texts(with)) != "[German]" || fmt.Sprint(texts(without)) != "[English]" {
-		t.Errorf("with workspace %v, without %v", texts(with), texts(without))
+	c := f.approve(t, "a")
+	inWS, _ := f.svc.Resolve(ctx, with(c, "kontor", "", ""), "p")
+	noWS, _ := f.svc.Resolve(ctx, c, "p")
+	if fmt.Sprint(texts(inWS)) != "[German]" || fmt.Sprint(texts(noWS)) != "[English]" {
+		t.Errorf("with workspace %v, without %v", texts(inWS), texts(noWS))
 	}
 	if evs := f.events(t); evs[0].WorkspaceID != "kontor" || evs[1].WorkspaceID != "" {
 		t.Errorf("workspace not recorded: %q, %q", evs[0].WorkspaceID, evs[1].WorkspaceID)
@@ -155,7 +181,7 @@ func TestWorkspaceScope(t *testing.T) {
 func TestEditsShowUpAsNewVersionsInTheLedger(t *testing.T) {
 	f := setup(t)
 	e := f.add(t, profile.UserScope(), profile.CategoryStyle, "tone", "v1", profile.SensitivityNormal)
-	caller := identity.Unverified("a", "", "", "")
+	caller := f.approve(t, "a")
 	f.svc.Resolve(ctx, caller, "p")
 	if _, err := f.st.UpdateEntry(ctx, "local", e.ID, 1, profile.Entry{Scope: profile.UserScope(), Category: profile.CategoryStyle,
 		Key: "tone", Value: profile.Value{Text: "v2"}, Sensitivity: profile.SensitivityNormal}); err != nil {
@@ -173,7 +199,7 @@ func TestEditsShowUpAsNewVersionsInTheLedger(t *testing.T) {
 
 func TestEmptyProfileIsStillRecorded(t *testing.T) {
 	f := setup(t)
-	v, err := f.svc.Resolve(ctx, identity.Unverified("a", "", "", ""), PurposeResourceRead)
+	v, err := f.svc.Resolve(ctx, f.approve(t, "a"), PurposeResourceRead)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,10 +220,10 @@ func TestInvalidRequestsRecordNothing(t *testing.T) {
 		caller  identity.Caller
 		purpose string
 	}{
-		{"no agent", identity.Unverified("", "", "", ""), "p"},
-		{"bad workspace", identity.Unverified("a", "bad/ws", "", ""), "p"},
-		{"blank purpose", identity.Unverified("a", "", "", ""), "  "},
-		{"long purpose", identity.Unverified("a", "", "", ""), string(make([]byte, 300))},
+		{"no agent", identity.Caller{}, "p"},
+		{"bad workspace", identity.Caller{AgentID: "a", WorkspaceID: "bad/ws"}, "p"},
+		{"blank purpose", identity.Caller{AgentID: "a"}, "  "},
+		{"long purpose", identity.Caller{AgentID: "a"}, string(make([]byte, 300))},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -230,6 +256,8 @@ func TestConcurrentResolvesAndEditsStayConsistent(t *testing.T) {
 		t.Fatal(err)
 	}
 	svcs := []*Service{New(a, "local"), New(b, "local")}
+	fa := fixture{st: a, svc: svcs[0]}
+	callers := []identity.Caller{fa.approve(t, "agent-0"), fa.approve(t, "agent-1")}
 
 	type result struct {
 		v   View
@@ -249,7 +277,7 @@ func TestConcurrentResolvesAndEditsStayConsistent(t *testing.T) {
 	}()
 	for i := 0; i < 40; i++ {
 		go func(i int) {
-			v, err := svcs[i%2].Resolve(ctx, identity.Unverified(fmt.Sprintf("agent-%d", i%2), "", "", ""), "p")
+			v, err := svcs[i%2].Resolve(ctx, callers[i%2], "p")
 			results <- result{v, err}
 		}(i)
 	}

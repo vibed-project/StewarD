@@ -9,7 +9,11 @@
 - Store: client keys, immutable grants, access requests; ledger records
   gain `decision` and `key_id` (M1 records verify unchanged).
 - Client key minting, private key files and key checks.
-- Not yet enforced by resolve, MCP, REST or the UI.
+- Resolve enforces keys and grants: decision delivered/pending/denied
+  in the view (`access`) and the ledger; stdio `stewardd mcp` creates a
+  key file on first run and registers it as pending (`--key-file`);
+  HTTP clients authenticate with `Authorization: Bearer`.
+- Not yet: approving through REST, UI or CLI; `request_access`.
 
 ## Unreleased — M1 (local MVP)
 

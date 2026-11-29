@@ -4,7 +4,7 @@
   "description": "What a resolve returns: the merged profile for one caller and the id of the access event that recorded it. See merge-rules.md.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["owner_id", "agent_id", "identity_verified", "access_event_id", "resolved_at", "entries"],
+  "required": ["owner_id", "agent_id", "identity_verified", "access_event_id", "resolved_at", "access", "entries"],
   "properties": {
     "owner_id": { "type": "string" },
     "agent_id": { "type": "string" },
@@ -14,7 +14,7 @@
     "resolved_at": { "type": "string", "format": "date-time" },
     "access": {
       "type": "object",
-      "description": "The resolve decision (access.md). entries is empty unless decision is delivered. Becomes required when M2 resolve lands.",
+      "description": "The resolve decision (access.md). entries is empty unless decision is delivered.",
       "additionalProperties": false,
       "required": ["decision", "message"],
       "properties": {

@@ -1,5 +1,11 @@
 # Connecting MCP clients
 
+> **M2 in progress.** Since M2, each client needs a client key that the
+> user approves: stdio clients create one on first start (see
+> [ADR-0006](adr/ADR-0006-local-client-keys.md)); HTTP clients send
+> `Authorization: Bearer stwd_...`, and `X-Steward-Agent` is only a
+> label. The approval steps and this guide are updated when M2 is done.
+
 Every client needs an **agent id**. It decides which `agent:<id>` entries
 the client receives and labels its reads in the ledger. Pick one id per
 agent and keep it stable: `claude-code`, `codex`, `cursor`,

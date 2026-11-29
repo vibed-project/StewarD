@@ -1,7 +1,9 @@
-// Package resolve implements the resolve operation: merge the entries a
-// caller may see and record the read in the ledger, atomically.
+// Package resolve implements the resolve operation: decide what a caller
+// may see (client key and grant), merge it and record the read in the
+// ledger, atomically.
 //
-// Normative references: spec/merge-rules.md, spec/ledger.md, ADR-0003/0004.
+// Normative references: spec/access.md, spec/merge-rules.md,
+// spec/ledger.md, ADR-0003/0004/0006/0007.
 package resolve
 
 import (
@@ -10,6 +12,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/vibed-project/StewarD/internal/grants"
 	"github.com/vibed-project/StewarD/internal/identity"
 	"github.com/vibed-project/StewarD/internal/ledger"
 	"github.com/vibed-project/StewarD/internal/profile"
@@ -35,6 +38,14 @@ type Entry struct {
 	Shadowed []string         `json:"shadowed"`
 }
 
+// Access is the decision part of a View (spec/access.md).
+type Access struct {
+	Decision       ledger.Decision `json:"decision"`
+	GrantID        string          `json:"grant_id,omitempty"`
+	KeyFingerprint string          `json:"key_fingerprint,omitempty"`
+	Message        string          `json:"message"`
+}
+
 // View is the resolved profile for one caller (spec/merge-rules.md).
 type View struct {
 	OwnerID          string    `json:"owner_id"`
@@ -43,6 +54,7 @@ type View struct {
 	IdentityVerified bool      `json:"identity_verified"`
 	AccessEventID    string    `json:"access_event_id"`
 	ResolvedAt       time.Time `json:"resolved_at"`
+	Access           Access    `json:"access"`
 	Entries          []Entry   `json:"entries"`
 }
 
@@ -51,56 +63,78 @@ type View struct {
 type Service struct {
 	store   store.Store
 	ownerID string
+	// Now is the clock used to decide whether a grant has expired.
+	Now func() time.Time
 }
 
 // New returns a Service for ownerID backed by st.
 func New(st store.Store, ownerID string) *Service {
-	return &Service{store: st, ownerID: ownerID}
+	return &Service{store: st, ownerID: ownerID, Now: time.Now}
 }
 
-// Resolve merges the owner's entries for caller and appends one access
-// event recording exactly what was delivered, in one transaction.
+// Resolve decides what caller may receive, merges it and appends one
+// access event recording the decision and exactly what was delivered, all
+// in one transaction, so a revocation committed before it is always seen.
 func (s *Service) Resolve(ctx context.Context, caller identity.Caller, purpose string) (View, error) {
 	if err := caller.Validate(); err != nil {
 		return View{}, fmt.Errorf("%w: %v", ErrInvalidRequest, err)
 	}
-	draft := ledger.Draft{
-		OwnerID:          s.ownerID,
-		AgentID:          caller.AgentID,
-		IdentityVerified: caller.Verified,
-		Client:           caller.Client,
-		SessionID:        caller.SessionID,
-		WorkspaceID:      caller.WorkspaceID,
-		Purpose:          purpose,
-		Entries:          []ledger.EntryRef{},
-		Decision:         ledger.DecisionDelivered, // M2 authorization lands in a later commit
-	}
-	if err := draft.Validate(); err != nil {
+	if err := (ledger.Draft{OwnerID: s.ownerID, AgentID: caller.AgentID, Purpose: purpose,
+		Decision: ledger.DecisionDenied}).Validate(); err != nil {
 		return View{}, fmt.Errorf("%w: %v", ErrInvalidRequest, err)
 	}
 
 	var view View
 	err := s.store.InTx(ctx, func(tx store.Tx) error {
-		entries, err := tx.ListEntries(ctx, s.ownerID, store.ListOptions{})
+		d, err := s.decide(ctx, tx, caller)
 		if err != nil {
 			return err
 		}
-		merged := profile.Merge(entries, profile.Caller{AgentID: caller.AgentID, WorkspaceID: caller.WorkspaceID})
-
+		draft := ledger.Draft{
+			OwnerID:          s.ownerID,
+			AgentID:          d.agentID,
+			IdentityVerified: d.verified,
+			Client:           caller.Client,
+			SessionID:        caller.SessionID,
+			WorkspaceID:      caller.WorkspaceID,
+			Purpose:          purpose,
+			Entries:          []ledger.EntryRef{},
+			Decision:         d.access.Decision,
+		}
 		view = View{
 			OwnerID:          s.ownerID,
-			AgentID:          caller.AgentID,
+			AgentID:          d.agentID,
 			WorkspaceID:      caller.WorkspaceID,
-			IdentityVerified: caller.Verified,
-			Entries:          make([]Entry, 0, len(merged)),
+			IdentityVerified: d.verified,
+			Access:           d.access,
+			Entries:          []Entry{},
 		}
-		for _, r := range merged {
-			e := r.Entry
-			view.Entries = append(view.Entries, Entry{
-				ID: e.ID, Version: e.Version, Scope: e.Scope, Category: e.Category,
-				Key: e.Key, Value: e.Value, Shadowed: r.Shadowed,
-			})
-			draft.Entries = append(draft.Entries, ledger.EntryRef{ID: e.ID, Version: e.Version})
+		if d.key != nil {
+			draft.KeyID = d.key.ID
+			if d.key.AgentID == d.agentID {
+				if err := tx.TouchKey(ctx, s.ownerID, d.key.ID, caller.Client); err != nil {
+					return err
+				}
+			}
+		}
+
+		if d.grant != nil {
+			entries, err := tx.ListEntries(ctx, s.ownerID, store.ListOptions{})
+			if err != nil {
+				return err
+			}
+			merged := profile.Merge(grants.Filter(entries, *d.grant, d.agentID), profile.Caller{
+				AgentID: d.agentID, WorkspaceID: caller.WorkspaceID, IncludeRestricted: d.grant.IncludeRestricted})
+			for _, r := range merged {
+				e := r.Entry
+				view.Entries = append(view.Entries, Entry{
+					ID: e.ID, Version: e.Version, Scope: e.Scope, Category: e.Category,
+					Key: e.Key, Value: e.Value, Shadowed: r.Shadowed,
+				})
+				draft.Entries = append(draft.Entries, ledger.EntryRef{ID: e.ID, Version: e.Version})
+			}
+			gid := d.grant.ID
+			draft.GrantID = &gid
 		}
 
 		ev, err := tx.AppendEvent(ctx, draft)
@@ -114,4 +148,65 @@ func (s *Service) Resolve(ctx context.Context, caller identity.Caller, purpose s
 		return View{}, fmt.Errorf("resolve: %w", err)
 	}
 	return view, nil
+}
+
+// decision is what decide found out about a caller.
+type decision struct {
+	agentID  string
+	verified bool
+	key      *store.ClientKey // the presented key, if registered
+	grant    *grants.Grant    // set only for a delivery
+	access   Access
+}
+
+// decide applies the decision table in spec/access.md.
+func (s *Service) decide(ctx context.Context, tx store.Tx, c identity.Caller) (decision, error) {
+	want := c.AgentID
+	if c.AgentFromKey {
+		want = ""
+	}
+	check, key, err := identity.CheckKey(ctx, tx, s.ownerID, c.Key, want)
+	if err != nil {
+		return decision{}, err
+	}
+	d := decision{agentID: c.AgentID, key: key}
+	if key != nil {
+		d.access.KeyFingerprint = key.Fingerprint
+		if c.AgentFromKey {
+			d.agentID = key.AgentID
+		}
+	}
+	denied := func(msg string) (decision, error) {
+		d.access.Decision, d.access.Message = ledger.DecisionDenied, msg
+		return d, nil
+	}
+	switch check {
+	case identity.KeyNone:
+		return denied("No client key was presented, so StewarD shares nothing. Ask the user to set this client up in StewarD.")
+	case identity.KeyUnknown:
+		return denied("The client key is not registered with this StewarD, so it shares nothing. Ask the user to set this client up in StewarD.")
+	case identity.KeyWrongAgent:
+		return denied(fmt.Sprintf("This client key belongs to agent %q, not %q, so StewarD shares nothing.", key.AgentID, c.AgentID))
+	case identity.KeyRevoked:
+		return denied("The user revoked this client key, so StewarD shares nothing.")
+	case identity.KeyPending:
+		d.access.Decision = ledger.DecisionPending
+		d.access.Message = fmt.Sprintf("This client is waiting for the user's approval, so StewarD shares nothing yet. "+
+			"Ask the user to open StewarD (run `stewardd ui`) and approve agent %q with key fingerprint %s.",
+			d.agentID, identity.FormatFingerprint(key.Fingerprint))
+		return d, nil
+	}
+	// Approved key: verified identity, now the grant decides.
+	d.verified = true
+	g, err := tx.CurrentGrant(ctx, s.ownerID, d.agentID)
+	if err != nil {
+		return decision{}, err
+	}
+	if g == nil || !g.Active(s.Now()) {
+		return denied("The user has not granted this agent access (no grant, or it was revoked or has expired), so StewarD shares nothing.")
+	}
+	d.grant = g
+	d.access = Access{Decision: ledger.DecisionDelivered, GrantID: g.ID, KeyFingerprint: key.Fingerprint,
+		Message: "Delivered under the user's grant. Boundaries are hard constraints."}
+	return d, nil
 }

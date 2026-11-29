@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vibed-project/StewarD/internal/grants"
 	"github.com/vibed-project/StewarD/internal/identity"
 	"github.com/vibed-project/StewarD/internal/ledger"
 	"github.com/vibed-project/StewarD/internal/profile"
@@ -224,10 +225,21 @@ func seedReads(t *testing.T, e *env) (profile.Entry, profile.Entry) {
 	a := e.create(entry("user", "style", "tone", "Brief."))
 	b := e.create(entry("agent:codex", "preference", "", "Go."))
 	svc := resolve.New(e.st, "local")
+	keys := map[string]string{}
+	for _, agent := range []string{"claude-code", "codex"} {
+		k, _, err := identity.IssueKey(ctx, e.st, "local", agent, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.st.ReplaceGrant(ctx, grants.Default("G-"+agent, "local", agent, time.Now())); err != nil {
+			t.Fatal(err)
+		}
+		keys[agent] = k
+	}
 	for _, c := range []identity.Caller{
-		identity.Unverified("claude-code", "", "Claude Code", "s1"),
-		identity.Unverified("codex", "", "codex-cli", "s2"),
-		identity.Unverified("claude-code", "", "Claude Desktop", "s3"),
+		{AgentID: "claude-code", Client: "Claude Code", SessionID: "s1", Key: keys["claude-code"]},
+		{AgentID: "codex", Client: "codex-cli", SessionID: "s2", Key: keys["codex"]},
+		{AgentID: "claude-code", Client: "Claude Desktop", SessionID: "s3", Key: keys["claude-code"]},
 	} {
 		if _, err := svc.Resolve(ctx, c, "task"); err != nil {
 			t.Fatal(err)
@@ -277,7 +289,7 @@ func TestAgentsEndpoint(t *testing.T) {
 		t.Fatalf("agents: %d %+v", code, out.Agents)
 	}
 	c := out.Agents[0] // most recently seen first
-	if c.AgentID != "claude-code" || c.Reads != 2 || strings.Join(c.Clients, ",") != "Claude Code,Claude Desktop" || c.IdentityVerified {
+	if c.AgentID != "claude-code" || c.Reads != 2 || strings.Join(c.Clients, ",") != "Claude Code,Claude Desktop" || !c.IdentityVerified {
 		t.Errorf("claude-code = %+v", c)
 	}
 	if out.Agents[1].AgentID != "codex" || out.Agents[1].Reads != 1 {

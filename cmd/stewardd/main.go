@@ -23,8 +23,10 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/vibed-project/StewarD/internal/api"
+	"github.com/vibed-project/StewarD/internal/identity"
 	"github.com/vibed-project/StewarD/internal/ledger"
 	"github.com/vibed-project/StewarD/internal/mcpserver"
+	"github.com/vibed-project/StewarD/internal/profile"
 	"github.com/vibed-project/StewarD/internal/resolve"
 	"github.com/vibed-project/StewarD/internal/store"
 	"github.com/vibed-project/StewarD/internal/store/sqlite"
@@ -40,8 +42,9 @@ const usage = `stewardd — user-owned profile and consent layer for AI agents
 Usage:
   stewardd serve  [--db PATH] [--addr 127.0.0.1:7474]
       Web UI, REST API (/v1) and MCP over streamable HTTP (/mcp) on loopback.
-  stewardd mcp    --agent ID [--workspace ID] [--db PATH]
-      MCP over stdio for one client. The agent id is self-reported.
+  stewardd mcp    --agent ID [--workspace ID] [--key-file PATH] [--db PATH]
+      MCP over stdio for one client. The first run creates the client's key
+      and registers it as pending; the user approves it once.
   stewardd ledger verify [--db PATH] [--head-seq N --head-hash HEX] [--json]
       Recompute the ledger hash chain. Exit status 1 if it is broken.
   stewardd version
@@ -209,18 +212,33 @@ func cmdMCP(ctx context.Context, args []string, stderr io.Writer) error {
 	fs, dbPath := newFlags("mcp", stderr)
 	agent := fs.String("agent", "", "agent id for this client (required, self-reported)")
 	workspace := fs.String("workspace", "", "workspace id (optional)")
+	keyFile := fs.String("key-file", "", "client key file (default: <config dir>/steward/keys/<agent>.key)")
 	if err := parse(fs, args); err != nil {
 		return err
 	}
 	if *agent == "" {
 		return usageError{"--agent is required, e.g. stewardd mcp --agent claude-code"}
 	}
+	if !profile.ValidID(*agent) {
+		return usageError{fmt.Sprintf("--agent %q: use letters, digits and . _ : - (at most 128)", *agent)}
+	}
+	path := *keyFile
+	if path == "" {
+		var err error
+		if path, err = identity.DefaultKeyPath(*agent); err != nil {
+			return err
+		}
+	}
 	st, err := openStore(ctx, *dbPath)
 	if err != nil {
 		return err
 	}
 	defer st.Close()
-	srv, err := mcpserver.New(resolve.New(st, ownerID), mcpserver.StdioCaller(*agent, *workspace))
+	key, err := stdioKey(ctx, st, *agent, path, stderr)
+	if err != nil {
+		return err
+	}
+	srv, err := mcpserver.New(resolve.New(st, ownerID), mcpserver.StdioCaller(*agent, *workspace, key))
 	if err != nil {
 		return err
 	}
@@ -230,6 +248,39 @@ func cmdMCP(ctx context.Context, args []string, stderr io.Writer) error {
 		return nil
 	}
 	return err
+}
+
+// stdioKey loads or creates the key file and registers the key as pending
+// if it is new (ADR-0006). It reports the key's state on stderr; stdout
+// carries the protocol.
+func stdioKey(ctx context.Context, st *sqlite.Store, agent, path string, stderr io.Writer) (string, error) {
+	key, created, err := identity.LoadOrCreateKeyFile(path)
+	if err != nil {
+		return "", err
+	}
+	k, registered, err := identity.RegisterStdioKey(ctx, st, ownerID, agent, key, "")
+	if err != nil {
+		return "", err
+	}
+	fp := identity.FormatFingerprint(k.Fingerprint)
+	switch {
+	case k.AgentID != agent:
+		fmt.Fprintf(stderr, "stewardd: the key in %s belongs to agent %q, not %q; StewarD will share nothing. Use another --key-file.\n", path, k.AgentID, agent)
+	case k.Status == store.KeyRevoked:
+		fmt.Fprintf(stderr, "stewardd: key %s for agent %q was revoked; StewarD will share nothing. Delete %s and restart to ask for approval again.\n", fp, agent, path)
+	case k.Status == store.KeyPending:
+		how := "is waiting"
+		if registered {
+			how = "is new and waits"
+		}
+		if created {
+			how = "was created in " + path + " and waits"
+		}
+		fmt.Fprintf(stderr, "stewardd: key %s for agent %q %s for approval. Run `stewardd ui` and approve this fingerprint.\n", fp, agent, how)
+	default:
+		fmt.Fprintf(stderr, "stewardd: key %s for agent %q is approved.\n", fp, agent)
+	}
+	return key, nil
 }
 
 // ---- ledger verify
