@@ -109,6 +109,8 @@ func (e Entry) ValidateContent() error {
 	var p []string
 	if e.Scope.IsZero() {
 		p = append(p, "scope is required")
+	} else if parsed, err := ParseScope(e.Scope.String()); err != nil || parsed != e.Scope {
+		p = append(p, fmt.Sprintf("invalid scope %q", e.Scope.String()))
 	}
 	if !e.Category.Valid() {
 		p = append(p, fmt.Sprintf("unknown category %q", e.Category))
