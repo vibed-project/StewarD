@@ -1,6 +1,8 @@
 # Working on StewarD
 
 Read [README.md](README.md), then [docs/adr/](docs/adr/) and [spec/](spec/).
+User-facing docs: [docs/connecting-clients.md](docs/connecting-clients.md),
+[docs/ledger.md](docs/ledger.md).
 ADRs and spec are normative: if code and spec disagree, the code is wrong
 or the spec must be changed in the same commit.
 
@@ -16,6 +18,21 @@ or the spec must be changed in the same commit.
 | Ledger | Append-only, per-owner hash chain of access events. |
 | Grant | Permission for an agent to read categories in scopes (M2). |
 | Proposal | An agent-suggested entry awaiting the user's decision (M3). |
+
+## Package map
+
+| Package | Role |
+|---|---|
+| `cmd/stewardd` | CLI: serve, mcp, ledger verify |
+| `internal/profile` | Entries, scopes, merge engine (pure) |
+| `internal/ledger` | Access events, hash chain, verify (pure) |
+| `internal/identity` | Caller (unverified in M1) |
+| `internal/resolve` | Merge + ledger append in one transaction |
+| `internal/store`, `store/sqlite` | Repository interfaces, SQLite driver |
+| `internal/mcpserver` | MCP tool and resource |
+| `internal/api` | REST API and the loopback/CSRF guard |
+| `internal/webui` | Embedded UI (built from `web/`) |
+| `test/e2e` | End-to-end test against the built binary |
 
 ## Current milestone: M1 (local MVP)
 
