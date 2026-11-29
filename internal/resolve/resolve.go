@@ -287,3 +287,59 @@ func schemaOrNil(raw json.RawMessage) json.RawMessage {
 	}
 	return raw
 }
+
+// Authorized is a caller with an approved key and an active grant: what
+// proposing and checking require (ADR-0011, ADR-0012).
+type Authorized struct {
+	AgentID string
+	Key     store.ClientKey
+	Grant   grants.Grant
+}
+
+// Authorize checks inside tx that caller has an approved key (of its own
+// agent over stdio) and an active grant at now. Otherwise it returns an
+// error wrapping ErrNotAllowed that says what is missing.
+func Authorize(ctx context.Context, tx store.Tx, ownerID string, caller identity.Caller, now time.Time) (Authorized, error) {
+	if err := caller.Validate(); err != nil {
+		return Authorized{}, fmt.Errorf("%w: %v", ErrInvalidRequest, err)
+	}
+	want := caller.AgentID
+	if caller.AgentFromKey {
+		want = ""
+	}
+	check, key, err := identity.CheckKey(ctx, tx, ownerID, caller.Key, want)
+	if err != nil {
+		return Authorized{}, err
+	}
+	if check != identity.KeyApproved {
+		return Authorized{}, fmt.Errorf("%w: this needs a client key the user approved (this one: %s)", ErrNotAllowed, check)
+	}
+	g, err := tx.CurrentGrant(ctx, ownerID, key.AgentID)
+	if err != nil {
+		return Authorized{}, err
+	}
+	if g == nil || !g.Active(now) {
+		return Authorized{}, fmt.Errorf("%w: the user has not granted this agent access", ErrNotAllowed)
+	}
+	return Authorized{AgentID: key.AgentID, Key: *key, Grant: *g}, nil
+}
+
+// Visible reports whether e is an entry the authorized caller could
+// receive: live, in a scope a resolve considers for it, and allowed by its
+// grant. Proposals and checks may only name visible entries.
+func (a Authorized) Visible(e profile.Entry, workspaceID string) bool {
+	if e.Deleted() {
+		return false
+	}
+	switch e.Scope.Kind {
+	case profile.ScopeAgent:
+		if e.Scope.ID != a.AgentID {
+			return false
+		}
+	case profile.ScopeWorkspace:
+		if workspaceID == "" || e.Scope.ID != workspaceID {
+			return false
+		}
+	}
+	return a.Grant.Allows(e, a.AgentID)
+}

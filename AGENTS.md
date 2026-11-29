@@ -36,6 +36,7 @@ or the spec must be changed in the same commit.
 | `internal/grants` | Grants, scope patterns, grant filter (pure) |
 | `internal/identity` | Caller, client keys, key files, key check |
 | `internal/resolve` | Key and grant decision, merge, ledger append in one transaction; `request_access` |
+| `internal/proposals` | Agent proposals: rules, approve with edit, stale and rebase, provenance |
 | `internal/consent` | The user's decisions: approve/revoke keys, grants, requests; agent summaries |
 | `internal/store`, `store/sqlite` | Repository interfaces, SQLite driver |
 | `internal/mcpserver` | MCP tool and resource |
