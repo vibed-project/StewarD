@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math/rand/v2"
 	"net/url"
 	"path"
 	"sort"
@@ -66,11 +67,32 @@ func Open(ctx context.Context, dbPath string, opts Options) (*Store, error) {
 		return nil, fmt.Errorf("sqlite: open %s: %w", dbPath, err)
 	}
 	s := &Store{db: db, now: opts.Now}
-	if err := s.migrate(ctx); err != nil {
+	if err := s.migrateWithRetry(ctx, opts.BusyTimeout); err != nil {
 		db.Close()
 		return nil, err
 	}
 	return s, nil
+}
+
+// migrateWithRetry retries migrate on SQLITE_BUSY until busyTimeout has
+// passed. When several processes open a fresh file at once, one of them
+// switches it to WAL mode; during that switch SQLite can return
+// SQLITE_BUSY without invoking the busy handler (it does so whenever
+// waiting could deadlock), so the busy_timeout pragma alone is not enough.
+// Once the file is in WAL mode, BEGIN IMMEDIATE waits normally.
+func (s *Store) migrateWithRetry(ctx context.Context, busyTimeout time.Duration) error {
+	deadline := time.Now().Add(busyTimeout)
+	for {
+		err := s.migrate(ctx)
+		if err == nil || !isBusy(err) || time.Now().After(deadline) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Duration(10+rand.IntN(40)) * time.Millisecond):
+		}
+	}
 }
 
 // Close closes the database.
@@ -170,6 +192,13 @@ func parseTime(s string) (time.Time, error) { return time.Parse(tsLayout, s) }
 type sqliteCoder interface{ Code() int }
 
 const sqliteConstraintUnique = 2067 // SQLITE_CONSTRAINT_UNIQUE
+
+const sqliteBusy = 5 // SQLITE_BUSY; extended codes keep it in the low byte
+
+func isBusy(err error) bool {
+	var c sqliteCoder
+	return errors.As(err, &c) && c.Code()&0xff == sqliteBusy
+}
 
 func isUniqueViolation(err error) bool {
 	var c sqliteCoder
