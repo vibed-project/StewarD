@@ -478,3 +478,123 @@ func TestDoneCriteria(t *testing.T) {
 	codex.Close()
 	stopServe()
 }
+
+type bearerRT struct{ key string }
+
+func (b bearerRT) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	if b.key != "" {
+		r.Header.Set("Authorization", "Bearer "+b.key)
+	}
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+func httpClient(t *testing.T, ctx context.Context, base, key, name string) *mcp.ClientSession {
+	t.Helper()
+	tr := &mcp.StreamableClientTransport{Endpoint: base + "/mcp", HTTPClient: &http.Client{Transport: bearerRT{key}}}
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: name, Version: "1"}, nil).Connect(ctx, tr, nil)
+	if err != nil {
+		t.Fatalf("connect %s over HTTP: %v", name, err)
+	}
+	t.Cleanup(func() { cs.Close() })
+	return cs
+}
+
+// TestM2Consent covers the rest of the M2 surface against the binary: an
+// HTTP client with an issued key, request_access and its approval, a key
+// revoke in a running client, and the CLI refusing to approve without a
+// terminal.
+func TestM2Consent(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	db := filepath.Join(t.TempDir(), "steward.db")
+	cfg := t.TempDir()
+	base, stopServe := startServe(t, db)
+	create(t, base, map[string]any{"scope": "user", "category": "boundary", "value": map[string]any{"text": "Never email on my behalf."}})
+	create(t, base, map[string]any{"scope": "user", "category": "style", "value": map[string]any{"text": "Brief."}})
+	create(t, base, map[string]any{"scope": "user", "category": "context", "value": map[string]any{"text": "Berlin."}})
+
+	// HTTP: no key gets nothing; an issued key is approved with the default grant.
+	anon := httpClient(t, ctx, base, "", "anon")
+	if v := resolveVia(t, ctx, anon, "who am i"); v.Access.Decision != "denied" || len(v.Entries) != 0 {
+		t.Errorf("keyless HTTP = %+v", v)
+	}
+	var issued struct {
+		Key       string `json:"key"`
+		ClientKey struct {
+			ID string `json:"id"`
+		} `json:"client_key"`
+	}
+	if code := doJSON(t, "POST", base+"/v1/agents", map[string]any{"agent_id": "cursor"}, &issued); code != 201 {
+		t.Fatalf("issue key: %d", code)
+	}
+	cursor := httpClient(t, ctx, base, issued.Key, "Cursor")
+	if v := resolveVia(t, ctx, cursor, "edit a file"); v.Access.Decision != "delivered" || v.AgentID != "cursor" || texts(v) != "Never email on my behalf. | Brief. | Berlin." {
+		t.Errorf("cursor = %+v (%s)", v, texts(v))
+	}
+
+	// stdio: a new client asks for style; approving the request approves its key too.
+	gemini := stdioClient(t, ctx, db, cfg, "gemini", "gemini-cli")
+	res, err := gemini.CallTool(ctx, &mcp.CallToolParams{Name: "request_access",
+		Arguments: map[string]any{"categories": []string{"style"}, "reason": "to match your tone"}})
+	if err != nil || res.IsError {
+		t.Fatalf("request_access: %v %+v", err, res)
+	}
+	if v := resolveVia(t, ctx, gemini, "before approval"); v.Access.Decision != "pending" {
+		t.Fatalf("gemini before approval = %s", v.Access.Decision)
+	}
+
+	// The CLI refuses to approve without a terminal, even with the right fingerprint.
+	var fp string
+	for _, a := range agentsOf(t, base) {
+		if a.AgentID == "gemini" {
+			fp = a.Keys[0].Fingerprint
+		}
+	}
+	cli := exec.Command(bin, "agents", "approve", "gemini", "--db", db)
+	cli.Stdin = strings.NewReader(fp + "\n")
+	if out, err := cli.CombinedOutput(); err == nil || !strings.Contains(string(out), "needs you at a terminal") {
+		t.Errorf("CLI approve without a terminal: %v %s", err, out)
+	}
+
+	var reqs struct {
+		Requests []struct {
+			ID string `json:"id"`
+		}
+	}
+	doJSON(t, "GET", base+"/v1/requests?status=open", nil, &reqs)
+	if len(reqs.Requests) != 1 {
+		t.Fatalf("open requests = %+v", reqs.Requests)
+	}
+	if code := doJSON(t, "POST", base+"/v1/requests/"+reqs.Requests[0].ID+"/approve", nil, nil); code != 200 {
+		t.Fatalf("approve request: %d", code)
+	}
+	if v := resolveVia(t, ctx, gemini, "after approval"); v.Access.Decision != "delivered" || texts(v) != "Never email on my behalf. | Brief." {
+		t.Errorf("gemini after approval = %s (%s)", v.Access.Decision, texts(v))
+	}
+
+	// Revoking a key stops the next resolve of the running HTTP client.
+	if code := doJSON(t, "POST", base+"/v1/keys/"+issued.ClientKey.ID+"/revoke", nil, nil); code != 200 {
+		t.Fatalf("revoke key: %d", code)
+	}
+	if v := resolveVia(t, ctx, cursor, "after revoke"); v.Access.Decision != "denied" || len(v.Entries) != 0 || v.IdentityVerified {
+		t.Errorf("cursor after revoke = %+v", v)
+	}
+
+	var decisions []string
+	for _, e := range ledgerEvents(t, base) {
+		decisions = append(decisions, e.AgentID+":"+e.Decision)
+	}
+	if got := strings.Join(decisions, " "); got != "unknown:denied cursor:delivered gemini:pending gemini:delivered cursor:denied" {
+		t.Errorf("ledger = %s", got)
+	}
+	out, err := exec.Command(bin, "ledger", "verify", "--db", db).CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "OK: 5 records verified.") {
+		t.Errorf("ledger verify: %v\n%s", err, out)
+	}
+	// Close the long-lived HTTP sessions first so serve shuts down at once.
+	anon.Close()
+	cursor.Close()
+	gemini.Close()
+	stopServe()
+}
