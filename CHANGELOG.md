@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased — M2 (consent and identity), in progress
+
+- ADR-0006/0007/0008 and spec/access.md: client keys, grants, the
+  delivered/pending/denied decision, access requests, admin token.
+- Grant model and grant filter; merge can include restricted entries
+  when a grant allows them.
+- Store: client keys, immutable grants, access requests; ledger records
+  gain `decision` and `key_id` (M1 records verify unchanged).
+- Client key minting, private key files and key checks.
+- Not yet enforced by resolve, MCP, REST or the UI.
+
 ## Unreleased — M1 (local MVP)
 
 - Profile entries in five categories (style, preference, expectation,

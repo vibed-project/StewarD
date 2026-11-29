@@ -71,5 +71,6 @@ implemented".
   authorization uses the client key and the active grant only.
 - No telemetry, no outbound network calls.
 - Small commits, conventional commit titles (`feat(ledger): ...`).
-- This repo is local-only until the maintainer says otherwise: do not create
-  a remote, push, or register anything externally.
+- The repo is public at github.com/vibed-project/StewarD. Push only with
+  the maintainer's go, never force-push `main`, and do not register
+  anything externally (MCP registry, package names) without a go.

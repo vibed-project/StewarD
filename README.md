@@ -7,8 +7,10 @@ this context asks StewarD for it, and StewarD records each read in an
 append-only, hash-chained ledger, so you can always see which agent read
 what, when, and for what purpose.
 
-> **Status: M1, local MVP.** Pre-alpha. Single user, single machine,
-> self-reported agent identity. See [Limits of M1](#limits-of-m1).
+> **Status: pre-alpha.** M1 (local MVP) is complete: single user, single
+> machine, self-reported agent identity; see [Limits of M1](#limits-of-m1).
+> M2 (client keys, grants, consent) is being built on `main`; until it
+> is finished, every connected agent still receives the full profile.
 
 ## What it is, and what it is not
 
