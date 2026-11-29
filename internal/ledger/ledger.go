@@ -1,0 +1,264 @@
+// Package ledger defines access events and the per-owner hash chain that
+// makes the access ledger tamper-evident. It does no I/O: the store
+// appends events atomically, this package decides what an event's seq,
+// prev_hash and hash must be, and verifies a chain.
+//
+// Normative references: spec/ledger.md, docs/adr/ADR-0004.
+package ledger
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/gowebpki/jcs"
+)
+
+// GenesisHash is prev_hash of the first event in every chain.
+var GenesisHash = strings.Repeat("0", 64)
+
+// TimeLayout is the ledger timestamp format: UTC, millisecond precision.
+const TimeLayout = "2006-01-02T15:04:05.000Z"
+
+// MaxPurposeLen is the maximum length of a stated purpose, in characters.
+const MaxPurposeLen = 256
+
+// EntryRef identifies one delivered entry version.
+type EntryRef struct {
+	ID      string `json:"id"`
+	Version int    `json:"version"`
+}
+
+// Draft is what a caller supplies to record a resolve. The store adds id,
+// seq, ts and the chain fields.
+type Draft struct {
+	OwnerID          string
+	AgentID          string
+	IdentityVerified bool
+	Client           string
+	SessionID        string
+	WorkspaceID      string
+	Purpose          string
+	Entries          []EntryRef
+	GrantID          *string
+}
+
+// Validate checks a draft before it is appended.
+func (d Draft) Validate() error {
+	var p []string
+	if d.OwnerID == "" {
+		p = append(p, "owner_id is required")
+	}
+	if d.AgentID == "" {
+		p = append(p, "agent_id is required")
+	}
+	if strings.TrimSpace(d.Purpose) == "" {
+		p = append(p, "purpose is required")
+	} else if n := utf8.RuneCountInString(d.Purpose); n > MaxPurposeLen {
+		p = append(p, fmt.Sprintf("purpose is %d characters, maximum is %d", n, MaxPurposeLen))
+	}
+	for i, r := range d.Entries {
+		if r.ID == "" || r.Version < 1 {
+			p = append(p, fmt.Sprintf("entries[%d] needs an id and a version >= 1", i))
+		}
+	}
+	if len(p) > 0 {
+		return fmt.Errorf("invalid access event: %s", strings.Join(p, "; "))
+	}
+	return nil
+}
+
+// Event is one access event as stored and exported.
+type Event struct {
+	ID               string     `json:"id"`
+	OwnerID          string     `json:"owner_id"`
+	Seq              int64      `json:"seq"`
+	TS               time.Time  `json:"-"`
+	AgentID          string     `json:"agent_id"`
+	IdentityVerified bool       `json:"identity_verified"`
+	Client           string     `json:"client"`
+	SessionID        string     `json:"session_id"`
+	WorkspaceID      string     `json:"workspace_id"`
+	Purpose          string     `json:"purpose"`
+	Entries          []EntryRef `json:"entries"`
+	GrantID          *string    `json:"grant_id"`
+	PrevHash         string     `json:"prev_hash"`
+	Hash             string     `json:"hash"`
+}
+
+// MarshalJSON writes ts in TimeLayout so the JSON form matches the hashed form.
+func (e Event) MarshalJSON() ([]byte, error) {
+	type plain Event
+	return json.Marshal(struct {
+		plain
+		TS string `json:"ts"`
+	}{plain(e.normalized()), e.TS.UTC().Format(TimeLayout)})
+}
+
+// UnmarshalJSON reads the form MarshalJSON writes.
+func (e *Event) UnmarshalJSON(b []byte) error {
+	type plain Event
+	var aux struct {
+		plain
+		TS string `json:"ts"`
+	}
+	if err := json.Unmarshal(b, &aux); err != nil {
+		return err
+	}
+	ts, err := time.Parse(TimeLayout, aux.TS)
+	if err != nil {
+		return fmt.Errorf("ledger: ts: %w", err)
+	}
+	*e = Event(aux.plain)
+	e.TS = ts
+	return nil
+}
+
+// normalized returns e with a non-nil Entries slice, so an event with no
+// entries always hashes as [] rather than null.
+func (e Event) normalized() Event {
+	if e.Entries == nil {
+		e.Entries = []EntryRef{}
+	}
+	return e
+}
+
+// Head identifies the last event of a chain; record it externally to
+// detect truncation later (ADR-0004).
+type Head struct {
+	Seq  int64  `json:"seq"`
+	Hash string `json:"hash"`
+}
+
+// Next builds the event that follows head (nil for an empty chain). id and
+// ts come from the store; ts is truncated to millisecond precision.
+func Next(head *Event, d Draft, id string, ts time.Time) (Event, error) {
+	if err := d.Validate(); err != nil {
+		return Event{}, err
+	}
+	if id == "" {
+		return Event{}, errors.New("ledger: empty event id")
+	}
+	e := Event{
+		ID:               id,
+		OwnerID:          d.OwnerID,
+		Seq:              1,
+		TS:               ts.UTC().Truncate(time.Millisecond),
+		AgentID:          d.AgentID,
+		IdentityVerified: d.IdentityVerified,
+		Client:           d.Client,
+		SessionID:        d.SessionID,
+		WorkspaceID:      d.WorkspaceID,
+		Purpose:          d.Purpose,
+		Entries:          append([]EntryRef{}, d.Entries...),
+		GrantID:          d.GrantID,
+		PrevHash:         GenesisHash,
+	}
+	if head != nil {
+		if head.OwnerID != d.OwnerID {
+			return Event{}, fmt.Errorf("ledger: head belongs to owner %q, draft to %q", head.OwnerID, d.OwnerID)
+		}
+		e.Seq = head.Seq + 1
+		e.PrevHash = head.Hash
+	}
+	h, err := ComputeHash(e)
+	if err != nil {
+		return Event{}, err
+	}
+	e.Hash = h
+	return e, nil
+}
+
+// Canonical returns JCS(event without hash), the bytes that are hashed.
+func Canonical(e Event) ([]byte, error) {
+	b, err := json.Marshal(e)
+	if err != nil {
+		return nil, err
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, err
+	}
+	delete(m, "hash")
+	b, err = json.Marshal(m)
+	if err != nil {
+		return nil, err
+	}
+	return jcs.Transform(b)
+}
+
+// ComputeHash returns lower_hex(SHA-256(raw(prev_hash) || Canonical(e))).
+func ComputeHash(e Event) (string, error) {
+	prev, err := hex.DecodeString(e.PrevHash)
+	if err != nil || len(prev) != sha256.Size {
+		return "", fmt.Errorf("ledger: prev_hash %q is not 64 hex characters", e.PrevHash)
+	}
+	c, err := Canonical(e)
+	if err != nil {
+		return "", fmt.Errorf("ledger: canonicalize: %w", err)
+	}
+	h := sha256.New()
+	h.Write(prev)
+	h.Write(c)
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// Result is the outcome of Verify.
+type Result struct {
+	OK     bool   `json:"ok"`
+	Count  int    `json:"count"`
+	Head   *Head  `json:"head,omitempty"`       // last event, when the chain is intact and non-empty
+	Broken int64  `json:"broken_seq,omitempty"` // seq at which verification failed (0: before the first event)
+	Reason string `json:"reason,omitempty"`
+}
+
+// Verify checks one owner's events, which must be given in stored order
+// (ascending seq). If expected is non-nil, the chain must also contain an
+// event at expected.Seq with expected.Hash; this detects truncation and
+// wholesale rewrites since that head was recorded.
+func Verify(events []Event, expected *Head) Result {
+	prevHash := GenesisHash
+	var owner string
+	for i, e := range events {
+		fail := func(reason string, args ...any) Result {
+			return Result{Count: i, Broken: e.Seq, Reason: fmt.Sprintf(reason, args...)}
+		}
+		if i == 0 {
+			owner = e.OwnerID
+		} else if e.OwnerID != owner {
+			return fail("event %s belongs to owner %q, chain to %q", e.ID, e.OwnerID, owner)
+		}
+		if want := int64(i + 1); e.Seq != want {
+			return fail("seq is %d, expected %d (event missing, inserted or reordered)", e.Seq, want)
+		}
+		if e.PrevHash != prevHash {
+			return fail("prev_hash does not match the hash of seq %d", e.Seq-1)
+		}
+		h, err := ComputeHash(e)
+		if err != nil {
+			return fail("%v", err)
+		}
+		if !bytes.Equal([]byte(h), []byte(e.Hash)) {
+			return fail("hash does not match the event's content (event modified)")
+		}
+		if expected != nil && e.Seq == expected.Seq && e.Hash != expected.Hash {
+			return fail("hash differs from the recorded head (chain rewritten)")
+		}
+		prevHash = e.Hash
+	}
+	if expected != nil && int64(len(events)) < expected.Seq {
+		return Result{Count: len(events), Broken: int64(len(events)) + 1,
+			Reason: fmt.Sprintf("chain ends at seq %d but the recorded head is seq %d (events removed)", len(events), expected.Seq)}
+	}
+	r := Result{OK: true, Count: len(events)}
+	if n := len(events); n > 0 {
+		r.Head = &Head{Seq: events[n-1].Seq, Hash: events[n-1].Hash}
+	}
+	return r
+}

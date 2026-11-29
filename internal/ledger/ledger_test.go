@@ -1,0 +1,248 @@
+package ledger
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+)
+
+var t0 = time.Date(2026, 11, 29, 9, 30, 0, 123456789, time.UTC)
+
+func draft(purpose string, refs ...EntryRef) Draft {
+	return Draft{OwnerID: "local", AgentID: "claude-code", Client: "claude-code", SessionID: "s1", Purpose: purpose, Entries: refs}
+}
+
+// chain builds n valid events.
+func chain(t *testing.T, n int) []Event {
+	t.Helper()
+	var out []Event
+	var head *Event
+	for i := 0; i < n; i++ {
+		e, err := Next(head, draft(fmt.Sprintf("p%d", i), EntryRef{ID: "E1", Version: i + 1}), fmt.Sprintf("ev%d", i), t0.Add(time.Duration(i)*time.Second))
+		if err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, e)
+		head = &out[len(out)-1]
+	}
+	return out
+}
+
+// The canonical form is rebuilt by hand from spec/ledger.md: keys sorted,
+// no whitespace, ts in TimeLayout, null grant_id, no hash field.
+func TestHashMatchesSpecIndependently(t *testing.T) {
+	e, err := Next(nil, draft("write release notes", EntryRef{ID: "E1", Version: 3}, EntryRef{ID: "E2", Version: 1}), "EV1", t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantCanonical := `{"agent_id":"claude-code","client":"claude-code","entries":[{"id":"E1","version":3},{"id":"E2","version":1}],` +
+		`"grant_id":null,"id":"EV1","identity_verified":false,"owner_id":"local","prev_hash":"` + GenesisHash + `",` +
+		`"purpose":"write release notes","seq":1,"session_id":"s1","ts":"2026-11-29T09:30:00.123Z","workspace_id":""}`
+	got, err := Canonical(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != wantCanonical {
+		t.Fatalf("canonical =\n%s\nwant\n%s", got, wantCanonical)
+	}
+	h := sha256.New()
+	h.Write(make([]byte, 32)) // genesis prev_hash as raw bytes
+	h.Write([]byte(wantCanonical))
+	if want := hex.EncodeToString(h.Sum(nil)); e.Hash != want {
+		t.Errorf("hash = %s, want %s", e.Hash, want)
+	}
+}
+
+// RFC 8785 keeps U+2028/U+2029 and HTML characters literal; encoding/json
+// alone would escape them, which is why we use a JCS implementation.
+func TestCanonicalStringsAreRFC8785(t *testing.T) {
+	e, err := Next(nil, draft("a<b>&c d e\"f\\g\x01h€"), "EV1", t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := Canonical(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `"purpose":"a<b>&c` + " " + `d` + " " + `e\"f\\g\u0001h€"`
+	if !strings.Contains(string(c), want) {
+		t.Errorf("canonical = %s\nwant substring %s", c, want)
+	}
+}
+
+func TestNext(t *testing.T) {
+	evs := chain(t, 3)
+	for i, e := range evs {
+		if e.Seq != int64(i+1) {
+			t.Errorf("event %d seq = %d", i, e.Seq)
+		}
+		if i == 0 && e.PrevHash != GenesisHash {
+			t.Errorf("first prev_hash = %s", e.PrevHash)
+		}
+		if i > 0 && e.PrevHash != evs[i-1].Hash {
+			t.Errorf("event %d prev_hash does not link", i)
+		}
+		if len(e.Hash) != 64 {
+			t.Errorf("event %d hash = %q", i, e.Hash)
+		}
+	}
+	if evs[0].TS.Nanosecond() != 123000000 {
+		t.Errorf("ts not truncated to ms: %v", evs[0].TS)
+	}
+	other := draft("x")
+	other.OwnerID = "someone-else"
+	if _, err := Next(&evs[2], other, "id", t0); err == nil {
+		t.Error("Next accepted a head from another owner")
+	}
+	if _, err := Next(nil, draft("x"), "", t0); err == nil {
+		t.Error("Next accepted an empty id")
+	}
+}
+
+func TestNilAndEmptyEntriesHashTheSame(t *testing.T) {
+	a, _ := Next(nil, draft("x"), "id", t0)
+	d := draft("x")
+	d.Entries = []EntryRef{}
+	b, _ := Next(nil, d, "id", t0)
+	if a.Hash != b.Hash {
+		t.Error("nil and empty entries produce different hashes")
+	}
+	c, _ := Canonical(a)
+	if !strings.Contains(string(c), `"entries":[]`) {
+		t.Errorf("canonical = %s, want entries []", c)
+	}
+}
+
+func TestDraftValidate(t *testing.T) {
+	tests := []struct {
+		name    string
+		mutate  func(*Draft)
+		wantErr string
+	}{
+		{"valid", func(*Draft) {}, ""},
+		{"no owner", func(d *Draft) { d.OwnerID = "" }, "owner_id"},
+		{"no agent", func(d *Draft) { d.AgentID = "" }, "agent_id"},
+		{"blank purpose", func(d *Draft) { d.Purpose = " " }, "purpose is required"},
+		{"long purpose", func(d *Draft) { d.Purpose = strings.Repeat("x", MaxPurposeLen+1) }, "maximum is 256"},
+		{"bad entry ref", func(d *Draft) { d.Entries = []EntryRef{{ID: "E1", Version: 0}} }, "entries[0]"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d := draft("p")
+			tt.mutate(&d)
+			err := d.Validate()
+			if (tt.wantErr == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), tt.wantErr)) {
+				t.Fatalf("error = %v, want %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestEventJSONRoundTrip(t *testing.T) {
+	e := chain(t, 1)[0]
+	gid := "G1"
+	e.GrantID = &gid
+	b, err := json.Marshal(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"ts":"2026-11-29T09:30:00.123Z"`) || !strings.Contains(string(b), `"hash":"`) {
+		t.Errorf("json = %s", b)
+	}
+	var back Event
+	if err := json.Unmarshal(b, &back); err != nil {
+		t.Fatal(err)
+	}
+	if !back.TS.Equal(e.TS) || back.Hash != e.Hash || *back.GrantID != "G1" || len(back.Entries) != 1 {
+		t.Errorf("round trip = %+v", back)
+	}
+}
+
+func TestVerify(t *testing.T) {
+	tests := []struct {
+		name       string
+		tamper     func([]Event) []Event
+		expected   func([]Event) *Head
+		wantOK     bool
+		wantBroken int64
+		wantReason string
+	}{
+		{name: "intact chain", tamper: func(e []Event) []Event { return e }, wantOK: true},
+		{name: "empty chain", tamper: func([]Event) []Event { return nil }, wantOK: true},
+		{name: "edited purpose", tamper: func(e []Event) []Event { e[2].Purpose = "innocent"; return e }, wantBroken: 3, wantReason: "event modified"},
+		{name: "edited entry version", tamper: func(e []Event) []Event { e[1].Entries[0].Version = 99; return e }, wantBroken: 2, wantReason: "event modified"},
+		{name: "edited agent", tamper: func(e []Event) []Event { e[0].AgentID = "codex"; return e }, wantBroken: 1, wantReason: "event modified"},
+		{name: "edited timestamp", tamper: func(e []Event) []Event { e[3].TS = e[3].TS.Add(time.Hour); return e }, wantBroken: 4, wantReason: "event modified"},
+		{name: "flipped identity_verified", tamper: func(e []Event) []Event { e[4].IdentityVerified = true; return e }, wantBroken: 5, wantReason: "event modified"},
+		{name: "rehashed edit breaks next link", tamper: func(e []Event) []Event {
+			e[1].Purpose = "innocent"
+			e[1].Hash, _ = ComputeHash(e[1])
+			return e
+		}, wantBroken: 3, wantReason: "prev_hash"},
+		{name: "removed middle event", tamper: func(e []Event) []Event { return append(e[:2], e[3:]...) }, wantBroken: 4, wantReason: "seq is 4, expected 3"},
+		{name: "removed first event", tamper: func(e []Event) []Event { return e[1:] }, wantBroken: 2, wantReason: "expected 1"},
+		{name: "reordered events", tamper: func(e []Event) []Event { e[1], e[2] = e[2], e[1]; return e }, wantBroken: 3, wantReason: "expected 2"},
+		{name: "renumbered after removal", tamper: func(e []Event) []Event {
+			e = append(e[:2], e[3:]...)
+			for i := range e {
+				e[i].Seq = int64(i + 1)
+			}
+			return e
+		}, wantBroken: 3, wantReason: "prev_hash"},
+		{name: "inserted forged event", tamper: func(e []Event) []Event {
+			forged, _ := Next(&e[1], draft("forged"), "forged", t0)
+			return append(e[:2], append([]Event{forged}, e[2:]...)...)
+		}, wantBroken: 3, wantReason: "seq is 3, expected 4"},
+		{name: "event from another owner", tamper: func(e []Event) []Event { e[1].OwnerID = "x"; return e }, wantBroken: 2, wantReason: "belongs to owner"},
+		{name: "malformed prev_hash", tamper: func(e []Event) []Event { e[0].PrevHash = "zz"; return e }, wantBroken: 1, wantReason: "prev_hash"},
+		{name: "truncated tail is invisible without a recorded head", tamper: func(e []Event) []Event { return e[:3] }, wantOK: true},
+		{name: "truncated tail detected against recorded head",
+			tamper:   func(e []Event) []Event { return e[:3] },
+			expected: func(e []Event) *Head { return &Head{Seq: 5, Hash: e[4].Hash} }, wantBroken: 4, wantReason: "events removed"},
+		{name: "recorded head matches", tamper: func(e []Event) []Event { return e },
+			expected: func(e []Event) *Head { return &Head{Seq: 3, Hash: e[2].Hash} }, wantOK: true},
+		{name: "whole chain rewritten from genesis detected against recorded head",
+			tamper: func(e []Event) []Event {
+				var out []Event
+				var head *Event
+				for i := range e {
+					n, _ := Next(head, draft("rewritten"), e[i].ID, e[i].TS)
+					out = append(out, n)
+					head = &out[len(out)-1]
+				}
+				return out
+			},
+			expected: func(e []Event) *Head { return &Head{Seq: 5, Hash: e[4].Hash} }, wantBroken: 5, wantReason: "chain rewritten"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			orig := chain(t, 5)
+			var exp *Head
+			if tt.expected != nil {
+				exp = tt.expected(orig)
+			}
+			got := Verify(tt.tamper(chain(t, 5)), exp)
+			if got.OK != tt.wantOK {
+				t.Fatalf("OK = %v, want %v (%+v)", got.OK, tt.wantOK, got)
+			}
+			if tt.wantOK {
+				return
+			}
+			if got.Broken != tt.wantBroken || !strings.Contains(got.Reason, tt.wantReason) {
+				t.Errorf("broken = %d %q, want %d %q", got.Broken, got.Reason, tt.wantBroken, tt.wantReason)
+			}
+		})
+	}
+}
+
+func TestVerifyReportsHead(t *testing.T) {
+	evs := chain(t, 4)
+	r := Verify(evs, nil)
+	if !r.OK || r.Count != 4 || r.Head == nil || r.Head.Seq != 4 || r.Head.Hash != evs[3].Hash {
+		t.Errorf("result = %+v", r)
+	}
+}

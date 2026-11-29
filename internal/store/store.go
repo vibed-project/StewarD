@@ -6,7 +6,9 @@ package store
 import (
 	"context"
 	"errors"
+	"time"
 
+	"github.com/vibed-project/StewarD/internal/ledger"
 	"github.com/vibed-project/StewarD/internal/profile"
 )
 
@@ -52,10 +54,36 @@ type EntryWriter interface {
 	DeleteEntry(ctx context.Context, ownerID, id string, expectedVersion int) (profile.Entry, error)
 }
 
+// LedgerFilter narrows ListEvents. Zero fields do not filter.
+type LedgerFilter struct {
+	AgentID string
+	EntryID string    // events that delivered this entry (any version)
+	From    time.Time // inclusive
+	To      time.Time // exclusive
+}
+
+// LedgerReader reads the access ledger.
+type LedgerReader interface {
+	// ListEvents returns the owner's events in ascending seq order.
+	ListEvents(ctx context.Context, ownerID string, f LedgerFilter) ([]ledger.Event, error)
+	// HeadEvent returns the owner's last event, or nil for an empty chain.
+	HeadEvent(ctx context.Context, ownerID string) (*ledger.Event, error)
+}
+
+// LedgerWriter appends to the access ledger. There is no update or delete.
+type LedgerWriter interface {
+	// AppendEvent links d to the owner's chain (ledger.Next) and stores it.
+	// Callers that also read entries must do both in one InTx so the event
+	// describes exactly what was read (ADR-0004).
+	AppendEvent(ctx context.Context, d ledger.Draft) (ledger.Event, error)
+}
+
 // Tx is the set of operations available inside a transaction.
 type Tx interface {
 	EntryReader
 	EntryWriter
+	LedgerReader
+	LedgerWriter
 }
 
 // Store is a StewarD repository. Its own methods each run in their own
