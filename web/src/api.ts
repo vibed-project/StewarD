@@ -1,4 +1,7 @@
-import type { AccessEvent, Agent, Entry, EntryInput, VerifyResult } from "./types";
+import type { AccessEvent, AccessRequest, Agent, ClientKey, Entry, EntryInput, Grant, GrantInput, VerifyResult } from "./types";
+
+/** Fired on any 401 so the app can show the login screen. */
+export const UNAUTHORIZED_EVENT = "steward:unauthorized";
 
 export class ApiError extends Error {
   constructor(
@@ -25,6 +28,9 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   } catch {
     // Non-JSON bodies (for example the cross-origin guard's 403) fall through.
   }
+  if (res.status === 401 && path !== "/v1/session") {
+    window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
+  }
   if (!res.ok) {
     const err = (data as { error?: { code?: string; message?: string } } | undefined)?.error;
     throw new ApiError(res.status, err?.code ?? "http_" + res.status, err?.message ?? (text || "request failed"));
@@ -49,6 +55,29 @@ export const api = {
   },
   verify: () => request<VerifyResult>("GET", "/v1/ledger/verify"),
   agents: () => request<{ agents: Agent[] }>("GET", "/v1/agents").then((r) => r.agents),
+
+  login: (token: string) => request<void>("POST", "/v1/session", { token }),
+  logout: () => request<void>("DELETE", "/v1/session"),
+
+  issueKey: (agentId: string) =>
+    request<{ key: string; client_key: ClientKey }>("POST", "/v1/agents", { agent_id: agentId }),
+  revokeAgent: (agentId: string) => request<Agent>("POST", `/v1/agents/${encodeURIComponent(agentId)}/revoke`),
+  approveKey: (id: string, grant?: GrantInput) =>
+    request<{ client_key: ClientKey; grant: Grant }>(
+      "POST",
+      `/v1/keys/${encodeURIComponent(id)}/approve`,
+      grant === undefined ? undefined : { grant },
+    ),
+  revokeKey: (id: string) => request<ClientKey>("POST", `/v1/keys/${encodeURIComponent(id)}/revoke`),
+  createGrant: (agentId: string, g: GrantInput) => request<Grant>("POST", "/v1/grants", { agent_id: agentId, ...g }),
+  revokeGrant: (id: string) => request<Grant>("POST", `/v1/grants/${encodeURIComponent(id)}/revoke`),
+  requests: (status?: AccessRequest["status"]) =>
+    request<{ requests: AccessRequest[] }>("GET", "/v1/requests" + (status ? "?status=" + status : "")).then(
+      (r) => r.requests,
+    ),
+  approveRequest: (id: string) =>
+    request<{ request: AccessRequest; grant: Grant }>("POST", `/v1/requests/${encodeURIComponent(id)}/approve`),
+  rejectRequest: (id: string) => request<AccessRequest>("POST", `/v1/requests/${encodeURIComponent(id)}/reject`),
 };
 
 export function errorMessage(e: unknown): string {

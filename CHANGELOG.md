@@ -21,7 +21,13 @@
   clients, approve and revoke keys and agents, set and revoke grants,
   and approve or reject access requests; `/v1/agents` now reports keys,
   status, active grant, open request, reads and attempts.
-- Not yet: the UI login and agents page, and the CLI.
+- Web UI: login through a `#login=<token>` link (the token is exchanged
+  for the cookie and removed from the address bar) or by pasting the
+  token; an Agents page with new clients waiting for approval (key
+  fingerprint to compare), a grant editor (boundaries fixed), access
+  requests, grants, keys, revoking, and issuing keys for HTTP clients;
+  the ledger shows each read's decision, key and grant.
+- Not yet: the CLI (`stewardd ui`, `stewardd agents`).
 
 ## Unreleased — M1 (local MVP)
 

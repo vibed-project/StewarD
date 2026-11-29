@@ -11,9 +11,9 @@ what, when, and for what purpose.
 > machine, self-reported agent identity; see [Limits of M1](#limits-of-m1).
 > M2 (client keys, grants, consent) is being built on `main`. Resolve
 > already enforces it: a new client gets nothing until it is approved.
-> Approving works through the REST API (with the admin token); the UI
-> login and the CLI land in the next commits, so the UI on `main` shows
-> "unauthorized" until then.
+> Approving works in the UI and through the REST API. The UI login link
+> comes from `stewardd ui`, which lands with the CLI in the next commit;
+> until then paste the token from `admin.token` (next to the database).
 
 ## What it is, and what it is not
 

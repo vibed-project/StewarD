@@ -44,8 +44,8 @@ export function LedgerView({ entryFilter, onClearEntryFilter }: { entryFilter: s
       <section className="agents">
         <h2>Agents</h2>
         <p className="muted small">
-          Agent names are self-reported by each client in local mode. They are shown here so you can see who reads what;
-          they are never used to grant access.
+          Every read is listed, including refused ones. Only reads with an approved client key count as verified; access is
+          decided by the key and your grant, never by the name a client reports.
         </p>
         {agents.length === 0 ? (
           <p className="muted empty">No agent has read your profile yet.</p>
@@ -56,6 +56,7 @@ export function LedgerView({ entryFilter, onClearEntryFilter }: { entryFilter: s
                 <th>Agent</th>
                 <th>Clients</th>
                 <th>Reads</th>
+                <th>Refused</th>
                 <th>Last read</th>
                 <th></th>
               </tr>
@@ -64,10 +65,11 @@ export function LedgerView({ entryFilter, onClearEntryFilter }: { entryFilter: s
               {agents.map((a) => (
                 <tr key={a.agent_id} className={agentFilter === a.agent_id ? "selected" : ""}>
                   <td>
-                    <strong>{a.agent_id}</strong> {!a.identity_verified && <span className="chip warn">unverified</span>}
+                    <strong>{a.agent_id}</strong> <span className={"chip status-" + a.status}>{a.status}</span>
                   </td>
                   <td className="small">{a.clients.join(", ") || "—"}</td>
                   <td>{a.reads}</td>
+                  <td>{a.attempts}</td>
                   <td className="small">{formatTime(a.last_seen)}</td>
                   <td>
                     <button className="link" onClick={() => setAgentFilter(agentFilter === a.agent_id ? "" : a.agent_id)}>
@@ -143,6 +145,11 @@ function VerifyBanner({ result }: { result: VerifyResult | null }) {
   );
 }
 
+function DecisionChip({ ev }: { ev: AccessEvent }) {
+  if (!ev.decision) return <span className="chip" title="Recorded before client keys (M1)">delivered, unverified</span>;
+  return <span className={"chip decision-" + ev.decision}>{ev.decision}</span>;
+}
+
 function EventRow({ ev, open, onToggle }: { ev: AccessEvent; open: boolean; onToggle: () => void }) {
   const [delivered, setDelivered] = useState<(Entry | { id: string; version: number; missing: true })[] | null>(null);
 
@@ -161,6 +168,7 @@ function EventRow({ ev, open, onToggle }: { ev: AccessEvent; open: boolean; onTo
         <span className="seq">#{ev.seq}</span>
         <span className="when small">{formatTime(ev.ts)}</span>
         <strong>{ev.agent_id}</strong>
+        <DecisionChip ev={ev} />
         {ev.client && <span className="muted small">via {ev.client}</span>}
         <span className="purpose">“{ev.purpose}”</span>
         <span className="muted small">
@@ -171,7 +179,23 @@ function EventRow({ ev, open, onToggle }: { ev: AccessEvent; open: boolean; onTo
         <div className="event-body">
           <dl className="small">
             <dt>Identity</dt>
-            <dd>{ev.identity_verified ? "verified" : "self-reported (unverified)"}</dd>
+            <dd>{ev.identity_verified ? "verified (approved client key)" : "not verified"}</dd>
+            {ev.key_id && (
+              <>
+                <dt>Client key</dt>
+                <dd>
+                  <code>{ev.key_id}</code>
+                </dd>
+              </>
+            )}
+            {ev.grant_id && (
+              <>
+                <dt>Grant</dt>
+                <dd>
+                  <code>{ev.grant_id}</code>
+                </dd>
+              </>
+            )}
             {ev.workspace_id && (
               <>
                 <dt>Workspace</dt>
@@ -189,7 +213,9 @@ function EventRow({ ev, open, onToggle }: { ev: AccessEvent; open: boolean; onTo
           </dl>
           <h3>Delivered</h3>
           {ev.entries.length === 0 ? (
-            <p className="muted small">Nothing was delivered.</p>
+            <p className="muted small">
+              Nothing was delivered{ev.decision === "pending" ? ": the client was waiting for approval" : ev.decision === "denied" ? ": access was refused" : ""}.
+            </p>
           ) : delivered === null ? (
             <p className="muted small">Loading…</p>
           ) : (

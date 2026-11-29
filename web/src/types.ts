@@ -34,12 +34,17 @@ export interface EntryRef {
   version: number;
 }
 
+export type Decision = "delivered" | "pending" | "denied";
+
 export interface AccessEvent {
   id: string;
   seq: number;
   ts: string;
   agent_id: string;
   identity_verified: boolean;
+  /** Absent on M1 records, which were all deliveries. */
+  decision?: Decision;
+  key_id?: string;
   client: string;
   session_id: string;
   workspace_id: string;
@@ -58,14 +63,68 @@ export interface VerifyResult {
   reason?: string;
 }
 
+export interface ClientKey {
+  id: string;
+  agent_id: string;
+  fingerprint: string;
+  status: "pending" | "approved" | "revoked";
+  origin: "stdio" | "issued";
+  client: string;
+  created_at: string;
+  approved_at?: string;
+  revoked_at?: string;
+  last_used_at?: string;
+}
+
+export interface Grant {
+  id: string;
+  owner_id: string;
+  agent_id: string;
+  categories: Category[];
+  scopes: string[];
+  include_restricted: boolean;
+  expires_at: string | null;
+  created_at: string;
+  revoked_at: string | null;
+  active: boolean;
+}
+
+export interface GrantInput {
+  categories?: Category[];
+  scopes?: string[];
+  include_restricted?: boolean;
+  expires_at?: string | null;
+}
+
+export interface AccessRequest {
+  id: string;
+  agent_id: string;
+  key_id: string;
+  categories: Category[];
+  reason: string;
+  status: "open" | "approved" | "rejected" | "superseded";
+  created_at: string;
+  decided_at?: string;
+}
+
+export type AgentStatus = "approved" | "pending" | "revoked" | "unknown";
+
 export interface Agent {
   agent_id: string;
+  status: AgentStatus;
+  keys: ClientKey[];
+  active_grant?: Grant;
+  open_request?: AccessRequest;
   clients: string[];
   reads: number;
+  attempts: number;
   first_seen: string;
   last_seen: string;
   identity_verified: boolean;
 }
+
+/** Scope patterns in the default grant (spec/access.md). */
+export const DEFAULT_SCOPES = ["org", "team", "user", "workspace:*", "agent"];
 
 export const CATEGORY_LABEL: Record<Category, string> = {
   boundary: "Boundaries",
