@@ -4,24 +4,66 @@
   "description": "What a resolve returns: the merged profile for one caller and the id of the access event that recorded it. See merge-rules.md.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["owner_id", "agent_id", "identity_verified", "access_event_id", "resolved_at", "access", "entries"],
+  "required": [
+    "owner_id",
+    "agent_id",
+    "identity_verified",
+    "access_event_id",
+    "resolved_at",
+    "access",
+    "entries"
+  ],
   "properties": {
-    "owner_id": { "type": "string" },
-    "agent_id": { "type": "string" },
-    "workspace_id": { "type": "string", "description": "Omitted when the caller has no workspace." },
-    "identity_verified": { "type": "boolean", "description": "True only when the caller used an approved client key (ADR-0006)." },
-    "access_event_id": { "type": "string" },
-    "resolved_at": { "type": "string", "format": "date-time" },
+    "owner_id": {
+      "type": "string"
+    },
+    "agent_id": {
+      "type": "string"
+    },
+    "workspace_id": {
+      "type": "string",
+      "description": "Omitted when the caller has no workspace."
+    },
+    "identity_verified": {
+      "type": "boolean",
+      "description": "True only when the caller used an approved client key (ADR-0006)."
+    },
+    "access_event_id": {
+      "type": "string"
+    },
+    "resolved_at": {
+      "type": "string",
+      "format": "date-time"
+    },
     "access": {
       "type": "object",
       "description": "The resolve decision (access.md). entries is empty unless decision is delivered.",
       "additionalProperties": false,
-      "required": ["decision", "message"],
+      "required": [
+        "decision",
+        "message"
+      ],
       "properties": {
-        "decision": { "enum": ["delivered", "pending", "denied"] },
-        "grant_id": { "type": "string", "description": "Set when decision is delivered." },
-        "key_fingerprint": { "type": "string", "pattern": "^[0-9a-f]{16}$", "description": "Fingerprint of the client key used, when there was one." },
-        "message": { "type": "string", "description": "Human-readable; tells the agent what the user has to do. Not normative." }
+        "decision": {
+          "enum": [
+            "delivered",
+            "pending",
+            "denied"
+          ]
+        },
+        "grant_id": {
+          "type": "string",
+          "description": "Set when decision is delivered."
+        },
+        "key_fingerprint": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{16}$",
+          "description": "Fingerprint of the client key used, when there was one."
+        },
+        "message": {
+          "type": "string",
+          "description": "Human-readable; tells the agent what the user has to do. Not normative."
+        }
       }
     },
     "entries": {
@@ -29,19 +71,67 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "version", "scope", "category", "value", "shadowed"],
+        "required": [
+          "id",
+          "version",
+          "scope",
+          "category",
+          "value",
+          "shadowed"
+        ],
         "properties": {
-          "id": { "type": "string" },
-          "version": { "type": "integer", "minimum": 1 },
-          "scope": { "type": "string" },
-          "category": { "enum": ["style", "preference", "expectation", "boundary", "context"] },
-          "key": { "type": "string" },
+          "id": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "scope": {
+            "type": "string"
+          },
+          "category": {
+            "enum": [
+              "style",
+              "preference",
+              "expectation",
+              "boundary",
+              "context"
+            ]
+          },
+          "key": {
+            "type": "string"
+          },
           "value": {
             "type": "object",
-            "required": ["text"],
-            "properties": { "text": { "type": "string" } }
+            "required": [
+              "text"
+            ],
+            "properties": {
+              "text": {
+                "type": "string"
+              },
+              "data": {
+                "description": "Typed data (templates.md), when the entry is typed."
+              }
+            }
           },
-          "shadowed": { "type": "array", "items": { "type": "string" } }
+          "shadowed": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "schema": {
+            "description": "Present when the entry is typed: {\"template\": name} or {\"json_schema\": S} (templates.md)."
+          },
+          "tightened": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Boundaries this one replaced because it is at least as strict (ADR-0010). Always present from M3 on."
+          }
         }
       }
     }

@@ -32,10 +32,25 @@ deleted, and it passed the grant filter (which decides about
 | Category | Same `(category, key)` at several scopes | Unkeyed |
 |---|---|---|
 | style, preference, expectation, context | Highest rank wins; others listed as `shadowed` | All delivered |
-| boundary | **All delivered** (never shadowed) | All delivered |
+| boundary | **All delivered** (never shadowed), except typed boundaries a comparator can order: see [Typed boundaries](#typed-boundaries) | All delivered |
 
 Two entries with the same `(category, key)` at the same scope cannot exist;
 the store rejects the second write.
+
+## Typed boundaries
+
+Normative source: [ADR-0010](../docs/adr/ADR-0010-boundary-comparators.md).
+Among candidate boundaries with the same key whose schema is the same
+comparable template ([templates.md](templates.md)):
+
+- if one is at least as strict as every other one in the group, only it
+  is delivered, and the others are listed in its `tightened` array.
+  Among equally strict ones, the strongest scope wins, then the lowest id;
+- otherwise every one of them is delivered, as for free-text boundaries.
+
+`tightened` never contains an entry the caller could not see (the grant
+filter runs first). The comparator matrix is in
+[templates.md](templates.md#comparator-test-matrix).
 
 ## Output order
 
@@ -67,7 +82,8 @@ ascending, then key, then id.
 `access_event_id` are the `ts` and `id` of the access event written for
 this resolve; the event's `entries` list exactly the `{id, version}` pairs
 of the view, in the same order. `access` is described in [mcp.md](mcp.md). Entry `key` is omitted when empty;
-`shadowed` is always an array.
+`shadowed` and `tightened` are always arrays. Typed entries also carry
+`schema` and `value.data` ([templates.md](templates.md)).
 
 ## Test matrix (must be covered by table-driven tests)
 

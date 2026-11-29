@@ -25,6 +25,9 @@ than another.
    scopes hold a boundary with the same key, all of them are delivered.
    M3 adds schema-defined tightening comparators for typed boundaries;
    until then no boundary is ever dropped by merging.
+   *Amended by [ADR-0010](ADR-0010-boundary-comparators.md):* a typed
+   boundary that is at least as strict as every other one of its group
+   replaces them; nothing weaker is ever delivered.
 5. **Excluded from every resolve:** soft-deleted entries; entries with
    `sensitivity = restricted` (M1 never delivers them; M2 makes them
    grantable).

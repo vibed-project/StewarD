@@ -2,15 +2,42 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/vibed-project/StewarD/spec/profile.schema.json",
   "title": "ProfileEntry",
-  "description": "One statement authored by the user. See ADR-0002 and ADR-0003.",
+  "description": "One statement authored by the user. See ADR-0002, ADR-0003 and ADR-0009 (typed values).",
   "type": "object",
   "additionalProperties": false,
-  "required": ["id", "owner_id", "scope", "category", "value", "sensitivity", "source", "version", "created_at", "updated_at"],
+  "required": [
+    "id",
+    "owner_id",
+    "scope",
+    "category",
+    "value",
+    "sensitivity",
+    "source",
+    "version",
+    "created_at",
+    "updated_at"
+  ],
   "properties": {
-    "id": { "type": "string", "description": "Stable identifier (ULID)." },
-    "owner_id": { "type": "string", "description": "Owner of the entry. Local mode: \"local\"." },
-    "scope": { "$ref": "#/$defs/scope" },
-    "category": { "enum": ["style", "preference", "expectation", "boundary", "context"] },
+    "id": {
+      "type": "string",
+      "description": "Stable identifier (ULID)."
+    },
+    "owner_id": {
+      "type": "string",
+      "description": "Owner of the entry. Local mode: \"local\"."
+    },
+    "scope": {
+      "$ref": "#/$defs/scope"
+    },
+    "category": {
+      "enum": [
+        "style",
+        "preference",
+        "expectation",
+        "boundary",
+        "context"
+      ]
+    },
     "key": {
       "type": "string",
       "pattern": "^[a-z][a-z0-9_.-]{0,63}$",
@@ -19,26 +46,90 @@
     "value": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["text"],
+      "required": [
+        "text"
+      ],
       "properties": {
-        "text": { "type": "string", "minLength": 1, "maxLength": 4096 }
-      },
-      "description": "M1: free text only. M3 adds schema-bound data alongside text."
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "The statement as the user would say it. Always present."
+        },
+        "data": {
+          "description": "Typed data, validated against the entry's schema (templates.md). Absent for free text and for custom-schema expectations."
+        }
+      }
     },
     "schema": {
-      "type": "null",
-      "description": "Reserved for typed expectations and boundaries (M3). Always null in M1."
+      "description": "null for free text, or the typed form (templates.md). Typed entries are allowed in expectation and boundary only.",
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "template"
+          ],
+          "properties": {
+            "template": {
+              "enum": [
+                "checklist",
+                "forbidden_actions",
+                "numeric_limit"
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "json_schema"
+          ],
+          "properties": {
+            "json_schema": {
+              "type": "object",
+              "description": "Custom JSON Schema (draft 2020-12), at most 16 KiB, local $ref only."
+            }
+          }
+        }
+      ]
     },
-    "sensitivity": { "enum": ["public", "normal", "restricted"] },
+    "sensitivity": {
+      "enum": [
+        "public",
+        "normal",
+        "restricted"
+      ]
+    },
     "source": {
       "type": "string",
       "pattern": "^(user|agent_proposal:.+)$",
-      "description": "Provenance. M1 only writes \"user\"."
+      "description": "Provenance: \"user\", or \"agent_proposal:<agent id>\" for entries written by approving an agent's proposal (ADR-0011)."
     },
-    "version": { "type": "integer", "minimum": 1, "description": "Increments on every change." },
-    "created_at": { "type": "string", "format": "date-time" },
-    "updated_at": { "type": "string", "format": "date-time" },
-    "deleted_at": { "type": ["string", "null"], "format": "date-time" }
+    "version": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Increments on every change."
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "updated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "deleted_at": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time"
+    }
   },
   "$defs": {
     "scope": {

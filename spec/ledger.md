@@ -16,6 +16,9 @@ M2 fields: [ADR-0006](../docs/adr/ADR-0006-local-client-keys.md),
 | identity_verified | boolean | `true` only when the read used an approved client key; always `false` in M1 records |
 | decision | `delivered` \| `pending` \| `denied` | Since M2 (access.md). **Omitted** in M1 records, which are all deliveries |
 | key_id | string | Since M2: the client key used, when the key is known. **Omitted** when there was none |
+| kind | `check` | Since M3 (ADR-0012). **Omitted** on reads; absent means a read |
+| outcome | `pass` \| `fail` | Checks only |
+| error_count | integer ≥ 0 | Checks only |
 | client | string | MCP client name from `initialize`, or `rest` |
 | session_id | string | MCP session id; for stdio, one id generated per process |
 | workspace_id | string | Empty when none |
@@ -33,10 +36,13 @@ hash = lower_hex( SHA-256( raw_bytes(prev_hash) || JCS(event_without_hash) ) )
 
 - `raw_bytes(prev_hash)` is the 32-byte decoding of the hex string.
 - `JCS` is RFC 8785. `event_without_hash` contains every field above
-  except `hash`, including `prev_hash`. `decision` and `key_id` are
-  left out of it when they are omitted (M1 records), so records written
-  before M2 keep their hashes; `grant_id` is always present, as `null`
-  when unset. Strings are emitted as RFC 8785
+  except `hash`, including `prev_hash`. Omitted fields (`decision`,
+  `key_id` on M1 records; `kind`, `outcome`, `error_count` on reads) are
+  left out of it, so earlier records keep their hashes; `grant_id` is
+  always present, as `null` when unset.
+- **Check records** (ADR-0012) have `kind: "check"`, `purpose:
+  "check_outcome"`, `entries` = the expectation's `{id, version}`,
+  `outcome`, `error_count`, the key and grant used, and no `decision`. Strings are emitted as RFC 8785
   requires (for example U+2028, `<`, `&` stay literal), which plain
   `encoding/json` does not do; the implementation uses
   `github.com/gowebpki/jcs`.

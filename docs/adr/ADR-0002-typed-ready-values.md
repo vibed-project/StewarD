@@ -1,7 +1,8 @@
 # ADR-0002: Entry values are typed-ready JSON from M1
 
 ## Status
-Accepted (2026-11-29).
+Accepted (2026-11-29). Typed values are specified in
+[ADR-0009](ADR-0009-typed-values-and-templates.md) (M3).
 
 ## Context
 The brief leaves open whether M1 stores free text only or typed fields.

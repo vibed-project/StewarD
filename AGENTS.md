@@ -21,7 +21,9 @@ or the spec must be changed in the same commit.
 | Grant | Permission for an agent to read categories in scopes; immutable (ADR-0007). |
 | Decision | A resolve's outcome: `delivered`, `pending` or `denied`. |
 | Access request | An agent asking for more categories; only the user turns it into a grant. |
-| Proposal | An agent-suggested entry awaiting the user's decision (M3). |
+| Proposal | An agent-suggested entry awaiting the user's decision (ADR-0011). |
+| Template | A built-in typed entry kind: `checklist`, `forbidden_actions`, `numeric_limit` (spec/templates.md). |
+| Check | A `check_outcome` call, recorded as a ledger record of kind `check`. |
 
 ## Package map
 
@@ -40,18 +42,20 @@ or the spec must be changed in the same commit.
 | `internal/webui` | Embedded UI (built from `web/`) |
 | `test/e2e` | End-to-end test against the built binary |
 
-## Current milestone: M2 done; M3 not started
+## Current milestone: M3 (proposals and typed contracts)
 
-M1 (local MVP) and M2 (consent and identity: client keys, grants, the
-delivered/pending/denied decision, `request_access`, admin token, Agents
-UI, `stewardd agents`) are complete. M3 (proposals and typed contracts)
-starts with a plan and ADRs approved by the maintainer.
+M1 and M2 are complete. M3 adds, per ADR-0009..0012,
+[spec/templates.md](spec/templates.md) and
+[spec/proposals.md](spec/proposals.md): typed expectations and
+boundaries (templates and custom JSON Schema), boundary comparators in
+merge, `check_outcome` recorded in the ledger, and agent proposals with
+approval and provenance. Done when an agent proposal appears as a diff,
+and approval creates a versioned entry with provenance.
 
-Out of scope until the milestone moves: proposals, JSON Schema
-validation, `check_outcome`, Postgres, OIDC, org/team editing, Helm,
-export/delete, family adapters, encryption at rest, HCP mapping beyond a
-stub. Do not add placeholder packages or tools that return "not
-implemented".
+Out of scope until the milestone moves: Postgres, OIDC, org/team
+editing, Helm, export/delete, family adapters, encryption at rest,
+automatic approval rules, HCP mapping beyond a stub. Do not add
+placeholder packages or tools that return "not implemented".
 
 ## Rules
 

@@ -1,7 +1,8 @@
 # MCP surface
 
 Only implemented tools are registered. `propose_update` and
-`check_outcome` arrive in M3.
+`check_outcome` ([below](#tool-propose_update), M3 draft) are registered
+when they are implemented.
 
 ## Server
 
@@ -83,6 +84,47 @@ Annotations: `readOnlyHint: false`, `destructiveHint: false`,
   `approved`. Otherwise, and for invalid input, the tool returns a tool
   error and records nothing.
 - Categories are stored in delivery order.
+
+## Tool `propose_update` (M3)
+
+Input:
+
+```json
+{
+  "kind": "create | update | delete",
+  "target_entry_id": "string, update/delete",
+  "target_version": "integer >= 1, update/delete: the version you saw",
+  "entry": { "scope": "...", "category": "...", "key": "...", "value": { "text": "...", "data": {} }, "schema": null, "sensitivity": "normal" },
+  "reason": "string, 1..512 characters, required"
+}
+```
+
+Annotations: `readOnlyHint: false`, `destructiveHint: false`,
+`idempotentHint: false` and `openWorldHint: false`.
+
+- Rules and statuses: [proposals.md](proposals.md). The caller needs an
+  approved key and an active grant.
+- Stores a proposal for the user and writes no entry.
+- `structuredContent`: `{ "proposal_id", "status": "pending", "message" }`.
+- Refusals are tool errors, store nothing and reveal no entry content.
+
+## Tool `check_outcome` (M3)
+
+Input:
+
+```json
+{ "expectation_id": "string", "result": {} }
+```
+
+Annotations: `readOnlyHint: true` (the only write is the user's audit
+record), `openWorldHint: false`.
+
+- The expectation must be typed and visible under the caller's grant
+  (approved key, active grant). Otherwise: a tool error, nothing recorded.
+- A free-text expectation: `{ "outcome": "not_checkable" }`, nothing recorded.
+- Otherwise: `{ "outcome": "pass" | "fail", "errors": [...] , "error_count", "expectation": {"id", "version"}, "access_event_id" }`,
+  and one `check` record in the ledger ([ledger.md](ledger.md)).
+- Rules per template: [templates.md](templates.md).
 
 ## Resource `steward://profile/resolved`
 

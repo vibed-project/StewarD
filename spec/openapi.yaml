@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: StewarD REST API
-  version: 0.2.0-m2
+  version: 0.3.0-m3-draft
   description: |
     REST API for the StewarD web UI and admin tools (local mode).
 
@@ -22,6 +22,11 @@ info:
     changed or deleted (400 `scope_not_editable`). `source` is always `user`.
     Updates and deletes name the version they replace (optimistic
     concurrency); a stale version gives 409 `version_conflict`.
+
+    **Typed entries and proposals (M3 draft, ADR-0009/0011).** Entry
+    writes may carry `schema` and `value.data` (templates.md). Proposals
+    are listed and decided here; see proposals.md. Routes marked M3 are
+    served once implemented.
 
     **Agents, keys, grants, requests (M2, ADR-0006/0007).** Grants are
     immutable: creating a grant for an agent revokes its active grant in
@@ -395,6 +400,83 @@ paths:
               schema: { $ref: "#/components/schemas/AccessRequest" }
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+  /v1/proposals:
+    get:
+      summary: List proposals, newest first (M3)
+      parameters:
+        - { name: status, in: query, schema: { enum: [pending, approved, rejected, superseded, stale] } }
+        - { name: agent, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: Proposals
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [proposals]
+                properties:
+                  proposals: { type: array, items: { $ref: "#/components/schemas/Proposal" } }
+        "400": { $ref: "#/components/responses/Error" }
+  /v1/proposals/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      summary: A proposal with the target as the agent saw it (base) and as it is now (current) (M3)
+      responses:
+        "200":
+          description: Proposal and diff bases
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [proposal, base, current]
+                properties:
+                  proposal: { $ref: "#/components/schemas/Proposal" }
+                  base: { oneOf: [{ $ref: "profile.schema.json" }, { type: "null" }] }
+                  current: { oneOf: [{ $ref: "profile.schema.json" }, { type: "null" }] }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/proposals/{id}/approve:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      summary: Approve a pending or stale proposal, optionally with the user's edit (M3)
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                draft: { $ref: "#/components/schemas/EntryInput" }
+                rebase: { type: boolean, default: false, description: Apply to the current version if the target changed }
+      responses:
+        "200":
+          description: Approved; the written entry
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [proposal, entry]
+                properties:
+                  proposal: { $ref: "#/components/schemas/Proposal" }
+                  entry: { $ref: "profile.schema.json" }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /v1/proposals/{id}/reject:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      summary: Reject a pending or stale proposal (M3)
+      responses:
+        "200":
+          description: Rejected
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Proposal" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
 components:
   securitySchemes:
     adminBearer: { type: http, scheme: bearer, description: "Admin token stwa_... (ADR-0008)" }
@@ -438,6 +520,24 @@ components:
         created_at: { type: string, format: date-time }
         revoked_at: { type: [string, "null"], format: date-time }
         active: { type: boolean, description: Derived at response time }
+    Proposal:
+      description: See proposals.md.
+      type: object
+      required: [id, agent_id, key_id, kind, reason, status, created_at]
+      properties:
+        id: { type: string }
+        agent_id: { type: string }
+        key_id: { type: string }
+        kind: { enum: [create, update, delete] }
+        target_entry_id: { type: string }
+        target_version: { type: integer, minimum: 1 }
+        draft: { $ref: "#/components/schemas/EntryInput" }
+        reason: { type: string }
+        status: { enum: [pending, approved, rejected, superseded, stale] }
+        created_at: { type: string, format: date-time }
+        decided_at: { type: string, format: date-time }
+        result_entry_id: { type: string }
+        result_version: { type: integer }
     AccessRequest:
       type: object
       required: [id, agent_id, key_id, categories, reason, status, created_at]
@@ -481,6 +581,8 @@ components:
           required: [text]
           properties:
             text: { type: string, minLength: 1, maxLength: 4096 }
+            data: { description: "Typed data (M3, templates.md)" }
+        schema: { description: "null, {template}, or {json_schema} (M3, templates.md)" }
         sensitivity: { enum: [public, normal, restricted], default: normal }
         version: { type: integer, description: PUT only }
     AccessEvent:
@@ -496,6 +598,9 @@ components:
         identity_verified: { type: boolean }
         decision: { enum: [delivered, pending, denied] }
         key_id: { type: string }
+        kind: { enum: [check], description: "M3; absent on reads" }
+        outcome: { enum: [pass, fail], description: Checks only }
+        error_count: { type: integer, description: Checks only }
         client: { type: string }
         session_id: { type: string }
         workspace_id: { type: string }
@@ -520,7 +625,7 @@ components:
           required: [code, message]
           properties:
             code:
-              enum: [invalid, not_found, version_conflict, duplicate_key, scope_not_editable, invalid_state, unsupported_media_type, unauthorized, forbidden_host, internal]
+              enum: [invalid, not_found, version_conflict, duplicate_key, scope_not_editable, invalid_state, stale, unsupported_media_type, unauthorized, forbidden_host, internal]
             message: { type: string }
   responses:
     Error:
