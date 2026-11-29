@@ -47,7 +47,9 @@ type EntryWriter interface {
 	// store assigns id, owner, version and timestamps.
 	CreateEntry(ctx context.Context, ownerID string, e profile.Entry) (profile.Entry, error)
 	// UpdateEntry replaces the content fields of a live entry if its
-	// current version is expectedVersion. Source (provenance) is kept.
+	// current version is expectedVersion. Source is set from e: "user"
+	// for the user's own edits, agent_proposal:<id> when a proposal is
+	// approved (ADR-0011).
 	UpdateEntry(ctx context.Context, ownerID, id string, expectedVersion int, e profile.Entry) (profile.Entry, error)
 	// DeleteEntry soft-deletes a live entry if its current version is
 	// expectedVersion. The deletion is a new version.
@@ -86,6 +88,8 @@ type Tx interface {
 	LedgerWriter
 	AccessReader
 	AccessWriter
+	ProposalReader
+	ProposalWriter
 }
 
 // Store is a StewarD repository. Its own methods each run in their own

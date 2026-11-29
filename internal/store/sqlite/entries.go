@@ -131,11 +131,11 @@ func (t *tx) CreateEntry(ctx context.Context, ownerID string, in profile.Entry) 
 }
 
 func (t *tx) UpdateEntry(ctx context.Context, ownerID, id string, expectedVersion int, in profile.Entry) (profile.Entry, error) {
-	cur, err := t.liveAt(ctx, ownerID, id, expectedVersion)
-	if err != nil {
+	// The writer states the source: "user" for the user's own edits,
+	// agent_proposal:<id> when approving a proposal (ADR-0011).
+	if _, err := t.liveAt(ctx, ownerID, id, expectedVersion); err != nil {
 		return profile.Entry{}, err
 	}
-	in.Source = cur.Source // provenance never changes on edit
 	if err := in.ValidateContent(); err != nil {
 		return profile.Entry{}, err
 	}
@@ -145,10 +145,10 @@ func (t *tx) UpdateEntry(ctx context.Context, ownerID, id string, expectedVersio
 	}
 	now := formatTime(t.now())
 	_, err = t.q.ExecContext(ctx,
-		`UPDATE entries SET scope = ?, category = ?, key = ?, value = ?, schema = ?, sensitivity = ?,
+		`UPDATE entries SET scope = ?, category = ?, key = ?, value = ?, schema = ?, sensitivity = ?, source = ?,
 		        version = version + 1, updated_at = ?
 		  WHERE owner_id = ? AND id = ? AND version = ?`,
-		in.Scope.String(), string(in.Category), in.Key, string(value), schemaArg(in.Schema), string(in.Sensitivity),
+		in.Scope.String(), string(in.Category), in.Key, string(value), schemaArg(in.Schema), string(in.Sensitivity), in.Source,
 		now, ownerID, id, expectedVersion)
 	if isUniqueViolation(err) {
 		return profile.Entry{}, store.ErrDuplicateKey

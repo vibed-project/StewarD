@@ -184,7 +184,7 @@ func TestEditsShowUpAsNewVersionsInTheLedger(t *testing.T) {
 	caller := f.approve(t, "a")
 	f.svc.Resolve(ctx, caller, "p")
 	if _, err := f.st.UpdateEntry(ctx, "local", e.ID, 1, profile.Entry{Scope: profile.UserScope(), Category: profile.CategoryStyle,
-		Key: "tone", Value: profile.Value{Text: "v2"}, Sensitivity: profile.SensitivityNormal}); err != nil {
+		Key: "tone", Value: profile.Value{Text: "v2"}, Sensitivity: profile.SensitivityNormal, Source: profile.SourceUser}); err != nil {
 		t.Fatal(err)
 	}
 	v, _ := f.svc.Resolve(ctx, caller, "p")
@@ -269,7 +269,7 @@ func TestConcurrentResolvesAndEditsStayConsistent(t *testing.T) {
 		defer close(done)
 		for v := 1; v <= 20; v++ {
 			if _, err := b.UpdateEntry(ctx, "local", e.ID, v, profile.Entry{Scope: profile.UserScope(), Category: profile.CategoryStyle,
-				Key: "tone", Value: profile.Value{Text: fmt.Sprintf("v%d", v+1)}, Sensitivity: profile.SensitivityNormal}); err != nil {
+				Key: "tone", Value: profile.Value{Text: fmt.Sprintf("v%d", v+1)}, Sensitivity: profile.SensitivityNormal, Source: profile.SourceUser}); err != nil {
 				t.Errorf("update: %v", err)
 				return
 			}

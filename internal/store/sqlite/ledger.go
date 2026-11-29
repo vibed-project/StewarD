@@ -13,7 +13,7 @@ import (
 	"github.com/vibed-project/StewarD/internal/store"
 )
 
-const eventColumns = `id, owner_id, seq, ts, agent_id, identity_verified, client, session_id, workspace_id, purpose, entries, grant_id, decision, key_id, prev_hash, hash`
+const eventColumns = `id, owner_id, seq, ts, agent_id, identity_verified, client, session_id, workspace_id, purpose, entries, grant_id, decision, key_id, kind, outcome, error_count, prev_hash, hash`
 
 func (s *Store) ListEvents(ctx context.Context, ownerID string, f store.LedgerFilter) ([]ledger.Event, error) {
 	return s.reader().ListEvents(ctx, ownerID, f)
@@ -103,14 +103,24 @@ func (t *tx) AppendEvent(ctx context.Context, d ledger.Draft) (ledger.Event, err
 	if e.KeyID != "" {
 		keyID = e.KeyID
 	}
+	var kind, outcomeV, errCount any
+	if e.Kind != "" {
+		kind = string(e.Kind)
+	}
+	if e.Outcome != "" {
+		outcomeV = string(e.Outcome)
+	}
+	if e.ErrorCount != nil {
+		errCount = *e.ErrorCount
+	}
 	verified := 0
 	if e.IdentityVerified {
 		verified = 1
 	}
 	if _, err := t.q.ExecContext(ctx,
-		`INSERT INTO access_events (`+eventColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO access_events (`+eventColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		e.ID, e.OwnerID, e.Seq, formatTime(e.TS), e.AgentID, verified, e.Client, e.SessionID,
-		e.WorkspaceID, e.Purpose, string(entries), grant, decision, keyID, e.PrevHash, e.Hash); err != nil {
+		e.WorkspaceID, e.Purpose, string(entries), grant, decision, keyID, kind, outcomeV, errCount, e.PrevHash, e.Hash); err != nil {
 		return ledger.Event{}, fmt.Errorf("sqlite: append event: %w", err)
 	}
 	return e, nil
@@ -125,9 +135,12 @@ func scanEvent(r scanner) (ledger.Event, error) {
 		grant    sql.NullString
 		decision sql.NullString
 		keyID    sql.NullString
+		kind     sql.NullString
+		outcome  sql.NullString
+		errCount sql.NullInt64
 	)
 	if err := r.Scan(&e.ID, &e.OwnerID, &e.Seq, &ts, &e.AgentID, &verified, &e.Client, &e.SessionID,
-		&e.WorkspaceID, &e.Purpose, &entries, &grant, &decision, &keyID, &e.PrevHash, &e.Hash); err != nil {
+		&e.WorkspaceID, &e.Purpose, &entries, &grant, &decision, &keyID, &kind, &outcome, &errCount, &e.PrevHash, &e.Hash); err != nil {
 		return ledger.Event{}, err
 	}
 	var err error
@@ -140,6 +153,11 @@ func scanEvent(r scanner) (ledger.Event, error) {
 	}
 	e.Decision = ledger.Decision(decision.String)
 	e.KeyID = keyID.String
+	e.Kind, e.Outcome = ledger.Kind(kind.String), ledger.Outcome(outcome.String)
+	if errCount.Valid {
+		n := int(errCount.Int64)
+		e.ErrorCount = &n
+	}
 	if grant.Valid {
 		g := grant.String
 		e.GrantID = &g

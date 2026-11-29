@@ -314,3 +314,59 @@ func TestVerifyReportsHead(t *testing.T) {
 		t.Errorf("result = %+v", r)
 	}
 }
+
+func checkDraft(outcome Outcome, errs int) Draft {
+	g := "G1"
+	return Draft{OwnerID: "local", AgentID: "claude-code", Purpose: "check_outcome", Kind: KindCheck, KeyID: "K1", GrantID: &g,
+		IdentityVerified: true, Entries: []EntryRef{{ID: "E1", Version: 2}}, Outcome: outcome, ErrorCount: &errs}
+}
+
+func TestCheckRecords(t *testing.T) {
+	e, err := Next(nil, checkDraft(OutcomePass, 0), "EV1", t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, _ := Canonical(e)
+	for _, want := range []string{`"kind":"check"`, `"outcome":"pass"`, `"error_count":0`} {
+		if !strings.Contains(string(c), want) {
+			t.Errorf("canonical %s lacks %s", c, want)
+		}
+	}
+	if strings.Contains(string(c), `"decision"`) {
+		t.Errorf("check record has a decision: %s", c)
+	}
+	// Reads keep their M2 canonical form: no kind, outcome or error count.
+	r, _ := Next(nil, draft("p"), "EV2", t0)
+	if rc, _ := Canonical(r); strings.Contains(string(rc), "kind") || strings.Contains(string(rc), "error_count") {
+		t.Errorf("read canonical = %s", rc)
+	}
+	// Tampering with the outcome is detected.
+	e.Outcome = OutcomeFail
+	if res := Verify([]Event{e}, nil); res.OK {
+		t.Error("changed outcome not detected")
+	}
+
+	for name, mut := range map[string]func(*Draft){
+		"decision on a check": func(d *Draft) { d.Decision = DecisionDelivered },
+		"no expectation":      func(d *Draft) { d.Entries = nil },
+		"two expectations":    func(d *Draft) { d.Entries = append(d.Entries, EntryRef{ID: "E2", Version: 1}) },
+		"no grant":            func(d *Draft) { d.GrantID = nil },
+		"no key":              func(d *Draft) { d.KeyID = "" },
+		"no error count":      func(d *Draft) { d.ErrorCount = nil },
+		"pass with errors":    func(d *Draft) { n := 2; d.ErrorCount = &n },
+		"unknown outcome":     func(d *Draft) { d.Outcome = "maybe" },
+		"unknown kind":        func(d *Draft) { d.Kind = "write" },
+		"outcome on a read":   func(d *Draft) { d.Kind, d.Decision = "", DecisionDelivered },
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := checkDraft(OutcomePass, 0)
+			mut(&d)
+			if err := d.Validate(); err == nil {
+				t.Error("accepted")
+			}
+		})
+	}
+	if err := checkDraft(OutcomeFail, 3).Validate(); err != nil {
+		t.Errorf("failed check: %v", err)
+	}
+}

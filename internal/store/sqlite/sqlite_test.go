@@ -134,12 +134,12 @@ func TestUpdate(t *testing.T) {
 	e, _ := s.CreateEntry(ctx, "local", content(profile.UserScope(), profile.CategoryStyle, "tone", "v1"))
 
 	in := content(profile.AgentScope("codex"), profile.CategoryStyle, "tone", "v2")
-	in.Source = "agent_proposal:evil" // must be ignored
+	in.Source = "agent_proposal:codex" // the writer states the source (ADR-0011)
 	up, err := s.UpdateEntry(ctx, "local", e.ID, 1, in)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if up.Version != 2 || up.Value.Text != "v2" || up.Scope != profile.AgentScope("codex") || up.Source != profile.SourceUser {
+	if up.Version != 2 || up.Value.Text != "v2" || up.Scope != profile.AgentScope("codex") || up.Source != "agent_proposal:codex" {
 		t.Errorf("updated = %+v", up)
 	}
 	if !up.UpdatedAt.After(up.CreatedAt) || !up.CreatedAt.Equal(e.CreatedAt) {
@@ -403,5 +403,25 @@ func TestTypedEntryRoundTrip(t *testing.T) {
 	bad.Value.Data = json.RawMessage(`{"actions":[]}`)
 	if _, err := s.CreateEntry(ctx, "local", bad); !errors.Is(err, profile.ErrInvalid) {
 		t.Errorf("invalid typed data: %v", err)
+	}
+}
+
+func TestUpdateSetsSourceFromWriter(t *testing.T) {
+	s := open(t)
+	e := content(profile.UserScope(), profile.CategoryStyle, "tone", "v1")
+	e.Source = "agent_proposal:codex"
+	c, _ := s.CreateEntry(ctx, "local", e)
+	// The user's own edit makes the entry the user's again.
+	up, err := s.UpdateEntry(ctx, "local", c.ID, 1, content(profile.UserScope(), profile.CategoryStyle, "tone", "v2"))
+	if err != nil || up.Source != profile.SourceUser {
+		t.Fatalf("user edit: %+v %v", up, err)
+	}
+	if v1, _ := s.GetEntryVersion(ctx, "local", c.ID, 1); v1.Source != "agent_proposal:codex" {
+		t.Errorf("history lost provenance: %s", v1.Source)
+	}
+	noSource := content(profile.UserScope(), profile.CategoryStyle, "tone", "v3")
+	noSource.Source = ""
+	if _, err := s.UpdateEntry(ctx, "local", c.ID, 2, noSource); !errors.Is(err, profile.ErrInvalid) {
+		t.Errorf("update without source: %v", err)
 	}
 }

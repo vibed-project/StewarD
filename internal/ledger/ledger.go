@@ -49,6 +49,20 @@ func (d Decision) Valid() bool {
 	return false
 }
 
+// Kind distinguishes record types. The empty kind is a read (ADR-0012).
+type Kind string
+
+// KindCheck marks a check_outcome record.
+const KindCheck Kind = "check"
+
+// Outcome of a check record.
+type Outcome string
+
+const (
+	OutcomePass Outcome = "pass"
+	OutcomeFail Outcome = "fail"
+)
+
 // EntryRef identifies one delivered entry version.
 type EntryRef struct {
 	ID      string `json:"id"`
@@ -67,8 +81,12 @@ type Draft struct {
 	Purpose          string
 	Entries          []EntryRef
 	GrantID          *string
-	Decision         Decision // required for new records
+	Decision         Decision // required for reads; empty for checks
 	KeyID            string   // the client key used, if known
+	// Checks only (ADR-0012).
+	Kind       Kind
+	Outcome    Outcome
+	ErrorCount *int
 }
 
 // Validate checks a draft before it is appended.
@@ -85,10 +103,33 @@ func (d Draft) Validate() error {
 	} else if n := utf8.RuneCountInString(d.Purpose); n > MaxPurposeLen {
 		p = append(p, fmt.Sprintf("purpose is %d characters, maximum is %d", n, MaxPurposeLen))
 	}
-	if !d.Decision.Valid() {
-		p = append(p, fmt.Sprintf("decision %q is not delivered, pending or denied", d.Decision))
-	} else if d.Decision != DecisionDelivered && (len(d.Entries) > 0 || d.GrantID != nil) {
-		p = append(p, "only a delivered record may list entries or a grant")
+	switch d.Kind {
+	case "":
+		if !d.Decision.Valid() {
+			p = append(p, fmt.Sprintf("decision %q is not delivered, pending or denied", d.Decision))
+		} else if d.Decision != DecisionDelivered && (len(d.Entries) > 0 || d.GrantID != nil) {
+			p = append(p, "only a delivered record may list entries or a grant")
+		}
+		if d.Outcome != "" || d.ErrorCount != nil {
+			p = append(p, "only a check record has an outcome or error count")
+		}
+	case KindCheck:
+		switch {
+		case d.Decision != "":
+			p = append(p, "a check record has no decision")
+		case len(d.Entries) != 1:
+			p = append(p, "a check record names exactly one expectation")
+		case d.GrantID == nil || d.KeyID == "":
+			p = append(p, "a check record needs the grant and key used")
+		case d.ErrorCount == nil || *d.ErrorCount < 0:
+			p = append(p, "a check record needs an error count >= 0")
+		case d.Outcome == OutcomePass && *d.ErrorCount != 0, d.Outcome == OutcomeFail && *d.ErrorCount == 0:
+			p = append(p, "outcome and error count disagree")
+		case d.Outcome != OutcomePass && d.Outcome != OutcomeFail:
+			p = append(p, fmt.Sprintf("outcome %q is not pass or fail", d.Outcome))
+		}
+	default:
+		p = append(p, fmt.Sprintf("unknown record kind %q", d.Kind))
 	}
 	for i, r := range d.Entries {
 		if r.ID == "" || r.Version < 1 {
@@ -117,6 +158,9 @@ type Event struct {
 	GrantID          *string    `json:"grant_id"`
 	Decision         Decision   `json:"decision,omitempty"` // omitted on M1 records, so their hashes are unchanged
 	KeyID            string     `json:"key_id,omitempty"`
+	Kind             Kind       `json:"kind,omitempty"` // omitted on reads (ADR-0012)
+	Outcome          Outcome    `json:"outcome,omitempty"`
+	ErrorCount       *int       `json:"error_count,omitempty"`
 	PrevHash         string     `json:"prev_hash"`
 	Hash             string     `json:"hash"`
 }
@@ -189,6 +233,9 @@ func Next(head *Event, d Draft, id string, ts time.Time) (Event, error) {
 		GrantID:          d.GrantID,
 		Decision:         d.Decision,
 		KeyID:            d.KeyID,
+		Kind:             d.Kind,
+		Outcome:          d.Outcome,
+		ErrorCount:       d.ErrorCount,
 		PrevHash:         GenesisHash,
 	}
 	if head != nil {
