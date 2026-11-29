@@ -1,0 +1,215 @@
+import { useCallback, useEffect, useState } from "react";
+import { api, errorMessage } from "./api";
+import { formatTime, shortHash } from "./format";
+import { CATEGORY_LABEL } from "./types";
+import type { AccessEvent, Agent, Entry, VerifyResult } from "./types";
+
+export function LedgerView({ entryFilter, onClearEntryFilter }: { entryFilter: string; onClearEntryFilter: () => void }) {
+  const [events, setEvents] = useState<AccessEvent[] | null>(null);
+  const [agents, setAgents] = useState<Agent[]>([]);
+  const [verify, setVerify] = useState<VerifyResult | null>(null);
+  const [agentFilter, setAgentFilter] = useState("");
+  const [error, setError] = useState("");
+  const [open, setOpen] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const [evs, ags, v] = await Promise.all([
+        api.ledger({ agent: agentFilter, entry: entryFilter }),
+        api.agents(),
+        api.verify(),
+      ]);
+      setEvents([...evs].reverse()); // newest first
+      setAgents(ags);
+      setVerify(v);
+      setError("");
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  }, [agentFilter, entryFilter]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  return (
+    <div className="ledger">
+      <VerifyBanner result={verify} />
+      {error && (
+        <div className="banner error" role="alert">
+          {error}
+        </div>
+      )}
+
+      <section className="agents">
+        <h2>Agents</h2>
+        <p className="muted small">
+          Agent names are self-reported by each client in local mode. They are shown here so you can see who reads what;
+          they are never used to grant access.
+        </p>
+        {agents.length === 0 ? (
+          <p className="muted empty">No agent has read your profile yet.</p>
+        ) : (
+          <table className="agents-table">
+            <thead>
+              <tr>
+                <th>Agent</th>
+                <th>Clients</th>
+                <th>Reads</th>
+                <th>Last read</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              {agents.map((a) => (
+                <tr key={a.agent_id} className={agentFilter === a.agent_id ? "selected" : ""}>
+                  <td>
+                    <strong>{a.agent_id}</strong> {!a.identity_verified && <span className="chip warn">unverified</span>}
+                  </td>
+                  <td className="small">{a.clients.join(", ") || "—"}</td>
+                  <td>{a.reads}</td>
+                  <td className="small">{formatTime(a.last_seen)}</td>
+                  <td>
+                    <button className="link" onClick={() => setAgentFilter(agentFilter === a.agent_id ? "" : a.agent_id)}>
+                      {agentFilter === a.agent_id ? "Show all" : "Only this agent"}
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </section>
+
+      <section>
+        <div className="category-head">
+          <h2>Reads</h2>
+          <button className="secondary" onClick={() => void load()}>
+            Refresh
+          </button>
+        </div>
+        {(agentFilter || entryFilter) && (
+          <div className="filters small">
+            Filtered{agentFilter && <> by agent <span className="chip">{agentFilter}</span></>}
+            {entryFilter && <> by entry <span className="chip">{entryFilter}</span></>}{" "}
+            <button
+              className="link"
+              onClick={() => {
+                setAgentFilter("");
+                onClearEntryFilter();
+              }}
+            >
+              clear
+            </button>
+          </div>
+        )}
+        {events === null ? (
+          <p className="muted">Loading…</p>
+        ) : events.length === 0 ? (
+          <p className="muted empty">No reads recorded{agentFilter || entryFilter ? " for this filter" : ""}.</p>
+        ) : (
+          <ol className="timeline">
+            {events.map((ev) => (
+              <EventRow key={ev.id} ev={ev} open={open === ev.id} onToggle={() => setOpen(open === ev.id ? null : ev.id)} />
+            ))}
+          </ol>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function VerifyBanner({ result }: { result: VerifyResult | null }) {
+  if (!result) return null;
+  if (!result.ok) {
+    return (
+      <div className="banner error" role="alert">
+        <strong>Ledger integrity check failed</strong> at record #{result.broken_seq}: {result.reason}. Records from this
+        point on may have been changed or removed outside StewarD.
+      </div>
+    );
+  }
+  return (
+    <div className="banner ok">
+      <strong>Ledger intact</strong> · {result.count} {result.count === 1 ? "record" : "records"} verified
+      {result.head && (
+        <>
+          {" "}
+          · head #{result.head.seq} <code title={result.head.hash}>{shortHash(result.head.hash)}</code>
+          <span className="muted small"> Keep the head hash somewhere else to detect removal of the newest records later.</span>
+        </>
+      )}
+    </div>
+  );
+}
+
+function EventRow({ ev, open, onToggle }: { ev: AccessEvent; open: boolean; onToggle: () => void }) {
+  const [delivered, setDelivered] = useState<(Entry | { id: string; version: number; missing: true })[] | null>(null);
+
+  useEffect(() => {
+    if (!open || delivered) return;
+    void Promise.all(
+      ev.entries.map((r) =>
+        api.entryVersion(r.id, r.version).catch(() => ({ id: r.id, version: r.version, missing: true as const })),
+      ),
+    ).then(setDelivered);
+  }, [open, delivered, ev.entries]);
+
+  return (
+    <li className={"event" + (open ? " open" : "")}>
+      <button className="event-head" onClick={onToggle} aria-expanded={open}>
+        <span className="seq">#{ev.seq}</span>
+        <span className="when small">{formatTime(ev.ts)}</span>
+        <strong>{ev.agent_id}</strong>
+        {ev.client && <span className="muted small">via {ev.client}</span>}
+        <span className="purpose">“{ev.purpose}”</span>
+        <span className="muted small">
+          {ev.entries.length} {ev.entries.length === 1 ? "entry" : "entries"}
+        </span>
+      </button>
+      {open && (
+        <div className="event-body">
+          <dl className="small">
+            <dt>Identity</dt>
+            <dd>{ev.identity_verified ? "verified" : "self-reported (unverified)"}</dd>
+            {ev.workspace_id && (
+              <>
+                <dt>Workspace</dt>
+                <dd>{ev.workspace_id}</dd>
+              </>
+            )}
+            <dt>Session</dt>
+            <dd>
+              <code>{ev.session_id || "—"}</code>
+            </dd>
+            <dt>Record hash</dt>
+            <dd>
+              <code title={ev.hash}>{shortHash(ev.hash)}</code>
+            </dd>
+          </dl>
+          <h3>Delivered</h3>
+          {ev.entries.length === 0 ? (
+            <p className="muted small">Nothing was delivered.</p>
+          ) : delivered === null ? (
+            <p className="muted small">Loading…</p>
+          ) : (
+            <ul className="delivered">
+              {delivered.map((d) =>
+                "missing" in d ? (
+                  <li key={d.id + d.version} className="muted small">
+                    {d.id} v{d.version}: content no longer available
+                  </li>
+                ) : (
+                  <li key={d.id + d.version}>
+                    <span className="chip">{CATEGORY_LABEL[d.category]}</span> <span className="chip scope">{d.scope}</span>{" "}
+                    {d.value.text} <span className="muted small">v{d.version}</span>
+                  </li>
+                ),
+              )}
+            </ul>
+          )}
+        </div>
+      )}
+    </li>
+  );
+}

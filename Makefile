@@ -36,3 +36,11 @@ check: fmt-check vet test
 
 clean:
 	rm -rf bin
+
+# Rebuild the embedded UI (needs Node); commit internal/webui/dist afterwards.
+.PHONY: web web-check
+web:
+	cd web && npm ci --no-audit --no-fund && npm run build
+
+web-check:
+	cd web && npm run typecheck

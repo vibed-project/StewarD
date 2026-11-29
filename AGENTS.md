@@ -34,6 +34,10 @@ return "not implemented".
 ## Rules
 
 - Builds and tests run via `make` (podman golang:1.26, `GOWORK=off`).
+- UI: sources in `web/`, built with `make web` into `internal/webui/dist`,
+  which is committed and embedded. After changing `web/`, run `make web`
+  and commit the new `dist` in the same commit. Type-check with
+  `make web-check`. Never branch on `Response.statusText`.
 - Merge rules and boundary handling: table-driven tests, always.
 - Ledger changes: tests for chain integrity and tamper detection.
 - Every API change (MCP, REST, schema) updates `/spec` in the same commit.

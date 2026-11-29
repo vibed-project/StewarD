@@ -15,7 +15,7 @@
 
 # Web
 node_modules/
-web/dist/
+web/.vite/
 
 # OS / IDE
 .DS_Store
