@@ -1,6 +1,7 @@
 package resolve
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -296,5 +297,63 @@ func TestRevokeRacesResolves(t *testing.T) {
 	}
 	if delivered == 0 || denied < 2 {
 		t.Errorf("race did not exercise both sides: %d delivered, %d denied", delivered, denied)
+	}
+}
+
+func TestRequestAccess(t *testing.T) {
+	f := setup(t)
+	pending, pk := f.registerPending(t, "new-agent")
+	approved := f.approve(t, "old-agent")
+	revoked, rk := f.registerPending(t, "gone")
+	f.st.RevokeKey(ctx, "local", rk.ID)
+	unknown, _ := identity.MintKey()
+
+	r, err := f.svc.RequestAccess(ctx, pending, []string{"context", "style"}, "need your time zone")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Status != store.RequestOpen || r.AgentID != "new-agent" || r.KeyID != pk.ID ||
+		fmt.Sprint(r.Categories) != "[style context]" {
+		t.Errorf("request = %+v", r)
+	}
+	r2, err := f.svc.RequestAccess(ctx, identity.Caller{AgentID: "label", AgentFromKey: true, Key: approved.Key}, []string{"preference"}, "x")
+	if err != nil || r2.AgentID != "old-agent" {
+		t.Fatalf("HTTP-style request: %+v %v", r2, err)
+	}
+	if _, err := f.svc.RequestAccess(ctx, pending, []string{"preference"}, "again"); err != nil {
+		t.Fatal(err)
+	}
+	if first, _ := f.st.GetRequest(ctx, "local", r.ID); first.Status != store.RequestSuperseded {
+		t.Errorf("first request = %s, want superseded", first.Status)
+	}
+
+	for _, tc := range []struct {
+		name   string
+		caller identity.Caller
+		cats   []string
+		reason string
+		want   error
+	}{
+		{"no key", identity.Caller{AgentID: "x"}, []string{"style"}, "r", ErrNotAllowed},
+		{"unknown key", identity.Caller{AgentID: "x", Key: unknown}, []string{"style"}, "r", ErrNotAllowed},
+		{"revoked key", revoked, []string{"style"}, "r", ErrNotAllowed},
+		{"wrong agent", identity.Caller{AgentID: "impostor", Key: approved.Key}, []string{"style"}, "r", ErrNotAllowed},
+		{"no categories", pending, nil, "r", ErrInvalidRequest},
+		{"unknown category", pending, []string{"mood"}, "r", ErrInvalidRequest},
+		{"repeated category", pending, []string{"style", "style"}, "r", ErrInvalidRequest},
+		{"blank reason", pending, []string{"style"}, "  ", ErrInvalidRequest},
+		{"long reason", pending, []string{"style"}, strings.Repeat("x", 257), ErrInvalidRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := f.svc.RequestAccess(ctx, tc.caller, tc.cats, tc.reason); !errors.Is(err, tc.want) {
+				t.Errorf("err = %v, want %v", err, tc.want)
+			}
+		})
+	}
+	if all, _ := f.st.ListRequests(ctx, "local", ""); len(all) != 3 {
+		t.Errorf("requests = %d, want 3", len(all))
+	}
+	if evs := f.events(t); len(evs) != 0 {
+		t.Errorf("requests wrote %d access events", len(evs))
 	}
 }

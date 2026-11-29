@@ -10,7 +10,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/vibed-project/StewarD/internal/grants"
 	"github.com/vibed-project/StewarD/internal/identity"
@@ -209,4 +212,66 @@ func (s *Service) decide(ctx context.Context, tx store.Tx, c identity.Caller) (d
 	d.access = Access{Decision: ledger.DecisionDelivered, GrantID: g.ID, KeyFingerprint: key.Fingerprint,
 		Message: "Delivered under the user's grant. Boundaries are hard constraints."}
 	return d, nil
+}
+
+// MaxReasonLen is the maximum length of an access request's reason.
+const MaxReasonLen = 256
+
+// ErrNotAllowed: the caller's key may not make this request (spec/mcp.md).
+var ErrNotAllowed = errors.New("not allowed")
+
+// RequestAccess records an agent's request for more categories
+// (ADR-0007). It grants nothing. The caller needs a pending or approved
+// key of its own agent; the agent's previous open request is superseded.
+func (s *Service) RequestAccess(ctx context.Context, caller identity.Caller, categories []string, reason string) (store.AccessRequest, error) {
+	if err := caller.Validate(); err != nil {
+		return store.AccessRequest{}, fmt.Errorf("%w: %v", ErrInvalidRequest, err)
+	}
+	var p []string
+	var cats []profile.Category
+	for _, c := range categories {
+		pc := profile.Category(c)
+		switch {
+		case !pc.Valid():
+			p = append(p, fmt.Sprintf("unknown category %q", c))
+		case slices.Contains(cats, pc):
+			p = append(p, fmt.Sprintf("category %q is repeated", c))
+		default:
+			cats = append(cats, pc)
+		}
+	}
+	if len(categories) == 0 {
+		p = append(p, "categories must not be empty")
+	}
+	if strings.TrimSpace(reason) == "" {
+		p = append(p, "reason is required")
+	} else if n := utf8.RuneCountInString(reason); n > MaxReasonLen {
+		p = append(p, fmt.Sprintf("reason is %d characters, maximum is %d", n, MaxReasonLen))
+	}
+	if len(p) > 0 {
+		return store.AccessRequest{}, fmt.Errorf("%w: %s", ErrInvalidRequest, strings.Join(p, "; "))
+	}
+	slices.SortFunc(cats, func(a, b profile.Category) int { return a.Order() - b.Order() })
+
+	var out store.AccessRequest
+	err := s.store.InTx(ctx, func(tx store.Tx) error {
+		want := caller.AgentID
+		if caller.AgentFromKey {
+			want = ""
+		}
+		check, key, err := identity.CheckKey(ctx, tx, s.ownerID, caller.Key, want)
+		if err != nil {
+			return err
+		}
+		if check != identity.KeyPending && check != identity.KeyApproved {
+			return fmt.Errorf("%w: requesting access needs a client key that is pending or approved (this one: %s)", ErrNotAllowed, check)
+		}
+		out, err = tx.CreateRequest(ctx, s.ownerID, store.AccessRequest{AgentID: key.AgentID, KeyID: key.ID,
+			Categories: cats, Reason: reason})
+		return err
+	})
+	if err != nil {
+		return store.AccessRequest{}, fmt.Errorf("request access: %w", err)
+	}
+	return out, nil
 }

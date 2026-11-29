@@ -73,14 +73,16 @@ Input:
 }
 ```
 
-Annotations: `readOnlyHint: false`, `idempotentHint: false` and
-`openWorldHint: false`.
+Annotations: `readOnlyHint: false`, `destructiveHint: false`,
+`idempotentHint: false` and `openWorldHint: false`.
 
 - Records an access request, which supersedes the agent's open one.
 - Grants nothing. The user approves or rejects the request in StewarD.
 - `structuredContent`: `{ "request_id", "status": "open", "message" }`.
-- The caller needs a key that is `pending` or `approved`. Otherwise the
-  tool returns a tool error and records nothing.
+- The caller needs a key of its own agent that is `pending` or
+  `approved`. Otherwise, and for invalid input, the tool returns a tool
+  error and records nothing.
+- Categories are stored in delivery order.
 
 ## Resource `steward://profile/resolved`
 

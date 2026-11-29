@@ -112,17 +112,20 @@ func events(t *testing.T, st *sqlite.Store) []ledger.Event {
 	return evs
 }
 
-func TestSurfaceIsExactlyM1(t *testing.T) {
+func TestSurfaceIsExactlyM2(t *testing.T) {
 	cs := connect(t, openStore(t), "claude-code", "test")
 	tools, err := cs.ListTools(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(tools.Tools) != 1 || tools.Tools[0].Name != "resolve" {
-		t.Fatalf("tools = %+v, want only resolve", tools.Tools)
+	if len(tools.Tools) != 2 || tools.Tools[0].Name != "request_access" || tools.Tools[1].Name != "resolve" {
+		t.Fatalf("tools = %+v, want request_access and resolve", tools.Tools)
 	}
-	if a := tools.Tools[0].Annotations; a == nil || !a.ReadOnlyHint {
+	if a := tools.Tools[1].Annotations; a == nil || !a.ReadOnlyHint {
 		t.Errorf("resolve annotations = %+v, want read-only", a)
+	}
+	if a := tools.Tools[0].Annotations; a == nil || a.ReadOnlyHint || a.DestructiveHint == nil || *a.DestructiveHint || a.IdempotentHint {
+		t.Errorf("request_access annotations = %+v", a)
 	}
 	res, err := cs.ListResources(ctx, nil)
 	if err != nil {
@@ -192,6 +195,56 @@ func TestPendingClientGetsNothingAndIsToldWhatToDo(t *testing.T) {
 	}
 	if strings.Contains(text, "Never push to main.") {
 		t.Error("pending client received entries")
+	}
+}
+
+func TestRequestAccessTool(t *testing.T) {
+	st := openStore(t)
+	key, _ := identity.MintKey()
+	if _, _, err := identity.RegisterStdioKey(ctx, st, "local", "new-agent", key, ""); err != nil {
+		t.Fatal(err)
+	}
+	cs := connectWithKey(t, st, "new-agent", key, "c")
+	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "request_access",
+		Arguments: map[string]any{"categories": []string{"style", "context"}, "reason": "to match your tone"}})
+	if err != nil || res.IsError {
+		t.Fatalf("request_access: %+v %v", res, err)
+	}
+	var out RequestAccessOutput
+	b, _ := json.Marshal(res.StructuredContent)
+	json.Unmarshal(b, &out)
+	if out.Status != "open" || out.RequestID == "" || !strings.Contains(res.Content[0].(*mcp.TextContent).Text, out.RequestID) {
+		t.Errorf("output = %+v", out)
+	}
+	reqs, _ := st.ListRequests(ctx, "local", "")
+	if len(reqs) != 1 || reqs[0].AgentID != "new-agent" || reqs[0].Reason != "to match your tone" {
+		t.Errorf("stored = %+v", reqs)
+	}
+	// Still pending: the request granted nothing.
+	if _, v := callResolve(t, cs, "p"); v.Access.Decision != ledger.DecisionPending || len(v.Entries) != 0 {
+		t.Errorf("after request: %+v", v.Access)
+	}
+
+	for _, args := range []map[string]any{
+		{"categories": []string{}, "reason": "r"},
+		{"categories": []string{"mood"}, "reason": "r"},
+		{"categories": []string{"style", "style"}, "reason": "r"},
+		{"categories": []string{"style"}, "reason": ""},
+		{"categories": []string{"style"}},
+	} {
+		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "request_access", Arguments: args})
+		if err == nil && !res.IsError {
+			t.Errorf("args %v accepted", args)
+		}
+	}
+	keyless := connectWithKey(t, st, "nobody", "", "c")
+	res, err = keyless.CallTool(ctx, &mcp.CallToolParams{Name: "request_access",
+		Arguments: map[string]any{"categories": []string{"style"}, "reason": "r"}})
+	if err == nil && !res.IsError {
+		t.Error("keyless request accepted")
+	}
+	if reqs, _ := st.ListRequests(ctx, "local", ""); len(reqs) != 1 {
+		t.Errorf("rejected calls stored requests: %d", len(reqs))
 	}
 }
 

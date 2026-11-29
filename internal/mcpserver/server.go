@@ -1,6 +1,6 @@
 // Package mcpserver exposes StewarD over the Model Context Protocol: the
 // resolve tool and the steward://profile/resolved resource, over stdio and
-// streamable HTTP. See spec/mcp.md.
+// streamable HTTP, plus the request_access tool. See spec/mcp.md.
 package mcpserver
 
 import (
@@ -109,6 +109,59 @@ var resolveInputSchema = &jsonschema.Schema{
 	},
 }
 
+// RequestAccessInput is the request_access tool's argument.
+type RequestAccessInput struct {
+	Categories []string `json:"categories"`
+	Reason     string   `json:"reason"`
+}
+
+// RequestAccessOutput is the request_access tool's structured result.
+type RequestAccessOutput struct {
+	RequestID string `json:"request_id"`
+	Status    string `json:"status"`
+	Message   string `json:"message"`
+}
+
+func categoryEnum() []any {
+	var out []any
+	for _, c := range profile.Categories() {
+		out = append(out, string(c))
+	}
+	return out
+}
+
+var requestAccessInputSchema = &jsonschema.Schema{
+	Type:                 "object",
+	Required:             []string{"categories", "reason"},
+	AdditionalProperties: &jsonschema.Schema{Not: &jsonschema.Schema{}},
+	Properties: map[string]*jsonschema.Schema{
+		"categories": {
+			Type:        "array",
+			MinItems:    jsonschema.Ptr(1),
+			MaxItems:    jsonschema.Ptr(5),
+			UniqueItems: true,
+			Items:       &jsonschema.Schema{Type: "string", Enum: categoryEnum()},
+			Description: "Profile categories you would like to read.",
+		},
+		"reason": {
+			Type:        "string",
+			MinLength:   jsonschema.Ptr(1),
+			MaxLength:   jsonschema.Ptr(256),
+			Description: "Why you need them; shown to the user, who decides.",
+		},
+	},
+}
+
+var requestAccessOutputSchema = &jsonschema.Schema{
+	Type:     "object",
+	Required: []string{"request_id", "status", "message"},
+	Properties: map[string]*jsonschema.Schema{
+		"request_id": {Type: "string"},
+		"status":     {Type: "string", Enum: []any{"open"}},
+		"message":    {Type: "string"},
+	},
+}
+
 // New builds the MCP server. callerFn decides who each request is for.
 func New(svc *resolve.Service, callerFn CallerFunc) (*mcp.Server, error) {
 	var outSchema jsonschema.Schema
@@ -139,6 +192,29 @@ func New(svc *resolve.Service, callerFn CallerFunc) (*mcp.Server, error) {
 			return nil, resolve.View{}, err
 		}
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: Render(view)}}}, view, nil
+	})
+
+	mcp.AddTool(s, &mcp.Tool{
+		Name:  "request_access",
+		Title: "Ask the user for more profile access",
+		Description: "Asks the user to let you read more profile categories. Grants nothing by itself: " +
+			"the user approves or rejects the request in StewarD. A new request replaces your previous open one.",
+		InputSchema:  requestAccessInputSchema,
+		OutputSchema: requestAccessOutputSchema,
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: jsonschema.Ptr(false),
+			IdempotentHint: false, OpenWorldHint: jsonschema.Ptr(false)},
+	}, func(ctx context.Context, req *mcp.CallToolRequest, in RequestAccessInput) (*mcp.CallToolResult, RequestAccessOutput, error) {
+		caller, err := callerFn(req.Session, req.Extra)
+		if err != nil {
+			return nil, RequestAccessOutput{}, err
+		}
+		r, err := svc.RequestAccess(ctx, caller, in.Categories, in.Reason)
+		if err != nil {
+			return nil, RequestAccessOutput{}, err
+		}
+		out := RequestAccessOutput{RequestID: r.ID, Status: string(r.Status),
+			Message: "Your request is waiting for the user. Nothing changes until they approve it; call resolve again afterwards."}
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: out.Message + " Request id: " + r.ID + "."}}}, out, nil
 	})
 
 	s.AddResource(&mcp.Resource{

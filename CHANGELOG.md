@@ -13,7 +13,9 @@
   in the view (`access`) and the ledger; stdio `stewardd mcp` creates a
   key file on first run and registers it as pending (`--key-file`);
   HTTP clients authenticate with `Authorization: Bearer`.
-- Not yet: approving through REST, UI or CLI; `request_access`.
+- MCP tool `request_access(categories, reason)`: records an access
+  request for the user to decide; grants nothing.
+- Not yet: approving through REST, UI or CLI.
 
 ## Unreleased — M1 (local MVP)
 
