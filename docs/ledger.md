@@ -1,6 +1,7 @@
 # The access ledger
 
-Every resolve writes one access event. Events form one hash chain per
+Every resolve writes one access event, and every `check_outcome` one
+check record. Events form one hash chain per
 owner: each event's hash covers its content and the previous event's
 hash. The exact format is in [spec/ledger.md](../spec/ledger.md) and the
 reasoning in [ADR-0004](adr/ADR-0004-ledger-hash-chain.md).
@@ -11,8 +12,10 @@ Agent id, whether its identity was verified (an approved client key),
 the decision (`delivered`, `pending` or `denied`), the client key and
 grant used, client name, session, workspace, purpose, time, and the
 `{id, version}` of every entry delivered. Refused reads are recorded too.
-Records never contain entry text. Records written before M2 have no
-decision or key and still verify. The UI looks up what a
+Check records name the expectation's `{id, version}`, pass or fail and
+the number of problems, and have no decision. Records never contain
+entry text or an agent's result. Records written before M2 have no
+decision or key, reads have no kind, and all of them still verify. The UI looks up what a
 version said in the entry history.
 
 ## Verifying

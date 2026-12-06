@@ -7,9 +7,11 @@ this context asks StewarD for it, and StewarD records each read in an
 append-only, hash-chained ledger, so you can always see which agent read
 what, when, and for what purpose.
 
-> **Status: pre-alpha.** M1 (local MVP) and M2 (consent and identity)
-> are complete: single user, single machine, per-client keys you approve,
-> grants per agent. See [Limits](#limits).
+> **Status: pre-alpha.** M1 (local MVP), M2 (consent and identity) and
+> M3 (proposals and typed contracts) are complete: single user, single
+> machine, per-client keys you approve, grants per agent, typed
+> expectations and boundaries, and agents that suggest changes you
+> approve. See [Limits](#limits).
 
 ## What it is, and what it is not
 
@@ -82,12 +84,42 @@ Agents can ask for more with the `request_access` tool; the request
 waits in the Agents tab until you allow or decline it. Details:
 [spec/access.md](spec/access.md), [ADR-0007](docs/adr/ADR-0007-grants-and-consent.md).
 
+## Typed expectations and boundaries
+
+An expectation or boundary can be free text, or have a form agents can
+work with:
+
+| Form | For | Example |
+|---|---|---|
+| Checklist | expectations | Done means: tests pass, docs updated |
+| Forbidden actions | boundaries | `git.push:main`, `email.send` |
+| Numeric limit | both | `pr.changed_lines` at most 400 lines |
+| Custom JSON Schema | both | your own contract |
+
+The text stays what agents read first. Typed boundaries under the same
+key are compared across scopes and only the strictest is delivered, so a
+stronger scope can never loosen one. Agents check their work against a
+typed expectation with `check_outcome`; the ledger records which
+expectation was checked and whether it passed, never the agent's result.
+Details: [spec/templates.md](spec/templates.md).
+
+## Suggestions from agents
+
+An approved agent can suggest a new entry, a change or a deletion with
+`propose_update`, for example after you corrected it twice. Nothing
+changes until you decide in the **Suggestions** tab, which shows the
+entry as it is, as the agent saw it, and as suggested. You can approve,
+edit then approve, or reject. Approved entries get a new version marked
+"proposed by" the agent. Details: [spec/proposals.md](spec/proposals.md).
+
 ## The ledger
 
 Every read (tool call or resource read) appends one record: agent, client,
 session, purpose, time, the decision (`delivered`, `pending` or
 `denied`), the client key and grant used, and the `{id, version}` of
-every entry delivered.
+every entry delivered. Each `check_outcome` appends a check record with
+the expectation's `{id, version}`, pass or fail, and the number of
+problems.
 Records form a SHA-256 hash chain, so changing, removing or reordering
 records is detectable:
 
@@ -134,8 +166,12 @@ UI and REST API (`admin.token`) sits next to it; client keys are in
 - **Loopback only.** `serve` listens on loopback, needs the admin token
   for `/v1`, and rejects requests from web pages (cross-origin and
   DNS-rebinding checks).
-- **Free text only.** Typed expectations and boundaries, proposals from
-  agents, export and delete come in later milestones.
+- **StewarD does not enforce anything.** Boundaries and expectations
+  are delivered to agents, and `check_outcome` checks what an agent
+  reports about its own result. Whether the agent follows them, or
+  reports honestly, is up to the agent.
+- **Not yet:** export and delete of your data, org and team editing,
+  automatic approval rules. They come in later milestones.
 
 ## Development
 

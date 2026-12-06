@@ -1,5 +1,38 @@
 # Changelog
 
+## Unreleased — M3 (proposals and typed contracts)
+
+An agent proposal appears as a diff, and approval creates a versioned
+entry with provenance. ADR-0009/0010/0011/0012, spec/templates.md,
+spec/proposals.md.
+
+- **Typed entries.** Expectations and boundaries can carry a schema:
+  built-in templates `checklist`, `forbidden_actions` and
+  `numeric_limit`, or a custom JSON Schema (draft 2020-12, 16 KiB, local
+  `$ref` only). `value.text` stays required; `value.data` is validated on
+  every write.
+- **Boundary comparators.** Typed boundaries with the same key and
+  template are compared across scopes; only the strictest is delivered,
+  the others are listed in `tightened`. Incomparable boundaries are all
+  delivered, as before.
+- **`check_outcome(expectation_id, result)`** MCP tool: pass or fail
+  with readable errors. One `check` record per check in the ledger, with
+  outcome and error count, never the result. Free-text expectations are
+  `not_checkable` and not recorded. M1/M2 records verify unchanged.
+- **`propose_update`** MCP tool: an approved agent suggests creating,
+  changing or deleting an entry it can see; at most 20 waiting per agent.
+  Proposing writes nothing.
+- **REST.** `/v1/proposals` (list, detail with base and current, approve
+  with optional edit and `rebase`, reject; 409 `stale` when the entry
+  changed), `/v1/ledger?kind=read|check`, `checks` and
+  `pending_proposals` per agent. A user write sets `source` to `user`;
+  approving sets `agent_proposal:<agent>`.
+- **`resolve` text** lists entry ids and versions and the form of typed
+  entries, so agents can propose and check.
+- **UI.** Typed editor, a Suggestions tab with a field-by-field diff
+  (three columns when the entry changed since), check records and a
+  reads/checks filter in the ledger.
+
 ## Unreleased — M2 (consent and identity)
 
 A new agent gets nothing until you approve it, and revoking stops its

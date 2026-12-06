@@ -3,7 +3,7 @@
 Normative sources:
 [ADR-0006](../docs/adr/ADR-0006-local-client-keys.md) (client keys),
 [ADR-0007](../docs/adr/ADR-0007-grants-and-consent.md) (grants and the decision),
-[ADR-0008](../docs/adr/ADR-0008-local-admin-token.md) (admin token). Status: M2 draft.
+[ADR-0008](../docs/adr/ADR-0008-local-admin-token.md) (admin token). Status: M2.
 
 ## Client key
 

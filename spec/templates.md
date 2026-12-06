@@ -2,7 +2,7 @@
 
 Normative sources: [ADR-0009](../docs/adr/ADR-0009-typed-values-and-templates.md),
 [ADR-0010](../docs/adr/ADR-0010-boundary-comparators.md),
-[ADR-0012](../docs/adr/ADR-0012-outcome-checks-in-the-ledger.md). Status: M3 draft.
+[ADR-0012](../docs/adr/ADR-0012-outcome-checks-in-the-ledger.md). Status: M3.
 
 ## Entry shape
 

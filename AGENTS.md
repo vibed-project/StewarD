@@ -44,15 +44,15 @@ or the spec must be changed in the same commit.
 | `internal/webui` | Embedded UI (built from `web/`) |
 | `test/e2e` | End-to-end test against the built binary |
 
-## Current milestone: M3 (proposals and typed contracts)
+## Current milestone: M3 complete; M4 not planned yet
 
-M1 and M2 are complete. M3 adds, per ADR-0009..0012,
+M1, M2 and M3 are complete. M3 added, per ADR-0009..0012,
 [spec/templates.md](spec/templates.md) and
 [spec/proposals.md](spec/proposals.md): typed expectations and
 boundaries (templates and custom JSON Schema), boundary comparators in
 merge, `check_outcome` recorded in the ledger, and agent proposals with
-approval and provenance. Done when an agent proposal appears as a diff,
-and approval creates a versioned entry with provenance.
+approval and provenance. The next milestone is planned with the
+maintainer before any code.
 
 Out of scope until the milestone moves: Postgres, OIDC, org/team
 editing, Helm, export/delete, family adapters, encryption at rest,
@@ -69,7 +69,7 @@ placeholder packages or tools that return "not implemented".
 - Merge rules and boundary handling: table-driven tests, always.
 - Ledger changes: tests for chain integrity and tamper detection.
 - `make test-e2e` builds `stewardd` and drives it with real stdio and
-  HTTP MCP clients (the M1 and M2 done criteria); run it before calling
+  HTTP MCP clients (the M1, M2 and M3 done criteria); run it before calling
   a change done. It sets XDG_CONFIG_HOME so key files never touch the
   real user's configuration.
 - Every API change (MCP, REST, schema) updates `/spec` in the same commit.

@@ -17,6 +17,9 @@ consent) and [ADR-0008](adr/ADR-0008-local-admin-token.md) (admin token).
 | An agent approves itself with the CLI | `agents approve` and `agents add` refuse without a terminal and need the fingerprint or agent id typed |
 | A web page in your browser calls StewarD | Loopback-only Host check (DNS rebinding) and cross-origin protection on the API, MCP and UI |
 | Someone edits or removes ledger records | The hash chain detects it; keep the head hash elsewhere to detect removal of the newest records ([ledger.md](ledger.md)) |
+| An agent rewrites your profile | Agents can only suggest changes; nothing is written until you approve, and approved entries are marked with the proposing agent |
+| An agent learns about entries it may not read through proposals or checks | Both only accept entries the agent's grant covers; refusals look the same as for entries that do not exist |
+| Agent results end up in the ledger | `check_outcome` records only the outcome and error count, never the result |
 | Key or token in the database leaks | Only SHA-256 hashes of client keys are stored; the admin token lives in its own 0600 file |
 
 ## What it does not protect

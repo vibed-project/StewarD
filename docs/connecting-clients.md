@@ -126,11 +126,21 @@ npx @modelcontextprotocol/inspector stewardd mcp --agent inspector
   to state it plainly ("write release notes").
 - Tool **`request_access(categories, reason)`**: asks you for more
   categories. It grants nothing; the request waits in the Agents tab.
+- Tool **`propose_update(kind, target_entry_id?, target_version?, entry?, reason)`**:
+  suggests a new entry, a change or a deletion. Nothing changes until you
+  decide in the Suggestions tab. Only approved agents with a grant can
+  propose, and only for entries they can see.
+- Tool **`check_outcome(expectation_id, result)`**: checks the agent's
+  result against a typed expectation, for example
+  `{"done": ["tests", "docs"]}` for a checklist, and returns what is
+  missing. The ledger records the outcome, never the result.
 - Resource **`steward://profile/resolved`**: the same view as `resolve`;
   reads are recorded with purpose `resource:read`.
 - Server instructions ask the agent to call `resolve` at the start of a
-  task, to treat boundaries as hard constraints, and to tell you when it
-  is waiting for approval instead of retrying. Whether a client follows
+  task, to treat boundaries as hard constraints, to tell you when it is
+  waiting for approval instead of retrying, to suggest lasting changes
+  with `propose_update`, and to check its result with `check_outcome`
+  before reporting a task done. Whether a client follows
   server instructions is up to the client; you can also add "call
   steward's resolve tool first" to the client's own instructions.
 

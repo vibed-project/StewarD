@@ -1,6 +1,6 @@
 # Proposals
 
-Normative source: [ADR-0011](../docs/adr/ADR-0011-proposals.md). Status: M3 draft.
+Normative source: [ADR-0011](../docs/adr/ADR-0011-proposals.md). Status: M3.
 
 ## Proposal record
 
