@@ -4,8 +4,10 @@
 // binary, with MCP clients as real stdio subprocesses. M1: two clients
 // receive their correctly merged profiles and the served API shows both
 // reads with entries and versions. M2: a new client gets nothing until the
-// user approves it, and revoking stops the next resolve. Run with
-// `make test-e2e`.
+// user approves it, and revoking stops the next resolve. M3: an agent
+// proposal appears as a diff and approval creates a versioned entry with
+// provenance; check_outcome is recorded; comparators work through
+// resolve. Run with `make test-e2e`.
 package e2e
 
 import (
@@ -596,5 +598,194 @@ func TestM2Consent(t *testing.T) {
 	anon.Close()
 	cursor.Close()
 	gemini.Close()
+	stopServe()
+}
+
+// TestM3ProposalsAndContracts covers the M3 done criterion against the
+// binary with a real stdio client: "an agent proposal appears as a diff,
+// and approval creates a versioned entry with provenance", plus typed
+// entries, check_outcome in the ledger and boundary comparators through
+// resolve.
+func TestM3ProposalsAndContracts(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	db := filepath.Join(t.TempDir(), "steward.db")
+	cfg := t.TempDir()
+	base, stopServe := startServe(t, db)
+
+	tone := create(t, base, map[string]any{"scope": "user", "category": "style", "key": "tone", "value": map[string]any{"text": "Short answers."}})
+	dod := create(t, base, map[string]any{"scope": "user", "category": "expectation", "key": "dod",
+		"schema": map[string]any{"template": "checklist"},
+		"value": map[string]any{"text": "Tests pass and docs are updated.",
+			"data": map[string]any{"items": []any{map[string]any{"id": "tests", "text": "Tests pass"}, map[string]any{"id": "docs", "text": "Docs updated"}}}}})
+	strict := create(t, base, map[string]any{"scope": "user", "category": "boundary", "key": "git",
+		"schema": map[string]any{"template": "forbidden_actions"},
+		"value":  map[string]any{"text": "Never push to main or release branches.", "data": map[string]any{"actions": []string{"git.push:main", "git.push:release/*"}}}})
+	loose := create(t, base, map[string]any{"scope": "agent:claude-code", "category": "boundary", "key": "git",
+		"schema": map[string]any{"template": "forbidden_actions"},
+		"value":  map[string]any{"text": "Never push to main.", "data": map[string]any{"actions": []string{"git.push:main"}}}})
+
+	// A real stdio client, approved through the API.
+	claude := stdioClient(t, ctx, db, cfg, "claude-code", "Claude Code")
+	v := resolveVia(t, ctx, claude, "first contact")
+	approvePending(t, base, map[string]string{"claude-code": v.Access.KeyFingerprint})
+
+	// Comparators through resolve: the stricter user boundary wins over the
+	// looser agent-scope one, which is listed as tightened.
+	res, err := claude.CallTool(ctx, &mcp.CallToolParams{Name: "resolve", Arguments: map[string]any{"purpose": "fix a bug"}})
+	if err != nil || res.IsError {
+		t.Fatalf("resolve: %v %+v", err, res)
+	}
+	var tv struct {
+		Entries []struct {
+			ID        string          `json:"id"`
+			Version   int             `json:"version"`
+			Category  string          `json:"category"`
+			Schema    json.RawMessage `json:"schema"`
+			Tightened []string        `json:"tightened"`
+			Value     struct {
+				Text string `json:"text"`
+			} `json:"value"`
+		} `json:"entries"`
+	}
+	b, _ := json.Marshal(res.StructuredContent)
+	json.Unmarshal(b, &tv)
+	var boundaries []string
+	for _, e := range tv.Entries {
+		if e.Category == "boundary" {
+			boundaries = append(boundaries, e.ID)
+			if e.ID == strict.ID && (len(e.Tightened) != 1 || e.Tightened[0] != loose.ID || string(e.Schema) != `{"template":"forbidden_actions"}`) {
+				t.Errorf("strict boundary = %+v", e)
+			}
+		}
+	}
+	if strings.Join(boundaries, ",") != strict.ID {
+		t.Errorf("delivered boundaries = %v, want only the strict one", boundaries)
+	}
+	text := res.Content[0].(*mcp.TextContent).Text
+	for _, want := range []string{"(id " + dod.ID + ", version 1)", "form: template checklist", "checkable with check_outcome", "call propose_update"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("resolve text missing %q:\n%s", want, text)
+		}
+	}
+
+	// The agent proposes a change; it appears as a diff over REST.
+	call := func(name string, args map[string]any) map[string]any {
+		t.Helper()
+		res, err := claude.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
+		if err != nil || res.IsError {
+			t.Fatalf("%s: %v %+v", name, err, res)
+		}
+		out, _ := res.StructuredContent.(map[string]any)
+		return out
+	}
+	prop := call("propose_update", map[string]any{"kind": "update", "target_entry_id": tone.ID, "target_version": 1,
+		"reason": "You asked for shorter answers twice.",
+		"entry":  map[string]any{"scope": "user", "category": "style", "key": "tone", "value": map[string]any{"text": "Very short answers."}, "sensitivity": "normal"}})
+	pid, _ := prop["proposal_id"].(string)
+	if pid == "" || prop["status"] != "pending" {
+		t.Fatalf("propose = %v", prop)
+	}
+	type entryOut struct {
+		ID      string `json:"id"`
+		Version int    `json:"version"`
+		Source  string `json:"source"`
+		Value   struct {
+			Text string `json:"text"`
+		} `json:"value"`
+	}
+	var detail struct {
+		Proposal struct {
+			Status string `json:"status"`
+			Draft  struct {
+				Value struct {
+					Text string `json:"text"`
+				} `json:"value"`
+			} `json:"draft"`
+		} `json:"proposal"`
+		Base    *entryOut `json:"base"`
+		Current *entryOut `json:"current"`
+	}
+	if code := doJSON(t, "GET", base+"/v1/proposals/"+pid, nil, &detail); code != 200 || detail.Base == nil || detail.Current == nil ||
+		detail.Base.Value.Text != "Short answers." || detail.Proposal.Draft.Value.Text != "Very short answers." {
+		t.Fatalf("detail: %d %+v", code, detail)
+	}
+	// Nothing changed yet.
+	if v := resolveVia(t, ctx, claude, "before approval"); !strings.Contains(texts(v), "Short answers.") || strings.Contains(texts(v), "Very short") {
+		t.Errorf("before approval: %s", texts(v))
+	}
+
+	// The user edits the entry meanwhile: approving is stale, then the user
+	// approves an edited version onto the current one.
+	doJSON(t, "PUT", base+"/v1/entries/"+tone.ID, map[string]any{"scope": "user", "category": "style", "key": "tone",
+		"value": map[string]any{"text": "Short answers in English."}, "version": 1}, nil)
+	var eb struct {
+		Error struct{ Code string } `json:"error"`
+	}
+	if code := doJSON(t, "POST", base+"/v1/proposals/"+pid+"/approve", nil, &eb); code != 409 || eb.Error.Code != "stale" {
+		t.Fatalf("stale approve: %d %+v", code, eb)
+	}
+	var approved struct {
+		Entry entryOut `json:"entry"`
+	}
+	edit := map[string]any{"scope": "user", "category": "style", "key": "tone", "value": map[string]any{"text": "Very short answers in English."}}
+	if code := doJSON(t, "POST", base+"/v1/proposals/"+pid+"/approve", map[string]any{"draft": edit, "rebase": true}, &approved); code != 200 {
+		t.Fatalf("approve: %d", code)
+	}
+	if e := approved.Entry; e.ID != tone.ID || e.Version != 3 || e.Source != "agent_proposal:claude-code" || e.Value.Text != "Very short answers in English." {
+		t.Errorf("approved entry = %+v", e)
+	}
+	var history entryOut
+	doJSON(t, "GET", base+"/v1/entries/"+tone.ID+"/versions/2", nil, &history)
+	if history.Source != "user" || history.Value.Text != "Short answers in English." {
+		t.Errorf("version 2 = %+v", history)
+	}
+	if v := resolveVia(t, ctx, claude, "after approval"); !strings.Contains(texts(v), "Very short answers in English.") {
+		t.Errorf("after approval: %s", texts(v))
+	}
+
+	// check_outcome: fail, pass, and not_checkable for free text.
+	fail := call("check_outcome", map[string]any{"expectation_id": dod.ID, "result": map[string]any{"done": []string{"tests"}}})
+	if fail["outcome"] != "fail" || fail["error_count"] != float64(1) {
+		t.Errorf("fail check = %v", fail)
+	}
+	pass := call("check_outcome", map[string]any{"expectation_id": dod.ID, "result": map[string]any{"done": []string{"tests", "docs"}}})
+	if pass["outcome"] != "pass" {
+		t.Errorf("pass check = %v", pass)
+	}
+	if nc := call("check_outcome", map[string]any{"expectation_id": tone.ID, "result": map[string]any{}}); nc["outcome"] != "not_checkable" {
+		t.Errorf("free text check = %v", nc)
+	}
+
+	var checks struct {
+		Events []struct {
+			Kind       string `json:"kind"`
+			Outcome    string `json:"outcome"`
+			ErrorCount int    `json:"error_count"`
+			Client     string `json:"client"`
+			Entries    []struct {
+				ID      string `json:"id"`
+				Version int    `json:"version"`
+			} `json:"entries"`
+		}
+	}
+	doJSON(t, "GET", base+"/v1/ledger?kind=check", nil, &checks)
+	if len(checks.Events) != 2 || checks.Events[0].Outcome != "fail" || checks.Events[0].ErrorCount != 1 ||
+		checks.Events[1].Outcome != "pass" || checks.Events[1].Client != "Claude Code" || checks.Events[1].Entries[0].ID != dod.ID {
+		t.Errorf("check records = %+v", checks.Events)
+	}
+	var kinds []string
+	for _, e := range ledgerEvents(t, base) {
+		kinds = append(kinds, e.Decision)
+	}
+	// pending, three delivered reads, then two checks (no decision).
+	if got := strings.Join(kinds, ","); got != "pending,delivered,delivered,delivered,," {
+		t.Errorf("ledger decisions = %q", got)
+	}
+	out, err := exec.Command(bin, "ledger", "verify", "--db", db).CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "OK: 6 records verified.") {
+		t.Errorf("ledger verify: %v\n%s", err, out)
+	}
+	claude.Close()
 	stopServe()
 }
