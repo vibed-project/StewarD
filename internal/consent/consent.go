@@ -254,6 +254,8 @@ type Agent struct {
 	Clients          []string             `json:"clients"`
 	Reads            int                  `json:"reads"`
 	Attempts         int                  `json:"attempts"`
+	Checks           int                  `json:"checks"`            // check_outcome records (ADR-0012)
+	PendingProposals int                  `json:"pending_proposals"` // waiting for the user (ADR-0011)
 	FirstSeen        time.Time            `json:"first_seen"`
 	LastSeen         time.Time            `json:"last_seen"`
 	IdentityVerified bool                 `json:"identity_verified"`
@@ -276,6 +278,10 @@ func (s *Service) Agents(ctx context.Context) ([]Agent, error) {
 		return nil, err
 	}
 	open, err := s.store.ListRequests(ctx, s.ownerID, store.RequestOpen)
+	if err != nil {
+		return nil, err
+	}
+	props, err := s.store.ListProposals(ctx, s.ownerID, store.ProposalFilter{Status: store.ProposalPending})
 	if err != nil {
 		return nil, err
 	}
@@ -311,13 +317,21 @@ func (s *Service) Agents(ctx context.Context) ([]Agent, error) {
 	for _, e := range evs {
 		a := get(e.AgentID)
 		seen(a, e.TS)
-		if e.Decision == "" || e.Decision == ledger.DecisionDelivered {
+		switch {
+		case e.Kind == ledger.KindCheck:
+			a.Checks++
+		case e.Decision == "" || e.Decision == ledger.DecisionDelivered:
 			a.Reads++
-		} else {
+		default:
 			a.Attempts++
 		}
 		if e.Client != "" {
 			clients[e.AgentID][e.Client] = true
+		}
+	}
+	for _, p := range props {
+		if a := byID[p.AgentID]; a != nil {
+			a.PendingProposals++
 		}
 	}
 	for i := range open {

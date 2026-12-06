@@ -21,6 +21,7 @@ import (
 	"github.com/vibed-project/StewarD/internal/identity"
 	"github.com/vibed-project/StewarD/internal/ledger"
 	"github.com/vibed-project/StewarD/internal/profile"
+	"github.com/vibed-project/StewarD/internal/proposals"
 	"github.com/vibed-project/StewarD/internal/store"
 )
 
@@ -29,12 +30,13 @@ const MaxBodyBytes = 64 << 10
 
 // Handler serves /v1/... for one owner.
 type Handler struct {
-	store   store.Store
-	ownerID string
-	token   string
-	consent *consent.Service
-	mux     *http.ServeMux
-	handler http.Handler
+	store     store.Store
+	ownerID   string
+	token     string
+	consent   *consent.Service
+	proposals *proposals.Service
+	mux       *http.ServeMux
+	handler   http.Handler
 }
 
 // New returns the REST handler for ownerID, protected by adminToken. Wrap
@@ -43,7 +45,8 @@ func New(st store.Store, ownerID, adminToken string) (*Handler, error) {
 	if !identity.ValidAdminToken(adminToken) {
 		return nil, errNoToken
 	}
-	h := &Handler{store: st, ownerID: ownerID, token: adminToken, consent: consent.New(st, ownerID), mux: http.NewServeMux()}
+	h := &Handler{store: st, ownerID: ownerID, token: adminToken, consent: consent.New(st, ownerID),
+		proposals: proposals.New(st, ownerID), mux: http.NewServeMux()}
 	h.mux.HandleFunc("POST /v1/session", h.createSession)
 	h.mux.HandleFunc("DELETE /v1/session", h.deleteSession)
 	h.mux.HandleFunc("GET /v1/entries", h.listEntries)
@@ -65,6 +68,10 @@ func New(st store.Store, ownerID, adminToken string) (*Handler, error) {
 	h.mux.HandleFunc("GET /v1/requests", h.listRequests)
 	h.mux.HandleFunc("POST /v1/requests/{id}/approve", h.approveRequest)
 	h.mux.HandleFunc("POST /v1/requests/{id}/reject", h.rejectRequest)
+	h.mux.HandleFunc("GET /v1/proposals", h.listProposals)
+	h.mux.HandleFunc("GET /v1/proposals/{id}", h.getProposal)
+	h.mux.HandleFunc("POST /v1/proposals/{id}/approve", h.approveProposal)
+	h.mux.HandleFunc("POST /v1/proposals/{id}/reject", h.rejectProposal)
 	h.mux.HandleFunc("/v1/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
 	})
@@ -255,10 +262,27 @@ func (h *Handler) listLedger(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	kind := r.URL.Query().Get("kind")
+	if kind != "" && kind != "read" && kind != string(ledger.KindCheck) {
+		writeError(w, http.StatusBadRequest, "invalid", "kind must be read or check")
+		return
+	}
 	evs, err := h.store.ListEvents(r.Context(), h.ownerID, f)
 	if err != nil {
 		writeErr(w, err)
 		return
+	}
+	if kind != "" {
+		out := evs[:0]
+		for _, e := range evs {
+			if (kind == "read") == (e.Kind == "") {
+				out = append(out, e)
+			}
+		}
+		evs = out
+	}
+	if evs == nil {
+		evs = []ledger.Event{}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"events": evs})
 }
@@ -343,6 +367,10 @@ func writeError(w http.ResponseWriter, status int, code, msg string) {
 
 func writeErr(w http.ResponseWriter, err error) {
 	var ae *apiError
+	if status, code, ok := proposalErr(err); ok {
+		writeError(w, status, code, err.Error())
+		return
+	}
 	switch {
 	case errors.As(err, &ae):
 		writeError(w, ae.status, ae.code, ae.message)

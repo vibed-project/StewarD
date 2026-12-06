@@ -19,14 +19,16 @@ info:
 
     **Writes.** In M1 only `user`, `workspace:<id>` and `agent:<id>` scopes
     can be written. Entries in `org` or `team` scope cannot be created,
-    changed or deleted (400 `scope_not_editable`). `source` is always `user`.
+    changed or deleted (400 `scope_not_editable`). A user write sets
+    `source` to `user`; approving a proposal sets `agent_proposal:<agent>`.
     Updates and deletes name the version they replace (optimistic
     concurrency); a stale version gives 409 `version_conflict`.
 
-    **Typed entries and proposals (M3 draft, ADR-0009/0011).** Entry
-    writes may carry `schema` and `value.data` (templates.md). Proposals
-    are listed and decided here; see proposals.md. Routes marked M3 are
-    served once implemented.
+    **Typed entries and proposals (M3, ADR-0009/0011).** Entry writes
+    may carry `schema` and `value.data` (templates.md); invalid data is
+    400 `invalid`. Proposals are listed and decided here; see
+    proposals.md. Approving a proposal whose target changed is 409
+    `stale` unless `rebase` is true.
 
     **Agents, keys, grants, requests (M2, ADR-0006/0007).** Grants are
     immutable: creating a grant for an agent revokes its active grant in
@@ -173,6 +175,7 @@ paths:
         - { name: entry, in: query, schema: { type: string }, description: Only events that delivered this entry (any version) }
         - { name: from, in: query, schema: { type: string, format: date-time }, description: Inclusive }
         - { name: to, in: query, schema: { type: string, format: date-time }, description: Exclusive }
+        - { name: kind, in: query, schema: { enum: [read, check] }, description: "Only reads (no kind) or only check records (ADR-0012)" }
       responses:
         "200":
           description: Events
@@ -402,7 +405,7 @@ paths:
         "409": { $ref: "#/components/responses/Error" }
   /v1/proposals:
     get:
-      summary: List proposals, newest first (M3)
+      summary: List proposals, newest first
       parameters:
         - { name: status, in: query, schema: { enum: [pending, approved, rejected, superseded, stale] } }
         - { name: agent, in: query, schema: { type: string } }
@@ -421,7 +424,7 @@ paths:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
     get:
-      summary: A proposal with the target as the agent saw it (base) and as it is now (current) (M3)
+      summary: A proposal with the target as the agent saw it (base) and as it is now (current)
       responses:
         "200":
           description: Proposal and diff bases
@@ -439,7 +442,7 @@ paths:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
     post:
-      summary: Approve a pending or stale proposal, optionally with the user's edit (M3)
+      summary: Approve a pending or stale proposal, optionally with the user's edit
       requestBody:
         required: false
         content:
@@ -468,7 +471,7 @@ paths:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
     post:
-      summary: Reject a pending or stale proposal (M3)
+      summary: Reject a pending or stale proposal
       responses:
         "200":
           description: Rejected
@@ -552,7 +555,7 @@ components:
         decided_at: { type: string, format: date-time }
     Agent:
       type: object
-      required: [agent_id, status, keys, clients, reads, identity_verified]
+      required: [agent_id, status, keys, clients, reads, attempts, checks, pending_proposals, identity_verified]
       properties:
         agent_id: { type: string }
         status:
@@ -562,8 +565,10 @@ components:
         active_grant: { $ref: "#/components/schemas/Grant" }
         open_request: { $ref: "#/components/schemas/AccessRequest" }
         clients: { type: array, items: { type: string } }
-        reads: { type: integer, description: Access events with decision delivered (or M1 records) }
-        attempts: { type: integer, description: Access events with decision pending or denied }
+        reads: { type: integer, description: Reads with decision delivered (or M1 records) }
+        attempts: { type: integer, description: Reads with decision pending or denied }
+        checks: { type: integer, description: check_outcome records (ADR-0012) }
+        pending_proposals: { type: integer, description: Proposals waiting for the user (ADR-0011) }
         first_seen: { type: string, format: date-time }
         last_seen: { type: string, format: date-time }
         identity_verified: { type: boolean, description: True if the agent has an approved key }
@@ -598,7 +603,7 @@ components:
         identity_verified: { type: boolean }
         decision: { enum: [delivered, pending, denied] }
         key_id: { type: string }
-        kind: { enum: [check], description: "M3; absent on reads" }
+        kind: { enum: [check], description: "Absent on reads (ADR-0012)" }
         outcome: { enum: [pass, fail], description: Checks only }
         error_count: { type: integer, description: Checks only }
         client: { type: string }
