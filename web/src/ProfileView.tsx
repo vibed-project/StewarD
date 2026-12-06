@@ -1,57 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, errorMessage } from "./api";
 import { formatTime } from "./format";
-import { CATEGORIES, CATEGORY_HINT, CATEGORY_LABEL, isEditableScope } from "./types";
-import type { Category, Entry, EntryInput, Sensitivity } from "./types";
-
-type ScopeKind = "user" | "workspace" | "agent";
-
-interface Draft {
-  scopeKind: ScopeKind;
-  scopeId: string;
-  category: Category;
-  key: string;
-  text: string;
-  sensitivity: Sensitivity;
-  /** Typed part, carried through unchanged until the typed editor exists. */
-  schema: Entry["schema"];
-  data?: unknown;
-}
-
-const emptyDraft = (category: Category): Draft => ({
-  scopeKind: "user",
-  scopeId: "",
-  category,
-  key: "",
-  text: "",
-  sensitivity: "normal",
-  schema: null,
-});
-
-function draftFrom(e: Entry): Draft {
-  const [kind, ...rest] = e.scope.split(":");
-  return {
-    scopeKind: (kind === "workspace" || kind === "agent" ? kind : "user") as ScopeKind,
-    scopeId: rest.join(":"),
-    category: e.category,
-    key: e.key ?? "",
-    text: e.value.text,
-    sensitivity: e.sensitivity,
-    schema: e.schema ?? null,
-    data: e.value.data,
-  };
-}
-
-function toInput(d: Draft): EntryInput {
-  const scope = d.scopeKind === "user" ? "user" : `${d.scopeKind}:${d.scopeId.trim()}`;
-  const input: EntryInput = { scope, category: d.category, value: { text: d.text }, sensitivity: d.sensitivity };
-  if (d.schema) {
-    input.schema = d.schema;
-    input.value.data = d.data;
-  }
-  if (d.key.trim()) input.key = d.key.trim();
-  return input;
-}
+import { draftFrom, emptyDraft, EntryForm, formLabel, toInput, TypedSummary } from "./EntryForm";
+import type { Draft } from "./EntryForm";
+import { CATEGORIES, CATEGORY_HINT, CATEGORY_LABEL, isEditableScope, SOURCE_PREFIX } from "./types";
+import type { Entry } from "./types";
 
 const SCOPE_RANK: Record<string, number> = { org: 1, team: 2, user: 3, workspace: 4, agent: 5 };
 const scopeRank = (s: string) => SCOPE_RANK[s.split(":")[0] ?? ""] ?? 9;
@@ -182,9 +135,16 @@ function EntryRow(props: { entry: Entry; onEdit: () => void; onDelete: () => voi
   return (
     <li className="entry">
       <div className="entry-text">{e.value.text}</div>
+      <TypedSummary entry={e} />
       <div className="entry-meta">
         <span className="chip scope">{e.scope}</span>
         {e.key && <span className="chip">key {e.key}</span>}
+        {formLabel(e) && <span className="chip form">{formLabel(e)}</span>}
+        {e.source.startsWith(SOURCE_PREFIX) && (
+          <span className="chip" title="You approved this from an agent's proposal">
+            proposed by {e.source.slice(SOURCE_PREFIX.length)}
+          </span>
+        )}
         {e.sensitivity !== "normal" && <span className={`chip sens-${e.sensitivity}`}>{e.sensitivity}</span>}
         <span className="muted small" title={`created ${formatTime(e.created_at)}`}>
           v{e.version} · {formatTime(e.updated_at)}
@@ -221,76 +181,5 @@ function EntryRow(props: { entry: Entry; onEdit: () => void; onDelete: () => voi
         )}
       </div>
     </li>
-  );
-}
-
-function EntryForm(props: { draft: Draft; onChange: (d: Draft) => void; onSave: () => void; onCancel: () => void }) {
-  const { draft: d, onChange } = props;
-  const set = <K extends keyof Draft>(k: K, v: Draft[K]) => onChange({ ...d, [k]: v });
-  const needsId = d.scopeKind !== "user";
-  const valid = d.text.trim() !== "" && (!needsId || /^[A-Za-z0-9_.:-]{1,128}$/.test(d.scopeId.trim()));
-  return (
-    <form
-      className="entry-form"
-      onSubmit={(ev) => {
-        ev.preventDefault();
-        if (valid) props.onSave();
-      }}
-    >
-      <textarea
-        autoFocus
-        rows={2}
-        maxLength={4096}
-        placeholder="Write it the way you would tell a colleague."
-        value={d.text}
-        onChange={(e) => set("text", e.target.value)}
-        aria-label="Entry text"
-      />
-      <div className="form-row">
-        <label>
-          Applies to{" "}
-          <select value={d.scopeKind} onChange={(e) => set("scopeKind", e.target.value as ScopeKind)}>
-            <option value="user">All my agents</option>
-            <option value="workspace">One workspace</option>
-            <option value="agent">One agent</option>
-          </select>
-        </label>
-        {needsId && (
-          <input
-            placeholder={d.scopeKind === "agent" ? "agent id, e.g. claude-code" : "workspace id"}
-            value={d.scopeId}
-            onChange={(e) => set("scopeId", e.target.value)}
-            aria-label={d.scopeKind + " id"}
-          />
-        )}
-        <label>
-          Key{" "}
-          <input
-            placeholder="optional, e.g. tone"
-            pattern="[a-z][a-z0-9_.\-]{0,63}"
-            title="lowercase letters, digits, . _ -; starts with a letter"
-            value={d.key}
-            onChange={(e) => set("key", e.target.value)}
-          />
-        </label>
-        <label>
-          Sensitivity{" "}
-          <select value={d.sensitivity} onChange={(e) => set("sensitivity", e.target.value as Sensitivity)}>
-            <option value="normal">normal</option>
-            <option value="public">public</option>
-            <option value="restricted">restricted</option>
-          </select>
-        </label>
-      </div>
-      <div className="form-actions">
-        <button type="submit" disabled={!valid}>
-          Save
-        </button>
-        <button type="button" className="secondary" onClick={props.onCancel}>
-          Cancel
-        </button>
-        <span className="muted small">Entries with the same key merge across scopes; without a key they never collide.</span>
-      </div>
-    </form>
   );
 }

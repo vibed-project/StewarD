@@ -44,9 +44,13 @@ export interface AccessEvent {
   ts: string;
   agent_id: string;
   identity_verified: boolean;
-  /** Absent on M1 records, which were all deliveries. */
+  /** Absent on M1 records, which were all deliveries, and on checks. */
   decision?: Decision;
   key_id?: string;
+  /** "check" for check_outcome records; absent on reads (ADR-0012). */
+  kind?: "check";
+  outcome?: "pass" | "fail";
+  error_count?: number;
   client: string;
   session_id: string;
   workspace_id: string;
@@ -120,6 +124,8 @@ export interface Agent {
   clients: string[];
   reads: number;
   attempts: number;
+  checks: number;
+  pending_proposals: number;
   first_seen: string;
   last_seen: string;
   identity_verified: boolean;
@@ -148,3 +154,52 @@ export const CATEGORY_HINT: Record<Category, string> = {
 export function isEditableScope(scope: string): boolean {
   return scope === "user" || scope.startsWith("workspace:") || scope.startsWith("agent:");
 }
+
+/** Entry content in a proposal (spec/proposals.md). */
+export interface EntryDraft {
+  scope: string;
+  category: Category;
+  key?: string;
+  value: { text: string; data?: unknown };
+  schema?: Entry["schema"];
+  sensitivity: Sensitivity;
+}
+
+export type ProposalStatus = "pending" | "approved" | "rejected" | "superseded" | "stale";
+
+export interface Proposal {
+  id: string;
+  agent_id: string;
+  key_id: string;
+  kind: "create" | "update" | "delete";
+  target_entry_id?: string;
+  target_version?: number;
+  draft?: EntryDraft;
+  reason: string;
+  status: ProposalStatus;
+  created_at: string;
+  decided_at?: string;
+  result_entry_id?: string;
+  result_version?: number;
+}
+
+export interface ProposalDetail {
+  proposal: Proposal;
+  /** The target as the agent saw it; null for create. */
+  base: Entry | null;
+  /** The target now; null for create. */
+  current: Entry | null;
+}
+
+/** Built-in templates (spec/templates.md) and the categories they apply to. */
+export const TEMPLATES = {
+  checklist: { label: "Checklist", categories: ["expectation"] as Category[] },
+  forbidden_actions: { label: "Forbidden actions", categories: ["boundary"] as Category[] },
+  numeric_limit: { label: "Numeric limit", categories: ["expectation", "boundary"] as Category[] },
+} as const;
+export type TemplateName = keyof typeof TEMPLATES;
+
+/** Categories that may be typed (spec/templates.md). */
+export const TYPED_CATEGORIES: Category[] = ["expectation", "boundary"];
+
+export const SOURCE_PREFIX = "agent_proposal:";

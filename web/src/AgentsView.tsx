@@ -154,6 +154,8 @@ export function AgentsView({ onChanged }: { onChanged: () => void }) {
                 <span className="muted small">
                   {a.reads} {a.reads === 1 ? "read" : "reads"}
                   {a.attempts > 0 && <>, {a.attempts} refused</>}
+                  {a.checks > 0 && <>, {a.checks} {a.checks === 1 ? "check" : "checks"}</>}
+                  {a.pending_proposals > 0 && <>, {a.pending_proposals} {a.pending_proposals === 1 ? "suggestion" : "suggestions"} waiting</>}
                   {a.clients.length > 0 && <> · {a.clients.join(", ")}</>}
                 </span>
               </div>

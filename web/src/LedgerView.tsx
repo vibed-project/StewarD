@@ -9,13 +9,14 @@ export function LedgerView({ entryFilter, onClearEntryFilter }: { entryFilter: s
   const [agents, setAgents] = useState<Agent[]>([]);
   const [verify, setVerify] = useState<VerifyResult | null>(null);
   const [agentFilter, setAgentFilter] = useState("");
+  const [kind, setKind] = useState<"" | "read" | "check">("");
   const [error, setError] = useState("");
   const [open, setOpen] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
       const [evs, ags, v] = await Promise.all([
-        api.ledger({ agent: agentFilter, entry: entryFilter }),
+        api.ledger({ agent: agentFilter, entry: entryFilter, kind: kind || undefined }),
         api.agents(),
         api.verify(),
       ]);
@@ -26,7 +27,7 @@ export function LedgerView({ entryFilter, onClearEntryFilter }: { entryFilter: s
     } catch (e) {
       setError(errorMessage(e));
     }
-  }, [agentFilter, entryFilter]);
+  }, [agentFilter, entryFilter, kind]);
 
   useEffect(() => {
     void load();
@@ -45,7 +46,8 @@ export function LedgerView({ entryFilter, onClearEntryFilter }: { entryFilter: s
         <h2>Agents</h2>
         <p className="muted small">
           Every read is listed, including refused ones. Only reads with an approved client key count as verified; access is
-          decided by the key and your grant, never by the name a client reports.
+          decided by the key and your grant, never by the name a client reports. Checks are agents testing their result
+          against one of your typed expectations; only the outcome is recorded, never the result.
         </p>
         {agents.length === 0 ? (
           <p className="muted empty">No agent has read your profile yet.</p>
@@ -57,6 +59,7 @@ export function LedgerView({ entryFilter, onClearEntryFilter }: { entryFilter: s
                 <th>Clients</th>
                 <th>Reads</th>
                 <th>Refused</th>
+                <th>Checks</th>
                 <th>Last read</th>
                 <th></th>
               </tr>
@@ -70,6 +73,7 @@ export function LedgerView({ entryFilter, onClearEntryFilter }: { entryFilter: s
                   <td className="small">{a.clients.join(", ") || "—"}</td>
                   <td>{a.reads}</td>
                   <td>{a.attempts}</td>
+                  <td>{a.checks}</td>
                   <td className="small">{formatTime(a.last_seen)}</td>
                   <td>
                     <button className="link" onClick={() => setAgentFilter(agentFilter === a.agent_id ? "" : a.agent_id)}>
@@ -85,10 +89,17 @@ export function LedgerView({ entryFilter, onClearEntryFilter }: { entryFilter: s
 
       <section>
         <div className="category-head">
-          <h2>Reads</h2>
-          <button className="secondary" onClick={() => void load()}>
-            Refresh
-          </button>
+          <h2>Reads and checks</h2>
+          <div className="form-row">
+            <select aria-label="Record kind" value={kind} onChange={(e) => setKind(e.target.value as "" | "read" | "check")}>
+              <option value="">All records</option>
+              <option value="read">Reads only</option>
+              <option value="check">Checks only</option>
+            </select>
+            <button className="secondary" onClick={() => void load()}>
+              Refresh
+            </button>
+          </div>
         </div>
         {(agentFilter || entryFilter) && (
           <div className="filters small">
@@ -108,7 +119,7 @@ export function LedgerView({ entryFilter, onClearEntryFilter }: { entryFilter: s
         {events === null ? (
           <p className="muted">Loading…</p>
         ) : events.length === 0 ? (
-          <p className="muted empty">No reads recorded{agentFilter || entryFilter ? " for this filter" : ""}.</p>
+          <p className="muted empty">Nothing recorded{agentFilter || entryFilter || kind ? " for this filter" : ""}.</p>
         ) : (
           <ol className="timeline">
             {events.map((ev) => (
@@ -146,6 +157,14 @@ function VerifyBanner({ result }: { result: VerifyResult | null }) {
 }
 
 function DecisionChip({ ev }: { ev: AccessEvent }) {
+  if (ev.kind === "check") {
+    return (
+      <span className={"chip outcome-" + ev.outcome}>
+        check {ev.outcome}
+        {ev.outcome === "fail" && ev.error_count ? ` · ${ev.error_count} ${ev.error_count === 1 ? "problem" : "problems"}` : ""}
+      </span>
+    );
+  }
   if (!ev.decision) return <span className="chip" title="Recorded before client keys (M1)">delivered, unverified</span>;
   return <span className={"chip decision-" + ev.decision}>{ev.decision}</span>;
 }
@@ -170,9 +189,9 @@ function EventRow({ ev, open, onToggle }: { ev: AccessEvent; open: boolean; onTo
         <strong>{ev.agent_id}</strong>
         <DecisionChip ev={ev} />
         {ev.client && <span className="muted small">via {ev.client}</span>}
-        <span className="purpose">“{ev.purpose}”</span>
+        {ev.kind !== "check" && <span className="purpose">“{ev.purpose}”</span>}
         <span className="muted small">
-          {ev.entries.length} {ev.entries.length === 1 ? "entry" : "entries"}
+          {ev.kind === "check" ? "1 expectation" : `${ev.entries.length} ${ev.entries.length === 1 ? "entry" : "entries"}`}
         </span>
       </button>
       {open && (
@@ -211,7 +230,14 @@ function EventRow({ ev, open, onToggle }: { ev: AccessEvent; open: boolean; onTo
               <code title={ev.hash}>{shortHash(ev.hash)}</code>
             </dd>
           </dl>
-          <h3>Delivered</h3>
+          <h3>{ev.kind === "check" ? "Checked against" : "Delivered"}</h3>
+          {ev.kind === "check" && (
+            <p className="muted small">
+              The agent's result {ev.outcome === "pass" ? "met" : "did not meet"} this expectation
+              {ev.outcome === "fail" ? ` (${ev.error_count} ${ev.error_count === 1 ? "problem" : "problems"})` : ""}. The result
+              itself is not stored.
+            </p>
+          )}
           {ev.entries.length === 0 ? (
             <p className="muted small">
               Nothing was delivered{ev.decision === "pending" ? ": the client was waiting for approval" : ev.decision === "denied" ? ": access was refused" : ""}.

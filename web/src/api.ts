@@ -1,4 +1,17 @@
-import type { AccessEvent, AccessRequest, Agent, ClientKey, Entry, EntryInput, Grant, GrantInput, VerifyResult } from "./types";
+import type {
+  AccessEvent,
+  AccessRequest,
+  Agent,
+  ClientKey,
+  Entry,
+  EntryInput,
+  Grant,
+  GrantInput,
+  Proposal,
+  ProposalDetail,
+  ProposalStatus,
+  VerifyResult,
+} from "./types";
 
 /** Fired on any 401 so the app can show the login screen. */
 export const UNAUTHORIZED_EVENT = "steward:unauthorized";
@@ -46,10 +59,11 @@ export const api = {
     request<Entry>("DELETE", `/v1/entries/${encodeURIComponent(id)}?version=${version}`),
   entryVersion: (id: string, version: number) =>
     request<Entry>("GET", `/v1/entries/${encodeURIComponent(id)}/versions/${version}`),
-  ledger: (f: { agent?: string; entry?: string }) => {
+  ledger: (f: { agent?: string; entry?: string; kind?: "read" | "check" }) => {
     const q = new URLSearchParams();
     if (f.agent) q.set("agent", f.agent);
     if (f.entry) q.set("entry", f.entry);
+    if (f.kind) q.set("kind", f.kind);
     const qs = q.toString();
     return request<{ events: AccessEvent[] }>("GET", "/v1/ledger" + (qs ? "?" + qs : "")).then((r) => r.events);
   },
@@ -78,6 +92,19 @@ export const api = {
   approveRequest: (id: string) =>
     request<{ request: AccessRequest; grant: Grant }>("POST", `/v1/requests/${encodeURIComponent(id)}/approve`),
   rejectRequest: (id: string) => request<AccessRequest>("POST", `/v1/requests/${encodeURIComponent(id)}/reject`),
+
+  proposals: (status?: ProposalStatus) =>
+    request<{ proposals: Proposal[] }>("GET", "/v1/proposals" + (status ? "?status=" + status : "")).then(
+      (r) => r.proposals,
+    ),
+  proposal: (id: string) => request<ProposalDetail>("GET", `/v1/proposals/${encodeURIComponent(id)}`),
+  approveProposal: (id: string, opts: { draft?: EntryInput; rebase?: boolean } = {}) =>
+    request<{ proposal: Proposal; entry: Entry }>(
+      "POST",
+      `/v1/proposals/${encodeURIComponent(id)}/approve`,
+      opts.draft || opts.rebase ? opts : undefined,
+    ),
+  rejectProposal: (id: string) => request<Proposal>("POST", `/v1/proposals/${encodeURIComponent(id)}/reject`),
 };
 
 export function errorMessage(e: unknown): string {

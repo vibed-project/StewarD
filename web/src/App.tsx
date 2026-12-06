@@ -4,8 +4,9 @@ import { AgentsView } from "./AgentsView";
 import { LedgerView } from "./LedgerView";
 import { Login, takeLoginToken } from "./Login";
 import { ProfileView } from "./ProfileView";
+import { ProposalsView } from "./ProposalsView";
 
-type Tab = "profile" | "agents" | "ledger";
+type Tab = "profile" | "proposals" | "agents" | "ledger";
 type Auth = "checking" | "in" | "out" | "failed";
 
 export function App() {
@@ -14,11 +15,13 @@ export function App() {
   // Selecting "who read this" on an entry jumps to the ledger filtered by it.
   const [entryFilter, setEntryFilter] = useState<string>("");
   const [waiting, setWaiting] = useState(0);
+  const [suggestions, setSuggestions] = useState(0);
 
   const refreshWaiting = useCallback(async () => {
     try {
-      const [agents, reqs] = await Promise.all([api.agents(), api.requests("open")]);
+      const [agents, reqs, props] = await Promise.all([api.agents(), api.requests("open"), api.proposals()]);
       setWaiting(agents.flatMap((a) => a.keys).filter((k) => k.status === "pending").length + reqs.length);
+      setSuggestions(props.filter((p) => p.status === "pending" || p.status === "stale").length);
     } catch {
       // A 401 switches to the login screen through the event below.
     }
@@ -61,6 +64,9 @@ export function App() {
         <nav className="tabs" role="tablist">
           <button role="tab" aria-selected={tab === "profile"} className={tab === "profile" ? "active" : ""} onClick={() => setTab("profile")}>
             Profile
+          </button>
+          <button role="tab" aria-selected={tab === "proposals"} className={tab === "proposals" ? "active" : ""} onClick={() => setTab("proposals")}>
+            Suggestions {suggestions > 0 && <span className="badge" aria-label={`${suggestions} waiting`}>{suggestions}</span>}
           </button>
           <button role="tab" aria-selected={tab === "agents"} className={tab === "agents" ? "active" : ""} onClick={() => setTab("agents")}>
             Agents {waiting > 0 && <span className="badge" aria-label={`${waiting} waiting`}>{waiting}</span>}
@@ -110,6 +116,15 @@ export function App() {
             </button>
           </div>
         )}
+        {suggestions > 0 && tab !== "proposals" && (
+          <div className="banner warn" role="status">
+            {suggestions === 1 ? "An agent suggests" : `Agents suggest ${suggestions}`} {suggestions === 1 ? "a change" : "changes"} to your
+            profile.
+            <button className="link" onClick={() => setTab("proposals")}>
+              Review
+            </button>
+          </div>
+        )}
         {tab === "profile" && (
           <ProfileView
             onShowReads={(id) => {
@@ -118,6 +133,7 @@ export function App() {
             }}
           />
         )}
+        {tab === "proposals" && <ProposalsView onChanged={() => void refreshWaiting()} />}
         {tab === "agents" && <AgentsView onChanged={() => void refreshWaiting()} />}
         {tab === "ledger" && <LedgerView entryFilter={entryFilter} onClearEntryFilter={() => setEntryFilter("")} />}
       </main>
