@@ -1,9 +1,11 @@
 // Package mcpserver exposes StewarD over the Model Context Protocol: the
 // resolve tool and the steward://profile/resolved resource, over stdio and
-// streamable HTTP, plus the request_access tool. See spec/mcp.md.
+// streamable HTTP, plus the request_access, propose_update and
+// check_outcome tools. See spec/mcp.md.
 package mcpserver
 
 import (
+	"bytes"
 	"context"
 	_ "embed"
 	"encoding/json"
@@ -16,9 +18,11 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/oklog/ulid/v2"
 
+	"github.com/vibed-project/StewarD/internal/contracts"
 	"github.com/vibed-project/StewarD/internal/identity"
 	"github.com/vibed-project/StewarD/internal/ledger"
 	"github.com/vibed-project/StewarD/internal/profile"
+	"github.com/vibed-project/StewarD/internal/proposals"
 	"github.com/vibed-project/StewarD/internal/resolve"
 	"github.com/vibed-project/StewarD/internal/version"
 )
@@ -41,7 +45,10 @@ const instructions = `StewarD holds the user's own profile: how to talk to them,
 	`with a short purpose at the start of a task and follow what it returns; boundaries ` +
 	`are hard constraints. Every read is recorded and visible to the user. If the result says ` +
 	`the decision is pending or denied, tell the user what it says (it names the key ` +
-	`fingerprint to approve) and do not retry in a loop.`
+	`fingerprint to approve) and do not retry in a loop. When you learn something lasting ` +
+	`about the user, or an entry is out of date, suggest the change with propose_update; ` +
+	`the user decides, nothing changes until they approve. Before you report a task done, ` +
+	`check your result against typed expectations with check_outcome.`
 
 //go:embed resolved-view.schema.json
 var resolvedViewSchemaJSON []byte
@@ -163,7 +170,7 @@ var requestAccessOutputSchema = &jsonschema.Schema{
 }
 
 // New builds the MCP server. callerFn decides who each request is for.
-func New(svc *resolve.Service, callerFn CallerFunc) (*mcp.Server, error) {
+func New(svc *resolve.Service, props *proposals.Service, callerFn CallerFunc) (*mcp.Server, error) {
 	var outSchema jsonschema.Schema
 	if err := json.Unmarshal(resolvedViewSchemaJSON, &outSchema); err != nil {
 		return nil, fmt.Errorf("mcpserver: resolved view schema: %w", err)
@@ -216,6 +223,9 @@ func New(svc *resolve.Service, callerFn CallerFunc) (*mcp.Server, error) {
 			Message: "Your request is waiting for the user. Nothing changes until they approve it; call resolve again afterwards."}
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: out.Message + " Request id: " + r.ID + "."}}}, out, nil
 	})
+
+	addProposeUpdate(s, props, callerFn)
+	addCheckOutcome(s, svc, callerFn)
 
 	s.AddResource(&mcp.Resource{
 		URI:         ResolvedURI,
@@ -290,8 +300,41 @@ func Render(v resolve.View) string {
 				fmt.Fprintf(&b, "\n%s:\n", ct.title)
 				first = false
 			}
-			fmt.Fprintf(&b, "- %s [%s]\n", strings.ReplaceAll(e.Value.Text, "\n", "\n  "), e.Scope)
+			fmt.Fprintf(&b, "- %s [%s] (id %s, version %d)\n", strings.ReplaceAll(e.Value.Text, "\n", "\n  "), e.Scope, e.ID, e.Version)
+			if f := renderForm(e); f != "" {
+				fmt.Fprintf(&b, "  %s\n", f)
+			}
 		}
+	}
+	b.WriteString("\nTo suggest a change, call propose_update with the entry id and version. " +
+		"To check your result against a typed expectation, call check_outcome with its id.\n")
+	return b.String()
+}
+
+// renderForm describes a typed entry's form in one line (spec/templates.md).
+func renderForm(e resolve.Entry) string {
+	form, err := contracts.ParseSchema(e.Schema)
+	if err != nil || form == nil {
+		return ""
+	}
+	if form.Template == "" {
+		s := "form: custom JSON Schema " + compact(form.Custom)
+		if e.Category == profile.CategoryExpectation {
+			s += "; check_outcome results must match it"
+		}
+		return s
+	}
+	s := fmt.Sprintf("form: template %s, data %s", form.Template, compact(e.Value.Data))
+	if e.Category == profile.CategoryExpectation {
+		s += "; checkable with check_outcome"
+	}
+	return s
+}
+
+func compact(raw json.RawMessage) string {
+	var b bytes.Buffer
+	if err := json.Compact(&b, raw); err != nil {
+		return string(raw)
 	}
 	return b.String()
 }

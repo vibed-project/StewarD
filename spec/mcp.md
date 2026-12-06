@@ -1,8 +1,7 @@
 # MCP surface
 
-Only implemented tools are registered. `propose_update` and
-`check_outcome` ([below](#tool-propose_update), M3 draft) are registered
-when they are implemented.
+Tools: `resolve`, `request_access` (M2), `propose_update` and
+`check_outcome` (M3). Only implemented tools are registered.
 
 ## Server
 
@@ -11,7 +10,10 @@ when they are implemented.
   - to call `resolve` at the start of a task;
   - to treat boundaries as hard constraints;
   - when the decision is `pending` or `denied`, to tell the user to
-    approve the shown fingerprint in StewarD, and not to retry in a loop.
+    approve the shown fingerprint in StewarD, and not to retry in a loop;
+  - to suggest lasting changes with `propose_update` (the user decides);
+  - to check results against typed expectations with `check_outcome`
+    before reporting a task done.
 - Transports: stdio (`stewardd mcp`) and streamable HTTP
   (`stewardd serve`, path `/mcp`).
 - Streamable HTTP rejects cross-origin browser requests (Go
@@ -55,7 +57,11 @@ Output:
   - a header: agent id, whether identity is verified, the decision, the
     key fingerprint and the access event id;
   - for `delivered`: the entries, grouped by category in delivery order,
-    each with its scope;
+    each with its scope, id and version. A typed entry gets a second
+    line with its form: `form: template <name>, data <json>` or
+    `form: custom JSON Schema <json>`, and for expectations a note that
+    `check_outcome` can check it. A closing line points to
+    `propose_update` and `check_outcome`;
   - otherwise: the `access.message`, which names the fingerprint and
     tells the user to run `stewardd ui` and approve it.
 
@@ -85,7 +91,7 @@ Annotations: `readOnlyHint: false`, `destructiveHint: false`,
   error and records nothing.
 - Categories are stored in delivery order.
 
-## Tool `propose_update` (M3)
+## Tool `propose_update`
 
 Input:
 
@@ -106,9 +112,12 @@ Annotations: `readOnlyHint: false`, `destructiveHint: false`,
   approved key and an active grant.
 - Stores a proposal for the user and writes no entry.
 - `structuredContent`: `{ "proposal_id", "status": "pending", "message" }`.
+  The text content repeats the message and the proposal id.
 - Refusals are tool errors, store nothing and reveal no entry content.
+  A target the caller cannot see gets the same error as one that does
+  not exist.
 
-## Tool `check_outcome` (M3)
+## Tool `check_outcome`
 
 Input:
 
@@ -121,9 +130,15 @@ record), `openWorldHint: false`.
 
 - The expectation must be typed and visible under the caller's grant
   (approved key, active grant). Otherwise: a tool error, nothing recorded.
-- A free-text expectation: `{ "outcome": "not_checkable" }`, nothing recorded.
-- Otherwise: `{ "outcome": "pass" | "fail", "errors": [...] , "error_count", "expectation": {"id", "version"}, "access_event_id" }`,
+- `result` is any JSON value, at most 64 KiB. A result that is not the
+  shape the template expects is a tool error, nothing recorded.
+- An entry without a check rule (a free-text expectation, or a visible
+  boundary): `{ "outcome": "not_checkable", "message" }`, nothing recorded.
+- Otherwise: `{ "outcome": "pass" | "fail", "errors": [...], "error_count", "expectation": {"id", "version"}, "access_event_id", "message" }`,
   and one `check` record in the ledger ([ledger.md](ledger.md)).
+  `errors` is present on `fail` only.
+- The text content says `PASS` or `FAIL`, lists the errors and names
+  the access event.
 - Rules per template: [templates.md](templates.md).
 
 ## Resource `steward://profile/resolved`

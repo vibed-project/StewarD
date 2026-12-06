@@ -27,6 +27,7 @@ import (
 	"github.com/vibed-project/StewarD/internal/ledger"
 	"github.com/vibed-project/StewarD/internal/mcpserver"
 	"github.com/vibed-project/StewarD/internal/profile"
+	"github.com/vibed-project/StewarD/internal/proposals"
 	"github.com/vibed-project/StewarD/internal/resolve"
 	"github.com/vibed-project/StewarD/internal/store"
 	"github.com/vibed-project/StewarD/internal/store/sqlite"
@@ -174,7 +175,7 @@ func cmdServe(ctx context.Context, args []string, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	mcpSrv, err := mcpserver.New(resolve.New(st, ownerID), mcpserver.HTTPCaller())
+	mcpSrv, err := mcpserver.New(resolve.New(st, ownerID), proposals.New(st, ownerID), mcpserver.HTTPCaller())
 	if err != nil {
 		return err
 	}
@@ -256,7 +257,7 @@ func cmdMCP(ctx context.Context, args []string, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	srv, err := mcpserver.New(resolve.New(st, ownerID), mcpserver.StdioCaller(*agent, *workspace, key))
+	srv, err := mcpserver.New(resolve.New(st, ownerID), proposals.New(st, ownerID), mcpserver.StdioCaller(*agent, *workspace, key))
 	if err != nil {
 		return err
 	}

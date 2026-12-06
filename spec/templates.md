@@ -49,7 +49,8 @@ A definition of done.
 - **Check result:** `{ "done": ["tests", "docs"] }`, an array of unique
   item ids.
 - **Outcome:** `pass` if every item id is in `done`. Otherwise `fail`,
-  with one error per missing item, for example `missing item "docs"`.
+  with one error per missing item, for example
+  `missing item "docs" (Docs updated)`.
   Unknown ids in `done` are errors too.
 
 ### `forbidden_actions` (boundary)

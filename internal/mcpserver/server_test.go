@@ -19,6 +19,7 @@ import (
 	"github.com/vibed-project/StewarD/internal/identity"
 	"github.com/vibed-project/StewarD/internal/ledger"
 	"github.com/vibed-project/StewarD/internal/profile"
+	"github.com/vibed-project/StewarD/internal/proposals"
 	"github.com/vibed-project/StewarD/internal/resolve"
 	"github.com/vibed-project/StewarD/internal/store"
 	"github.com/vibed-project/StewarD/internal/store/sqlite"
@@ -71,7 +72,7 @@ func connect(t *testing.T, st *sqlite.Store, agent, clientName string) *mcp.Clie
 
 func connectWithKey(t *testing.T, st *sqlite.Store, agent, key, clientName string) *mcp.ClientSession {
 	t.Helper()
-	srv, err := New(resolve.New(st, "local"), StdioCaller(agent, "", key))
+	srv, err := New(resolve.New(st, "local"), proposals.New(st, "local"), StdioCaller(agent, "", key))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,20 +113,30 @@ func events(t *testing.T, st *sqlite.Store) []ledger.Event {
 	return evs
 }
 
-func TestSurfaceIsExactlyM2(t *testing.T) {
+func TestSurfaceIsExactlyM3(t *testing.T) {
 	cs := connect(t, openStore(t), "claude-code", "test")
 	tools, err := cs.ListTools(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(tools.Tools) != 2 || tools.Tools[0].Name != "request_access" || tools.Tools[1].Name != "resolve" {
-		t.Fatalf("tools = %+v, want request_access and resolve", tools.Tools)
+	var names []string
+	byName := map[string]*mcp.Tool{}
+	for _, tool := range tools.Tools {
+		names = append(names, tool.Name)
+		byName[tool.Name] = tool
 	}
-	if a := tools.Tools[1].Annotations; a == nil || !a.ReadOnlyHint {
-		t.Errorf("resolve annotations = %+v, want read-only", a)
+	if strings.Join(names, ",") != "check_outcome,propose_update,request_access,resolve" {
+		t.Fatalf("tools = %v", names)
 	}
-	if a := tools.Tools[0].Annotations; a == nil || a.ReadOnlyHint || a.DestructiveHint == nil || *a.DestructiveHint || a.IdempotentHint {
-		t.Errorf("request_access annotations = %+v", a)
+	for _, n := range []string{"resolve", "check_outcome"} {
+		if a := byName[n].Annotations; a == nil || !a.ReadOnlyHint || a.OpenWorldHint == nil || *a.OpenWorldHint {
+			t.Errorf("%s annotations = %+v, want read-only, closed world", n, a)
+		}
+	}
+	for _, n := range []string{"request_access", "propose_update"} {
+		if a := byName[n].Annotations; a == nil || a.ReadOnlyHint || a.DestructiveHint == nil || *a.DestructiveHint || a.IdempotentHint {
+			t.Errorf("%s annotations = %+v", n, a)
+		}
 	}
 	res, err := cs.ListResources(ctx, nil)
 	if err != nil {
@@ -314,7 +325,7 @@ func (h headerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 
 func httpServer(t *testing.T, st *sqlite.Store) *httptest.Server {
 	t.Helper()
-	srv, err := New(resolve.New(st, "local"), HTTPCaller())
+	srv, err := New(resolve.New(st, "local"), proposals.New(st, "local"), HTTPCaller())
 	if err != nil {
 		t.Fatal(err)
 	}
