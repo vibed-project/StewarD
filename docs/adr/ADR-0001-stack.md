@@ -1,7 +1,8 @@
 # ADR-0001: Implementation stack
 
 ## Status
-Accepted (2026-11-29).
+Accepted (2026-11-29). The Postgres driver is specified in
+[ADR-0016](ADR-0016-postgres-driver.md) (M4).
 
 ## Context
 StewarD must run as one local binary (embedded storage, MCP over stdio or

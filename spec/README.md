@@ -7,12 +7,13 @@ commit.
 | File | Covers | Status |
 |---|---|---|
 | [profile.schema.json](profile.schema.json) | `ProfileEntry` JSON shape (API, MCP, export) | M3 |
-| [merge-rules.md](merge-rules.md) | How a resolve merges entries | M3 |
-| [access.md](access.md) | Client keys, grants, resolve decision, access requests, admin token | M2 |
+| [merge-rules.md](merge-rules.md) | How a resolve merges entries | M4 |
+| [access.md](access.md) | Client keys, grants, resolve decision, access requests, admin token, hiveD run tokens | M4 |
+| [shared-mode.md](shared-mode.md) | Shared service: configuration, owners, users, login, sessions, roles | M4 |
 | [templates.md](templates.md) | Typed entries: templates, custom schemas, checks, comparators | M3 |
 | [proposals.md](proposals.md) | Agent proposals and their approval | M3 |
 | [ledger.md](ledger.md) | `AccessEvent`, hash chain, verification | M3 |
-| [mcp.md](mcp.md) | MCP resources and tools | M3 |
+| [mcp.md](mcp.md) | MCP resources and tools | M4 |
 | [resolved-view.schema.json](resolved-view.schema.json) | Resolve output (MCP, REST) | M3 |
 | [hcp-mapping.md](hcp-mapping.md) | Human Context Protocol alignment | Stub |
-| [openapi.yaml](openapi.yaml) | REST API | M3 |
+| [openapi.yaml](openapi.yaml) | REST API | M4 (draft) |

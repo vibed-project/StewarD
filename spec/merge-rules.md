@@ -4,8 +4,11 @@ Normative source: [ADR-0003](../docs/adr/ADR-0003-merge-and-boundary-rule.md).
 
 ## Input
 
-- The owner's non-deleted entries that pass the caller's grant filter
-  ([access.md](access.md), M2). The filter runs before merge, so an
+- The non-deleted entries that pass the caller's grant filter
+  ([access.md](access.md), M2): in local mode the `local` owner's; in
+  shared mode the user's, the `org` owner's and the user's team's
+  ([shared-mode.md](shared-mode.md#resolve), M4). Merge does not look at
+  owners; only the scope ranks. The filter runs before merge, so an
   entry the agent may not see never shadows one it may. Only a
   `delivered` decision merges anything.
 - The caller: `agent_id` (required) and `workspace_id` (optional).

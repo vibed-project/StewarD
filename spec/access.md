@@ -3,7 +3,12 @@
 Normative sources:
 [ADR-0006](../docs/adr/ADR-0006-local-client-keys.md) (client keys),
 [ADR-0007](../docs/adr/ADR-0007-grants-and-consent.md) (grants and the decision),
-[ADR-0008](../docs/adr/ADR-0008-local-admin-token.md) (admin token). Status: M2.
+[ADR-0008](../docs/adr/ADR-0008-local-admin-token.md) (admin token),
+[ADR-0014](../docs/adr/ADR-0014-shared-mode-identity-and-sessions.md) and
+[ADR-0015](../docs/adr/ADR-0015-hived-run-tokens.md) (shared mode). Status: M4.
+
+Shared mode (users, sessions, owners, roles) is in
+[shared-mode.md](shared-mode.md). This file covers agents in both modes.
 
 ## Client key
 
@@ -24,7 +29,8 @@ Normative sources:
 | agent_id | string | Slug, `profile.ValidID` |
 | fingerprint | string | 16 hex characters |
 | status | `pending` \| `approved` \| `revoked` | |
-| origin | `stdio` \| `issued` | `stdio`: minted on first connect; `issued`: created by the user (CLI or UI) |
+| origin | `stdio` \| `issued` \| `hived` | `stdio`: minted on first connect (local mode only); `issued`: created by the user (CLI or UI); `hived`: a hiveD agent binding, no secret |
+| hived | object or absent | `{hive, colony, agent}`, only for origin `hived` |
 | client | string | Last self-reported client name, for display only |
 | created_at, approved_at?, revoked_at?, last_used_at? | RFC 3339 | |
 
@@ -50,6 +56,39 @@ is the key's `agent_id`. `X-Steward-Agent` is ignored for identity, and
 `X-Steward-Workspace` still selects the workspace. A request with no key
 or an unknown key is answered normally, with a `denied` decision. It
 never registers a key.
+
+### Shared mode (ADR-0014)
+
+- Keys are only `issued` (by the signed-in user) or `hived`. There is no
+  stdio minting; `stewardd mcp --remote` sends the key file's key as the
+  bearer and never creates one.
+- The owner is the owner of the key, found by `key_hash`, which is
+  unique across owners.
+- A request with no key or an unknown key gets a `denied` decision that
+  is recorded in no ledger (there is no owner to record it for).
+- A disabled user's keys and bindings are treated as `revoked`.
+
+### hiveD run tokens (ADR-0015)
+
+A bearer value starting with `v4.public.` is a run token, accepted only
+in shared mode with `trusted_issuers` configured.
+
+| Check | Required |
+|---|---|
+| footer `kid` | names a key of the configured hive |
+| signature | Ed25519 by that key |
+| `iss` | `hived-keeper` |
+| `use` | `run` |
+| `hive` | the configured hive |
+| `exp`, `nbf` | `nbf <= now + 60 s`, `now - 60 s < exp` |
+| binding | an `approved` key with origin `hived` and `hived = {hive, colony, agent}` from the claims |
+| `onBehalfOf` (optional) | if present, equals the binding owner's OIDC `sub` |
+
+A token failing a check is an unknown credential, except a matching but
+`pending` or `revoked` binding, which is treated like a key in that
+state. The access event records the binding's key id, `session_id =
+run` and `client = "hived:<agent>@<agentVersion>"`. One `(hive, colony,
+agent)` can be bound by one user only (409 `conflict`).
 
 ## Grant
 
@@ -126,7 +165,9 @@ The candidates are then merged as in merge-rules.md.
 
 The decision is taken inside the transaction that appends the access
 event. Every resolve and resource read appends exactly one event,
-whatever the decision.
+whatever the decision. The one exception is shared mode with no key or
+an unknown key: there is no owner whose ledger could record it, so it is
+logged by the server (without the presented value) and not recorded.
 
 ## Access request
 
@@ -146,7 +187,7 @@ whatever the decision.
   with the requested categories added. If the key was pending, it is
   approved in the same transaction.
 
-## Admin token
+## Admin token (local mode only)
 
 - Format: `stwa_` + base32 of 32 random bytes, stored in
   `<directory of the database>/admin.token` with mode 0600.

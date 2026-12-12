@@ -2,6 +2,8 @@
 
 ## Status
 Accepted (2026-11-29). Supersedes the identity part of ADR-0005.
+In shared mode keys are not minted on first connect
+([ADR-0014](ADR-0014-shared-mode-identity-and-sessions.md), M4).
 
 ## Context
 M2 must make sure a new agent gets nothing until the user approves it,

@@ -2,7 +2,9 @@
 
 ## Status
 Accepted (2026-11-29). The identity part is superseded by
-[ADR-0006](ADR-0006-local-client-keys.md) (M2 client keys).
+[ADR-0006](ADR-0006-local-client-keys.md) (M2 client keys). Shared mode,
+including its outbound calls to the database and the OIDC issuer, is in
+[ADR-0014](ADR-0014-shared-mode-identity-and-sessions.md) (M4).
 
 ## Context
 In local mode most MCP clients launch their server over stdio, one process

@@ -1,7 +1,8 @@
 # ADR-0008: Local admin token for the REST API and UI
 
 ## Status
-Accepted (2026-11-29).
+Accepted (2026-11-29). Local mode only; shared mode uses OIDC sessions
+([ADR-0014](ADR-0014-shared-mode-identity-and-sessions.md), M4).
 
 ## Context
 In M1, anything that could reach the loopback REST API could use it. The

@@ -16,6 +16,13 @@ Tools: `resolve`, `request_access` (M2), `propose_update` and
     before reporting a task done.
 - Transports: stdio (`stewardd mcp`) and streamable HTTP
   (`stewardd serve`, path `/mcp`).
+- `stewardd mcp --remote <url>` (M4) is a stdio-to-HTTP proxy for
+  clients that only speak stdio. It sends every MCP message to
+  `<url>/mcp` with the key file's key as the bearer, opens no database
+  and never creates a key. The tools and their results are those of the
+  remote service.
+- In shared mode ([shared-mode.md](shared-mode.md)) `/mcp` is served on
+  the public URL. The Host check uses that URL instead of loopback.
 - Streamable HTTP rejects cross-origin browser requests (Go
   `http.CrossOriginProtection`). It keeps the SDK's localhost
   DNS-rebinding protection, so a web page cannot call a local StewarD.
@@ -24,7 +31,7 @@ Tools: `resolve`, `request_access` (M2), `propose_update` and
 
 | | stdio | streamable HTTP |
 |---|---|---|
-| credential | key file (`--key-file`, default per agent), minted on first run | `Authorization: Bearer stwd_...` |
+| credential | key file (`--key-file`, default per agent), minted on first run in local mode | `Authorization: Bearer stwd_...`, or in shared mode a hiveD run token (`v4.public.…`, access.md) |
 | agent id | `--agent` flag; must match the key's agent | the key's agent (`X-Steward-Agent` is ignored) |
 | workspace id | `--workspace` flag | `X-Steward-Workspace` header |
 | client | `clientInfo.name` from `initialize` | same |

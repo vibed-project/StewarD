@@ -24,6 +24,9 @@ or the spec must be changed in the same commit.
 | Proposal | An agent-suggested entry awaiting the user's decision (ADR-0011). |
 | Template | A built-in typed entry kind: `checklist`, `forbidden_actions`, `numeric_limit` (spec/templates.md). |
 | Check | A `check_outcome` call, recorded as a ledger record of kind `check`. |
+| Owner | Whose data a row is: `local`, `user:<hash>`, `org` or `team:<id>` (ADR-0013). |
+| Shared mode | The multi-user service with Postgres and OIDC sign-in (spec/shared-mode.md). |
+| Binding | A hiveD agent registered by a user, a client key with origin `hived` (ADR-0015). |
 
 ## Package map
 
@@ -44,19 +47,18 @@ or the spec must be changed in the same commit.
 | `internal/webui` | Embedded UI (built from `web/`) |
 | `test/e2e` | End-to-end test against the built binary |
 
-## Current milestone: M3 complete; M4 not planned yet
+## Current milestone: M4 shared service (in progress)
 
-M1, M2 and M3 are complete. M3 added, per ADR-0009..0012,
-[spec/templates.md](spec/templates.md) and
-[spec/proposals.md](spec/proposals.md): typed expectations and
-boundaries (templates and custom JSON Schema), boundary comparators in
-merge, `check_outcome` recorded in the ledger, and agent proposals with
-approval and provenance. The next milestone is planned with the
-maintainer before any code.
+M1, M2 and M3 are complete. M4 adds, per ADR-0013..0016 and
+[spec/shared-mode.md](spec/shared-mode.md): a Postgres driver behind
+`internal/store`, OIDC sign-in with server-side sessions, org and team
+entries edited by admins and read by members, keys issued per user,
+`stewardd mcp --remote`, hiveD run tokens through user bindings, and a
+Helm chart. Local mode does not change.
 
-Out of scope until the milestone moves: Postgres, OIDC, org/team
-editing, Helm, export/delete, family adapters, encryption at rest,
-automatic approval rules, HCP mapping beyond a stub. Do not add
+Out of scope in M4: several orgs per deployment, several teams per
+user, SPIFFE, export/import/delete, family adapters, encryption at
+rest, automatic approval rules, HCP mapping beyond a stub. Do not add
 placeholder packages or tools that return "not implemented".
 
 ## Rules
@@ -74,8 +76,13 @@ placeholder packages or tools that return "not implemented".
   real user's configuration.
 - Every API change (MCP, REST, schema) updates `/spec` in the same commit.
 - Self-reported agent names are displayed, never used for authorization;
-  authorization uses the client key and the active grant only.
-- No telemetry, no outbound network calls.
+  authorization uses the client key (or a bound hiveD run token) and the
+  active grant only.
+- Store changes go into both drivers and `internal/store/storetest` in
+  the same commit (ADR-0016).
+- No telemetry. Local mode makes no outbound network calls; shared mode
+  connects only to its database and the configured OIDC issuer
+  (ADR-0014).
 - Small commits, conventional commit titles (`feat(ledger): ...`).
 - The repo is public at github.com/vibed-project/StewarD. Push only with
   the maintainer's go, never force-push `main`, and do not register

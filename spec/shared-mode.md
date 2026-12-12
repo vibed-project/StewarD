@@ -1,0 +1,134 @@
+# Shared mode
+
+Normative sources:
+[ADR-0013](../docs/adr/ADR-0013-shared-mode-tenancy-and-owners.md) (tenancy, owners, roles),
+[ADR-0014](../docs/adr/ADR-0014-shared-mode-identity-and-sessions.md) (sessions, agent credentials),
+[ADR-0015](../docs/adr/ADR-0015-hived-run-tokens.md) (hiveD run tokens),
+[ADR-0016](../docs/adr/ADR-0016-postgres-driver.md) (Postgres). Status: M4.
+
+## Configuration
+
+`stewardd serve --config steward.yaml`. Unknown keys are an error.
+
+```yaml
+mode: shared                      # local (default) | shared
+listen: ":7474"
+public_url: https://steward.example.org   # Host check, OIDC redirect, cookies
+tls:                              # optional; omit when an ingress terminates TLS
+  cert_file: /etc/steward/tls.crt
+  key_file: /etc/steward/tls.key
+database:
+  url_env: STEWARD_DATABASE_URL   # exactly one of url_env, url_file
+  # url_file: /run/secrets/database-url
+oidc:
+  issuer: https://idp.example.org/realms/acme
+  client_id: steward
+  client_secret_file: /run/secrets/oidc-client-secret
+  groups_claim: groups            # default "groups"
+  allowed_groups: [steward-users] # optional; empty means any user of the issuer
+roles:
+  org_admin: [steward-admins]     # groups whose members are org admins
+  teams:                          # team id → groups
+    platform:
+      members: [team-platform]
+      admins: [team-platform-leads]
+trusted_issuers:                  # optional (ADR-0015)
+  - hive: acme
+    keys:
+      - kid: k1
+        public_key_hex: "…64 hex characters…"
+```
+
+- Team ids match `profile.ValidID`.
+- A group may map to at most one team.
+- A team admin is also a member of that team.
+- `mode: local` ignores everything except `listen` (which must be a
+  loopback address); `--db` and the admin token work as before.
+
+## Owners
+
+| Owner id | Holds |
+|---|---|
+| `local` | everything, local mode only |
+| `user:<32 hex>` | one user's entries in `user`, `workspace:<id>`, `agent:<id>` scope; keys, grants, requests, proposals, ledger |
+| `org` | `org` entries |
+| `team:<team id>` | that team's `team` entries |
+
+`user:` + first 32 lower-hex characters of
+SHA-256(`iss` + `"\n"` + `sub`), with `iss` exactly as in the ID token.
+
+The store refuses an entry whose scope does not belong to its owner
+kind (400 `invalid`). `org` and `team` entries must not be `restricted`.
+
+## User record
+
+| Field | Type | Notes |
+|---|---|---|
+| owner_id | string | primary key |
+| issuer, subject | string | from the ID token |
+| name | string | `name` claim, else `preferred_username`, else the subject; display only |
+| team_id | string or null | from the last login |
+| roles | array | `org_admin`, `team_admin:<id>`; from the last login |
+| disabled | boolean | set by an org admin |
+| created_at, last_login_at | RFC 3339 | |
+
+## Login
+
+1. `GET /v1/auth/login` stores a login state (`state`, `nonce`, PKCE
+   verifier, 10 minutes) and redirects to the IdP.
+2. `GET /v1/auth/callback` checks `state`, exchanges the code, verifies
+   the ID token (signature, `iss`, `aud`, `exp`, `nonce`) and reads the
+   groups claim.
+3. Refusals (403, shown on a login error page):
+
+   | Code | When |
+   |---|---|
+   | `not_allowed` | `allowed_groups` is set and the user is in none of them |
+   | `ambiguous_team` | the groups map to more than one team |
+   | `disabled` | the user is disabled |
+
+   A refused login changes nothing that is stored.
+4. Otherwise the user record is created or updated (team, roles, name,
+   `last_login_at`), a session is created and the browser is sent to
+   `/`.
+
+## Session
+
+- Cookie `steward_session=<43 base64url characters>; HttpOnly; Secure;
+  SameSite=Lax; Path=/`. Stored as SHA-256.
+- Ends 2 hours after the last request or 12 hours after login, whichever
+  comes first, and when the user is disabled.
+- `DELETE /v1/session` ends it. Every `/v1` route except
+  `/v1/auth/login` and `/v1/auth/callback` needs a session: otherwise
+  401 `unauthorized`.
+
+## Permissions
+
+| Route group | member | team admin (own team) | org admin |
+|---|---|---|---|
+| `/v1/me` | yes | yes | yes |
+| own entries, agents, keys, grants, requests, proposals, ledger (the M3 routes) | yes | yes | yes |
+| `GET /v1/org/entries…` | yes | yes | yes |
+| writes to `/v1/org/entries…` | no | no | yes |
+| `GET /v1/teams/{id}/entries…` | own team | own team | any team |
+| writes to `/v1/teams/{id}/entries…` | no | own team | no |
+| `/v1/users…` | no | no | yes |
+
+- Forbidden: 403 `forbidden`.
+- The M3 routes always act on the signed-in user's own owner. No route
+  takes an owner id.
+- An org admin is not a team admin unless the mapping says so.
+
+## Resolve
+
+For an agent of user `u`, the candidate entries are the non-deleted
+entries of `u`, of `org` and of `team:<u.team_id>` (if any). The grant
+filter (access.md) and merge (merge-rules.md) then run unchanged. A
+disabled user's agents are `denied`.
+
+## Health
+
+`GET /healthz` (process up) and `GET /readyz` (database reachable,
+migrations applied, OIDC discovery loaded) answer 200 or 503 with no
+body that names internals. They need no session and are exempt from the
+Host check.

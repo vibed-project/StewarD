@@ -1,25 +1,37 @@
 openapi: 3.1.0
 info:
   title: StewarD REST API
-  version: 0.3.0-m3-draft
+  version: 0.4.0-m4-draft
   description: |
-    REST API for the StewarD web UI and admin tools (local mode).
+    REST API for the StewarD web UI and admin tools, in local mode and
+    in shared mode (M4, shared-mode.md).
 
-    **Authentication (M2, ADR-0008).** Every `/v1` route except
-    `POST /v1/session` needs the admin token, sent as
+    **Authentication, local mode (M2, ADR-0008).** Every `/v1` route
+    except `POST /v1/session` needs the admin token, sent as
     `Authorization: Bearer stwa_...` or in the `steward_admin` cookie.
     Without it the response is 401 `unauthorized`. See access.md.
 
-    **Transport.** The API is served on loopback only.
-    Requests must address a loopback host (`localhost`, `127.0.0.1`, `[::1]`),
-    otherwise 403 `forbidden_host` (DNS-rebinding defence). Cross-origin
+    **Authentication, shared mode (M4, ADR-0014).** Every `/v1` route
+    except `/v1/auth/login` and `/v1/auth/callback` needs the
+    `steward_session` cookie from an OIDC login; there is no admin
+    token and `POST /v1/session` does not exist. All routes from M1–M3
+    act on the signed-in user's own data. Role checks (shared-mode.md
+    #permissions) give 403 `forbidden`. Routes marked *shared mode
+    only* answer 404 in local mode.
+
+    **Transport.** In local mode the API is served on loopback only, and
+    requests must address a loopback host (`localhost`, `127.0.0.1`,
+    `[::1]`); in shared mode they must address the host of `public_url`.
+    Otherwise the response is 403 `forbidden_host` (DNS-rebinding defence). Cross-origin
     browser requests with non-safe methods are rejected with 403 (CSRF
     defence). Request bodies must be `application/json`, at most 64 KiB, with
     no unknown fields.
 
-    **Writes.** In M1 only `user`, `workspace:<id>` and `agent:<id>` scopes
-    can be written. Entries in `org` or `team` scope cannot be created,
-    changed or deleted (400 `scope_not_editable`). A user write sets
+    **Writes.** `/v1/entries` writes `user`, `workspace:<id>` and
+    `agent:<id>` scopes only; `org` or `team` there is 400
+    `scope_not_editable`. In shared mode, org and team entries are
+    written through `/v1/org/entries` and `/v1/teams/{team}/entries`
+    by admins, and are never `restricted` (400 `invalid`). A user write sets
     `source` to `user`; approving a proposal sets `agent_proposal:<agent>`.
     Updates and deletes name the version they replace (optimistic
     concurrency); a stale version gives 409 `version_conflict`.
@@ -37,12 +49,226 @@ info:
 security:
   - adminBearer: []
   - adminCookie: []
+  - sessionCookie: []
 servers:
   - url: http://127.0.0.1:7474
+    description: Local mode
+  - url: "{public_url}"
+    description: Shared mode
+    variables:
+      public_url: { default: https://steward.example.org }
 paths:
+  /healthz:
+    get:
+      summary: Process is up
+      security: []
+      responses:
+        "200": { description: OK }
+  /readyz:
+    get:
+      summary: Ready to serve (database, migrations, OIDC discovery in shared mode)
+      security: []
+      responses:
+        "200": { description: Ready }
+        "503": { description: Not ready }
+  /v1/auth/login:
+    get:
+      summary: Start an OIDC login (shared mode only)
+      security: []
+      responses:
+        "302": { description: Redirect to the IdP }
+  /v1/auth/callback:
+    get:
+      summary: Finish an OIDC login (shared mode only)
+      description: Sets steward_session and redirects to /. Refusals (not_allowed, ambiguous_team, disabled) answer 403 with an HTML error page.
+      security: []
+      parameters:
+        - { name: code, in: query, required: true, schema: { type: string } }
+        - { name: state, in: query, required: true, schema: { type: string } }
+      responses:
+        "302":
+          description: Signed in
+          headers:
+            Set-Cookie: { schema: { type: string }, description: "steward_session=...; HttpOnly; Secure; SameSite=Lax; Path=/" }
+        "400": { description: Unknown or expired state, or an invalid ID token }
+        "403": { description: Login refused }
+  /v1/me:
+    get:
+      summary: The signed-in user and the server mode
+      responses:
+        "200":
+          description: Me
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+  /v1/org/entries:
+    get:
+      summary: List org entries (shared mode only, any member)
+      parameters:
+        - { name: include_deleted, in: query, schema: { type: boolean, default: false } }
+      responses:
+        "200": { $ref: "#/components/responses/EntryList" }
+    post:
+      summary: Create an org entry (org admin; scope must be org)
+      requestBody: { $ref: "#/components/requestBodies/EntryCreate" }
+      responses:
+        "201": { $ref: "#/components/responses/Entry" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /v1/org/entries/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      summary: Get an org entry
+      responses:
+        "200": { $ref: "#/components/responses/Entry" }
+        "404": { $ref: "#/components/responses/Error" }
+    put:
+      summary: Replace an org entry (org admin)
+      requestBody: { $ref: "#/components/requestBodies/EntryUpdate" }
+      responses:
+        "200": { $ref: "#/components/responses/Entry" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Soft-delete an org entry (org admin)
+      parameters:
+        - { name: version, in: query, required: true, schema: { type: integer, minimum: 1 } }
+      responses:
+        "200": { $ref: "#/components/responses/Entry" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /v1/org/entries/{id}/versions/{version}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: version, in: path, required: true, schema: { type: integer, minimum: 1 } }
+    get:
+      summary: Get an org entry at a version (what a ledger record delivered)
+      responses:
+        "200": { $ref: "#/components/responses/Entry" }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/teams/{team}/entries:
+    parameters:
+      - { name: team, in: path, required: true, schema: { type: string } }
+    get:
+      summary: List a team's entries (shared mode only; own team, or any team for org admins)
+      parameters:
+        - { name: include_deleted, in: query, schema: { type: boolean, default: false } }
+      responses:
+        "200": { $ref: "#/components/responses/EntryList" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    post:
+      summary: Create a team entry (that team's admin; scope must be team)
+      requestBody: { $ref: "#/components/requestBodies/EntryCreate" }
+      responses:
+        "201": { $ref: "#/components/responses/Entry" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /v1/teams/{team}/entries/{id}:
+    parameters:
+      - { name: team, in: path, required: true, schema: { type: string } }
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      summary: Get a team entry
+      responses:
+        "200": { $ref: "#/components/responses/Entry" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    put:
+      summary: Replace a team entry (that team's admin)
+      requestBody: { $ref: "#/components/requestBodies/EntryUpdate" }
+      responses:
+        "200": { $ref: "#/components/responses/Entry" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Soft-delete a team entry (that team's admin)
+      parameters:
+        - { name: version, in: query, required: true, schema: { type: integer, minimum: 1 } }
+      responses:
+        "200": { $ref: "#/components/responses/Entry" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /v1/teams/{team}/entries/{id}/versions/{version}:
+    parameters:
+      - { name: team, in: path, required: true, schema: { type: string } }
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: version, in: path, required: true, schema: { type: integer, minimum: 1 } }
+    get:
+      summary: Get a team entry at a version
+      responses:
+        "200": { $ref: "#/components/responses/Entry" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/users:
+    get:
+      summary: List users (shared mode only, org admin). No profile, agent or ledger data.
+      responses:
+        "200":
+          description: Users, most recent login first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [users]
+                properties:
+                  users: { type: array, items: { $ref: "#/components/schemas/User" } }
+        "403": { $ref: "#/components/responses/Error" }
+  /v1/users/{owner_id}/disable:
+    parameters:
+      - { name: owner_id, in: path, required: true, schema: { type: string } }
+    post:
+      summary: Disable a user (org admin). Ends their sessions; their agents are denied from now on.
+      responses:
+        "200": { description: Disabled, content: { application/json: { schema: { $ref: "#/components/schemas/User" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/users/{owner_id}/enable:
+    parameters:
+      - { name: owner_id, in: path, required: true, schema: { type: string } }
+    post:
+      summary: Enable a disabled user (org admin)
+      responses:
+        "200": { description: Enabled, content: { application/json: { schema: { $ref: "#/components/schemas/User" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/agents/hived:
+    post:
+      summary: Bind a hiveD agent to the signed-in user (shared mode only, ADR-0015)
+      description: Creates an approved key with origin hived and, if the agent has no active grant, the default grant. 400 if no trusted issuer is configured for the hive.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [agent_id, hive, colony, agent]
+              properties:
+                agent_id: { type: string, description: The agent id in StewarD }
+                hive: { type: string }
+                colony: { type: string }
+                agent: { type: string }
+      responses:
+        "201":
+          description: Bound
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ClientKey" }
+        "400": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
   /v1/session:
     post:
-      summary: Exchange the admin token for the UI cookie
+      summary: Exchange the admin token for the UI cookie (local mode only)
       security: []
       requestBody:
         required: true
@@ -62,7 +288,7 @@ paths:
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
     delete:
-      summary: Clear the UI cookie
+      summary: Clear the UI cookie (local mode) or end the session (shared mode)
       responses:
         "204": { description: Cookie cleared }
         "401": { $ref: "#/components/responses/Error" }
@@ -484,6 +710,7 @@ components:
   securitySchemes:
     adminBearer: { type: http, scheme: bearer, description: "Admin token stwa_... (ADR-0008)" }
     adminCookie: { type: apiKey, in: cookie, name: steward_admin }
+    sessionCookie: { type: apiKey, in: cookie, name: steward_session, description: "Shared mode (ADR-0014)" }
   schemas:
     Category: { enum: [style, preference, expectation, boundary, context] }
     ClientKey:
@@ -495,7 +722,15 @@ components:
         agent_id: { type: string }
         fingerprint: { type: string, pattern: "^[0-9a-f]{16}$" }
         status: { enum: [pending, approved, revoked] }
-        origin: { enum: [stdio, issued] }
+        origin: { enum: [stdio, issued, hived] }
+        hived:
+          type: object
+          description: Only for origin hived (ADR-0015)
+          required: [hive, colony, agent]
+          properties:
+            hive: { type: string }
+            colony: { type: string }
+            agent: { type: string }
         client: { type: string }
         created_at: { type: string, format: date-time }
         approved_at: { type: string, format: date-time }
@@ -577,7 +812,7 @@ components:
       additionalProperties: false
       required: [scope, category, value]
       properties:
-        scope: { type: string, description: "user, workspace:<id> or agent:<id> in M1" }
+        scope: { type: string, description: "user, workspace:<id> or agent:<id> on /v1/entries; org on /v1/org/entries; team on /v1/teams/{team}/entries" }
         category: { enum: [style, preference, expectation, boundary, context] }
         key: { type: string, pattern: "^[a-z][a-z0-9_.-]{0,63}$" }
         value:
@@ -621,6 +856,23 @@ components:
         grant_id: { type: [string, "null"] }
         prev_hash: { type: string }
         hash: { type: string }
+    Me:
+      type: object
+      required: [mode]
+      properties:
+        mode: { enum: [local, shared] }
+        user: { $ref: "#/components/schemas/User", description: Shared mode only }
+    User:
+      type: object
+      required: [owner_id, name, team_id, roles, disabled, created_at, last_login_at]
+      properties:
+        owner_id: { type: string }
+        name: { type: string }
+        team_id: { type: [string, "null"] }
+        roles: { type: array, items: { type: string, description: "org_admin or team_admin:<id>" } }
+        disabled: { type: boolean }
+        created_at: { type: string, format: date-time }
+        last_login_at: { type: string, format: date-time }
     Error:
       type: object
       required: [error]
@@ -630,9 +882,40 @@ components:
           required: [code, message]
           properties:
             code:
-              enum: [invalid, not_found, version_conflict, duplicate_key, scope_not_editable, invalid_state, stale, unsupported_media_type, unauthorized, forbidden_host, internal]
+              enum: [invalid, not_found, version_conflict, duplicate_key, scope_not_editable, invalid_state, stale, unsupported_media_type, unauthorized, forbidden, forbidden_host, conflict, internal]
             message: { type: string }
+  requestBodies:
+    EntryCreate:
+      required: true
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/EntryInput" }
+    EntryUpdate:
+      required: true
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/EntryInput"
+              - type: object
+                required: [version]
+                properties:
+                  version: { type: integer, minimum: 1 }
   responses:
+    Entry:
+      description: The entry
+      content:
+        application/json:
+          schema: { $ref: "profile.schema.json" }
+    EntryList:
+      description: Entries ordered by id
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [entries]
+            properties:
+              entries: { type: array, items: { $ref: "profile.schema.json" } }
     Error:
       description: Error
       content:
