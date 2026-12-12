@@ -208,33 +208,10 @@ const (
 // CheckKey looks up key for ownerID. If agentID is not empty the key must
 // belong to that agent; if it is empty (HTTP) the key decides the agent.
 // The returned key is set whenever the key is registered, including when
-// it belongs to another agent.
-func CheckKey(ctx context.Context, r store.AccessReader, ownerID, key, agentID string) (KeyCheck, *store.ClientKey, error) {
-	if key == "" {
-		return KeyNone, nil, nil
-	}
-	key, err := ParseKey(key)
-	if err != nil {
-		return KeyUnknown, nil, nil
-	}
-	k, err := r.GetKeyByHash(ctx, ownerID, Hash(key))
-	if errors.Is(err, store.ErrNotFound) {
-		return KeyUnknown, nil, nil
-	}
-	if err != nil {
-		return "", nil, err
-	}
-	switch {
-	case agentID != "" && k.AgentID != agentID:
-		return KeyWrongAgent, &k, nil
-	case k.Status == store.KeyRevoked:
-		return KeyRevoked, &k, nil
-	case k.Status == store.KeyPending:
-		return KeyPending, &k, nil
-	case k.Status == store.KeyApproved:
-		return KeyApproved, &k, nil
-	}
-	return "", nil, fmt.Errorf("identity: key %s has unknown status %q", k.ID, k.Status)
+// it belongs to another agent. It is OwnerKeys{ownerID}.Authenticate.
+func CheckKey(ctx context.Context, r Reader, ownerID, key, agentID string) (KeyCheck, *store.ClientKey, error) {
+	a, err := OwnerKeys{OwnerID: ownerID}.Authenticate(ctx, r, key, agentID)
+	return a.Check, a.Key, err
 }
 
 // RegisterStdioKey registers key for agentID as pending if it is not yet

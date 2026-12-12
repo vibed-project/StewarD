@@ -66,7 +66,7 @@ kind (400 `invalid`). `org` and `team` entries must not be `restricted`.
 |---|---|---|
 | owner_id | string | primary key |
 | issuer, subject | string | from the ID token |
-| name | string | `name` claim, else `preferred_username`, else the subject; display only |
+| name | string | `name` claim, else `preferred_username`, else the subject; at most 128 characters; display only |
 | team_id | string or null | from the last login |
 | roles | array | `org_admin`, `team_admin:<id>`; from the last login |
 | disabled | boolean | set by an org admin |
@@ -78,7 +78,7 @@ kind (400 `invalid`). `org` and `team` entries must not be `restricted`.
    verifier, 10 minutes) and redirects to the IdP.
 2. `GET /v1/auth/callback` checks `state`, exchanges the code, verifies
    the ID token (signature, `iss`, `aud`, `exp`, `nonce`) and reads the
-   groups claim.
+   groups claim: a list of strings, or one string.
 3. Refusals (403, shown on a login error page):
 
    | Code | When |
