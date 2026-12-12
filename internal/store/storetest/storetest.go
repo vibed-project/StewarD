@@ -1,0 +1,772 @@
+// Package storetest is the store conformance suite: driver-neutral tests
+// that every store.Store driver must pass (ADR-0016). Each driver's tests
+// call Run with a Harness that opens empty stores.
+package storetest
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"reflect"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/vibed-project/StewarD/internal/grants"
+	"github.com/vibed-project/StewarD/internal/ledger"
+	"github.com/vibed-project/StewarD/internal/profile"
+	"github.com/vibed-project/StewarD/internal/store"
+)
+
+// Harness opens stores for the suite.
+type Harness struct {
+	// Open returns an empty store whose clock advances by one second on
+	// every call, starting at 2026-11-29T09:00:00Z. The store is closed
+	// when the test ends.
+	Open func(t *testing.T) store.Store
+	// OpenHandles returns n separate handles (connections or pools) on
+	// one empty database, with the same clock rules as Open.
+	OpenHandles func(t *testing.T, n int) []store.Store
+}
+
+// Run runs every conformance test against h.
+func Run(t *testing.T, h Harness) {
+	for _, tc := range []struct {
+		name string
+		fn   func(*testing.T, Harness)
+	}{
+		{"CreateGetList", testCreateGetList},
+		{"CreateValidates", testCreateValidates},
+		{"MergeKeyUniqueness", testMergeKeyUniqueness},
+		{"DuplicateKeyAllowedAfterDeleteAndAcrossOwners", testDuplicateKeyAllowedAfterDeleteAndAcrossOwners},
+		{"Update", testUpdate},
+		{"UpdateIntoDuplicateKey", testUpdateIntoDuplicateKey},
+		{"Delete", testDelete},
+		{"VersionHistory", testVersionHistory},
+		{"InTxRollsBack", testInTxRollsBack},
+		{"TypedEntryRoundTrip", testTypedEntryRoundTrip},
+		{"UpdateSetsSourceFromWriter", testUpdateSetsSourceFromWriter},
+		{"AppendAndVerifyRoundTrip", testAppendAndVerifyRoundTrip},
+		{"AppendRejectsInvalidDraft", testAppendRejectsInvalidDraft},
+		{"ChainsArePerOwner", testChainsArePerOwner},
+		{"AppendRollsBackWithTx", testAppendRollsBackWithTx},
+		{"ConcurrentAppendersKeepOneChain", testConcurrentAppendersKeepOneChain},
+		{"ListEventsFilters", testListEventsFilters},
+		{"ClientKeyLifecycle", testClientKeyLifecycle},
+		{"CreateKeyRules", testCreateKeyRules},
+		{"GrantsReplaceAndRevoke", testGrantsReplaceAndRevoke},
+		{"AccessRequests", testAccessRequests},
+		{"ProposalLifecycle", testProposalLifecycle},
+		{"FindKeyByHashAcrossOwners", testFindKeyByHashAcrossOwners},
+	} {
+		t.Run(tc.name, func(t *testing.T) { tc.fn(t, h) })
+	}
+}
+
+// Clock is a deterministic time source that advances one second per call,
+// for harnesses.
+type Clock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+// NewClock returns a Clock starting at 2026-11-29T09:00:00Z.
+func NewClock() *Clock { return &Clock{t: time.Date(2026, 11, 29, 9, 0, 0, 0, time.UTC)} }
+
+// Now advances the clock by one second and returns the new time.
+func (c *Clock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.t = c.t.Add(time.Second)
+	return c.t
+}
+
+var ctx = context.Background()
+
+func content(s profile.Scope, c profile.Category, key, text string) profile.Entry {
+	return profile.Entry{Scope: s, Category: c, Key: key, Value: profile.Value{Text: text},
+		Sensitivity: profile.SensitivityNormal, Source: profile.SourceUser}
+}
+
+func ev(agent, purpose string, refs ...ledger.EntryRef) ledger.Draft {
+	return ledger.Draft{OwnerID: "local", AgentID: agent, Client: agent, Purpose: purpose, Entries: refs, Decision: ledger.DecisionDelivered}
+}
+
+func verifyStored(t *testing.T, s store.Store, owner string) ledger.Result {
+	t.Helper()
+	evs, err := s.ListEvents(ctx, owner, store.LedgerFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ledger.Verify(evs, nil)
+}
+
+func hexOf(c byte, n int) string { return strings.Repeat(string(c), n) }
+
+func newKey(agent string, c byte, status store.KeyStatus) store.ClientKey {
+	return store.ClientKey{AgentID: agent, KeyHash: hexOf(c, 64), Fingerprint: hexOf(c, 16),
+		Status: status, Origin: store.KeyOriginStdio, Client: "claude-code"}
+}
+
+func draftOf(text string) *store.EntryDraft {
+	return &store.EntryDraft{Scope: profile.UserScope(), Category: profile.CategoryStyle, Key: "tone",
+		Value: profile.Value{Text: text}, Sensitivity: profile.SensitivityNormal}
+}
+
+func testCreateGetList(t *testing.T, h Harness) {
+	s := h.Open(t)
+	e, err := s.CreateEntry(ctx, "local", content(profile.UserScope(), profile.CategoryStyle, "tone", "Be brief."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.ID == "" || e.OwnerID != "local" || e.Version != 1 || e.CreatedAt.IsZero() || !e.CreatedAt.Equal(e.UpdatedAt) {
+		t.Fatalf("created = %+v", e)
+	}
+	got, err := s.GetEntry(ctx, "local", e.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ID != e.ID || got.Scope != e.Scope || !reflect.DeepEqual(got.Value, e.Value) || !got.CreatedAt.Equal(e.CreatedAt) || got.Schema != nil {
+		t.Errorf("get = %+v, want %+v", got, e)
+	}
+	list, err := s.ListEntries(ctx, "local", store.ListOptions{})
+	if err != nil || len(list) != 1 || list[0].ID != e.ID {
+		t.Fatalf("list = %+v, %v", list, err)
+	}
+}
+
+func testCreateValidates(t *testing.T, h Harness) {
+	s := h.Open(t)
+	_, err := s.CreateEntry(ctx, "local", content(profile.UserScope(), "mood", "", "x"))
+	if !errors.Is(err, profile.ErrInvalid) {
+		t.Fatalf("error = %v, want ErrInvalid", err)
+	}
+	if _, err := s.CreateEntry(ctx, "", content(profile.UserScope(), profile.CategoryStyle, "", "x")); err == nil {
+		t.Fatal("empty owner accepted")
+	}
+}
+
+func testMergeKeyUniqueness(t *testing.T, h Harness) {
+	tests := []struct {
+		name    string
+		first   profile.Entry
+		second  profile.Entry
+		wantDup bool
+	}{
+		{"same scope, category and key", content(profile.UserScope(), profile.CategoryStyle, "tone", "a"), content(profile.UserScope(), profile.CategoryStyle, "tone", "b"), true},
+		{"same key boundary at same scope", content(profile.UserScope(), profile.CategoryBoundary, "git", "a"), content(profile.UserScope(), profile.CategoryBoundary, "git", "b"), true},
+		{"different scope", content(profile.UserScope(), profile.CategoryStyle, "tone", "a"), content(profile.AgentScope("x"), profile.CategoryStyle, "tone", "b"), false},
+		{"different agent", content(profile.AgentScope("x"), profile.CategoryStyle, "tone", "a"), content(profile.AgentScope("y"), profile.CategoryStyle, "tone", "b"), false},
+		{"different category", content(profile.UserScope(), profile.CategoryStyle, "k", "a"), content(profile.UserScope(), profile.CategoryBoundary, "k", "b"), false},
+		{"unkeyed never collide", content(profile.UserScope(), profile.CategoryStyle, "", "a"), content(profile.UserScope(), profile.CategoryStyle, "", "a"), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := h.Open(t)
+			if _, err := s.CreateEntry(ctx, "local", tt.first); err != nil {
+				t.Fatal(err)
+			}
+			_, err := s.CreateEntry(ctx, "local", tt.second)
+			if tt.wantDup != errors.Is(err, store.ErrDuplicateKey) || (!tt.wantDup && err != nil) {
+				t.Fatalf("second create error = %v, wantDup %v", err, tt.wantDup)
+			}
+		})
+	}
+}
+
+func testDuplicateKeyAllowedAfterDeleteAndAcrossOwners(t *testing.T, h Harness) {
+	s := h.Open(t)
+	c := content(profile.UserScope(), profile.CategoryStyle, "tone", "a")
+	e, err := s.CreateEntry(ctx, "local", c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateEntry(ctx, "other", c); err != nil {
+		t.Fatalf("other owner: %v", err)
+	}
+	if _, err := s.DeleteEntry(ctx, "local", e.ID, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateEntry(ctx, "local", c); err != nil {
+		t.Fatalf("recreate after delete: %v", err)
+	}
+}
+
+func testUpdate(t *testing.T, h Harness) {
+	s := h.Open(t)
+	e, _ := s.CreateEntry(ctx, "local", content(profile.UserScope(), profile.CategoryStyle, "tone", "v1"))
+
+	in := content(profile.AgentScope("codex"), profile.CategoryStyle, "tone", "v2")
+	in.Source = "agent_proposal:codex" // the writer states the source (ADR-0011)
+	up, err := s.UpdateEntry(ctx, "local", e.ID, 1, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if up.Version != 2 || up.Value.Text != "v2" || up.Scope != profile.AgentScope("codex") || up.Source != "agent_proposal:codex" {
+		t.Errorf("updated = %+v", up)
+	}
+	if !up.UpdatedAt.After(up.CreatedAt) || !up.CreatedAt.Equal(e.CreatedAt) {
+		t.Errorf("timestamps: created %v updated %v (orig created %v)", up.CreatedAt, up.UpdatedAt, e.CreatedAt)
+	}
+
+	if _, err := s.UpdateEntry(ctx, "local", e.ID, 1, in); !errors.Is(err, store.ErrConflict) {
+		t.Errorf("stale version: error = %v, want ErrConflict", err)
+	}
+	if _, err := s.UpdateEntry(ctx, "local", "nope", 1, in); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("missing: error = %v, want ErrNotFound", err)
+	}
+	if _, err := s.UpdateEntry(ctx, "other", e.ID, 2, in); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("other owner: error = %v, want ErrNotFound", err)
+	}
+	bad := in
+	bad.Value.Text = ""
+	if _, err := s.UpdateEntry(ctx, "local", e.ID, 2, bad); !errors.Is(err, profile.ErrInvalid) {
+		t.Errorf("invalid: error = %v, want ErrInvalid", err)
+	}
+}
+
+func testUpdateIntoDuplicateKey(t *testing.T, h Harness) {
+	s := h.Open(t)
+	s.CreateEntry(ctx, "local", content(profile.UserScope(), profile.CategoryStyle, "tone", "a"))
+	b, _ := s.CreateEntry(ctx, "local", content(profile.UserScope(), profile.CategoryStyle, "length", "b"))
+	_, err := s.UpdateEntry(ctx, "local", b.ID, 1, content(profile.UserScope(), profile.CategoryStyle, "tone", "b"))
+	if !errors.Is(err, store.ErrDuplicateKey) {
+		t.Fatalf("error = %v, want ErrDuplicateKey", err)
+	}
+	if got, _ := s.GetEntry(ctx, "local", b.ID); got.Version != 1 || got.Key != "length" {
+		t.Errorf("failed update changed the entry: %+v", got)
+	}
+}
+
+func testDelete(t *testing.T, h Harness) {
+	s := h.Open(t)
+	e, _ := s.CreateEntry(ctx, "local", content(profile.UserScope(), profile.CategoryBoundary, "git", "Never push to main."))
+	if _, err := s.DeleteEntry(ctx, "local", e.ID, 2); !errors.Is(err, store.ErrConflict) {
+		t.Errorf("stale delete: error = %v, want ErrConflict", err)
+	}
+	d, err := s.DeleteEntry(ctx, "local", e.ID, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !d.Deleted() || d.Version != 2 {
+		t.Errorf("deleted = %+v", d)
+	}
+	if list, _ := s.ListEntries(ctx, "local", store.ListOptions{}); len(list) != 0 {
+		t.Errorf("deleted entry listed: %+v", list)
+	}
+	if list, _ := s.ListEntries(ctx, "local", store.ListOptions{IncludeDeleted: true}); len(list) != 1 || !list[0].Deleted() {
+		t.Errorf("IncludeDeleted list = %+v", list)
+	}
+	if _, err := s.DeleteEntry(ctx, "local", e.ID, 2); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("double delete: error = %v, want ErrNotFound", err)
+	}
+	if _, err := s.UpdateEntry(ctx, "local", e.ID, 2, content(profile.UserScope(), profile.CategoryBoundary, "git", "x")); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("update deleted: error = %v, want ErrNotFound", err)
+	}
+}
+
+func testVersionHistory(t *testing.T, h Harness) {
+	s := h.Open(t)
+	e, _ := s.CreateEntry(ctx, "local", content(profile.UserScope(), profile.CategoryStyle, "tone", "one"))
+	s.UpdateEntry(ctx, "local", e.ID, 1, content(profile.UserScope(), profile.CategoryStyle, "tone", "two"))
+	s.DeleteEntry(ctx, "local", e.ID, 2)
+
+	for v, want := range map[int]string{1: "one", 2: "two", 3: "two"} {
+		got, err := s.GetEntryVersion(ctx, "local", e.ID, v)
+		if err != nil {
+			t.Fatalf("version %d: %v", v, err)
+		}
+		if got.Version != v || got.Value.Text != want || got.Deleted() != (v == 3) {
+			t.Errorf("version %d = %+v", v, got)
+		}
+	}
+	if _, err := s.GetEntryVersion(ctx, "local", e.ID, 4); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("version 4: error = %v, want ErrNotFound", err)
+	}
+	if _, err := s.GetEntryVersion(ctx, "other", e.ID, 1); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("other owner: error = %v, want ErrNotFound", err)
+	}
+}
+
+func testInTxRollsBack(t *testing.T, h Harness) {
+	s := h.Open(t)
+	boom := errors.New("boom")
+	err := s.InTx(ctx, func(tx store.Tx) error {
+		if _, err := tx.CreateEntry(ctx, "local", content(profile.UserScope(), profile.CategoryStyle, "", "x")); err != nil {
+			return err
+		}
+		return boom
+	})
+	if !errors.Is(err, boom) {
+		t.Fatalf("InTx error = %v", err)
+	}
+	if list, _ := s.ListEntries(ctx, "local", store.ListOptions{IncludeDeleted: true}); len(list) != 0 {
+		t.Errorf("rolled-back entry visible: %+v", list)
+	}
+}
+
+func testTypedEntryRoundTrip(t *testing.T, h Harness) {
+	s := h.Open(t)
+	e := content(profile.UserScope(), profile.CategoryBoundary, "git", "Never push to main.")
+	e.Schema = json.RawMessage(`{ "template": "forbidden_actions" }`)
+	e.Value.Data = json.RawMessage(`{"actions":["git.push:main"]}`)
+	c, err := s.CreateEntry(ctx, "local", e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.GetEntry(ctx, "local", c.ID)
+	if string(got.Schema) != `{"template":"forbidden_actions"}` || string(got.Value.Data) != `{"actions":["git.push:main"]}` {
+		t.Fatalf("stored schema %s data %s", got.Schema, got.Value.Data)
+	}
+	// An update back to free text clears schema and data; history keeps both.
+	upd := content(profile.UserScope(), profile.CategoryBoundary, "git", "Never push to main (free text).")
+	if _, err := s.UpdateEntry(ctx, "local", c.ID, 1, upd); err != nil {
+		t.Fatal(err)
+	}
+	cur, _ := s.GetEntry(ctx, "local", c.ID)
+	v1, _ := s.GetEntryVersion(ctx, "local", c.ID, 1)
+	if cur.Schema != nil || cur.Value.Data != nil || string(v1.Schema) != `{"template":"forbidden_actions"}` || v1.Value.Data == nil {
+		t.Errorf("current %+v, v1 %+v", cur, v1)
+	}
+	bad := e
+	bad.Value.Data = json.RawMessage(`{"actions":[]}`)
+	if _, err := s.CreateEntry(ctx, "local", bad); !errors.Is(err, profile.ErrInvalid) {
+		t.Errorf("invalid typed data: %v", err)
+	}
+}
+
+func testUpdateSetsSourceFromWriter(t *testing.T, h Harness) {
+	s := h.Open(t)
+	e := content(profile.UserScope(), profile.CategoryStyle, "tone", "v1")
+	e.Source = "agent_proposal:codex"
+	c, _ := s.CreateEntry(ctx, "local", e)
+	// The user's own edit makes the entry the user's again.
+	up, err := s.UpdateEntry(ctx, "local", c.ID, 1, content(profile.UserScope(), profile.CategoryStyle, "tone", "v2"))
+	if err != nil || up.Source != profile.SourceUser {
+		t.Fatalf("user edit: %+v %v", up, err)
+	}
+	if v1, _ := s.GetEntryVersion(ctx, "local", c.ID, 1); v1.Source != "agent_proposal:codex" {
+		t.Errorf("history lost provenance: %s", v1.Source)
+	}
+	noSource := content(profile.UserScope(), profile.CategoryStyle, "tone", "v3")
+	noSource.Source = ""
+	if _, err := s.UpdateEntry(ctx, "local", c.ID, 2, noSource); !errors.Is(err, profile.ErrInvalid) {
+		t.Errorf("update without source: %v", err)
+	}
+}
+
+func testAppendAndVerifyRoundTrip(t *testing.T, h Harness) {
+	s := h.Open(t)
+	if head, err := s.HeadEvent(ctx, "local"); err != nil || head != nil {
+		t.Fatalf("empty head = %v, %v", head, err)
+	}
+	gid := "G1"
+	for i := 0; i < 5; i++ {
+		d := ev("claude-code", fmt.Sprintf("task %d", i), ledger.EntryRef{ID: "E1", Version: i + 1})
+		if i == 3 {
+			d.GrantID = &gid
+			d.Purpose = "unicode   <&> ünïcode"
+		}
+		if i == 4 {
+			d.Entries = nil
+		}
+		if _, err := s.AppendEvent(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := verifyStored(t, s, "local")
+	if !r.OK || r.Count != 5 || r.Head.Seq != 5 {
+		t.Fatalf("verify = %+v", r)
+	}
+	head, _ := s.HeadEvent(ctx, "local")
+	if head.Hash != r.Head.Hash || head.Entries == nil {
+		t.Errorf("head = %+v", head)
+	}
+}
+
+func testAppendRejectsInvalidDraft(t *testing.T, h Harness) {
+	s := h.Open(t)
+	if _, err := s.AppendEvent(ctx, ev("claude-code", "")); err == nil {
+		t.Fatal("blank purpose accepted")
+	}
+	if h, _ := s.HeadEvent(ctx, "local"); h != nil {
+		t.Error("invalid draft was stored")
+	}
+}
+
+func testChainsArePerOwner(t *testing.T, h Harness) {
+	s := h.Open(t)
+	s.AppendEvent(ctx, ev("a", "p"))
+	other := ev("a", "p")
+	other.OwnerID = "other"
+	e, err := s.AppendEvent(ctx, other)
+	if err != nil || e.Seq != 1 || e.PrevHash != ledger.GenesisHash {
+		t.Fatalf("other owner's first event = %+v, %v", e, err)
+	}
+	if r := verifyStored(t, s, "other"); !r.OK || r.Count != 1 {
+		t.Errorf("verify other = %+v", r)
+	}
+}
+
+func testAppendRollsBackWithTx(t *testing.T, h Harness) {
+	s := h.Open(t)
+	boom := errors.New("boom")
+	err := s.InTx(ctx, func(tx store.Tx) error {
+		if _, err := tx.AppendEvent(ctx, ev("a", "p")); err != nil {
+			return err
+		}
+		return boom
+	})
+	if !errors.Is(err, boom) {
+		t.Fatal(err)
+	}
+	if h, _ := s.HeadEvent(ctx, "local"); h != nil {
+		t.Error("rolled-back event is visible")
+	}
+}
+
+// Several processes append through separate handles (stdio processes on
+// one file, ADR-0005; replicas on one database, ADR-0016); the chain must
+// stay linear.
+func testConcurrentAppendersKeepOneChain(t *testing.T, h Harness) {
+	handles := h.OpenHandles(t, 3)
+	var wg sync.WaitGroup
+	for i := 0; i < 60; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			if _, err := handles[i%3].AppendEvent(ctx, ev(fmt.Sprintf("agent-%d", i%3), "p")); err != nil {
+				t.Errorf("append: %v", err)
+			}
+		}(i)
+	}
+	wg.Wait()
+	if r := verifyStored(t, handles[0], "local"); !r.OK || r.Count != 60 {
+		t.Fatalf("verify = %+v", r)
+	}
+}
+
+func testListEventsFilters(t *testing.T, h Harness) {
+	s := h.Open(t)
+	var ts []time.Time // the clock advances one second per call
+	for _, d := range []ledger.Draft{
+		ev("claude-code", "p1", ledger.EntryRef{ID: "E1", Version: 1}, ledger.EntryRef{ID: "E2", Version: 1}),
+		ev("codex", "p2", ledger.EntryRef{ID: "E2", Version: 2}),
+		ev("claude-code", "p3"),
+	} {
+		e, err := s.AppendEvent(ctx, d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ts = append(ts, e.TS)
+	}
+	at := func(seq int) time.Time { return ts[seq-1] } // ts of the event with this seq
+	tests := []struct {
+		name string
+		f    store.LedgerFilter
+		want []int64
+	}{
+		{"no filter", store.LedgerFilter{}, []int64{1, 2, 3}},
+		{"by agent", store.LedgerFilter{AgentID: "claude-code"}, []int64{1, 3}},
+		{"by entry, any version", store.LedgerFilter{EntryID: "E2"}, []int64{1, 2}},
+		{"by entry not delivered", store.LedgerFilter{EntryID: "E9"}, nil},
+		{"from inclusive", store.LedgerFilter{From: at(2)}, []int64{2, 3}},
+		{"to exclusive", store.LedgerFilter{To: at(2)}, []int64{1}},
+		{"combined", store.LedgerFilter{AgentID: "claude-code", EntryID: "E1", From: at(1), To: at(3)}, []int64{1}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			evs, err := s.ListEvents(ctx, "local", tt.f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []int64
+			for _, e := range evs {
+				got = append(got, e.Seq)
+			}
+			if fmt.Sprint(got) != fmt.Sprint(tt.want) {
+				t.Errorf("seqs = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func testClientKeyLifecycle(t *testing.T, h Harness) {
+	s := h.Open(t)
+	k, err := s.CreateKey(ctx, "local", newKey("claude-code", 'a', store.KeyPending))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if k.ID == "" || k.Status != store.KeyPending || k.ApprovedAt != nil || k.CreatedAt.IsZero() {
+		t.Fatalf("created %+v", k)
+	}
+	byHash, err := s.GetKeyByHash(ctx, "local", hexOf('a', 64))
+	if err != nil || byHash.ID != k.ID {
+		t.Fatalf("by hash: %+v %v", byHash, err)
+	}
+	if _, err := s.GetKeyByHash(ctx, "other-owner", hexOf('a', 64)); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("other owner sees key: %v", err)
+	}
+	if _, err := s.CreateKey(ctx, "local", newKey("codex", 'a', store.KeyPending)); !errors.Is(err, store.ErrDuplicateKey) {
+		t.Errorf("reused hash: %v", err)
+	}
+
+	if err := s.TouchKey(ctx, "local", k.ID, "claude-code 2.1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.TouchKey(ctx, "local", k.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	touched, _ := s.GetKey(ctx, "local", k.ID)
+	if touched.LastUsedAt == nil || touched.Client != "claude-code 2.1" {
+		t.Errorf("touch: %+v", touched)
+	}
+
+	ap, err := s.ApproveKey(ctx, "local", k.ID)
+	if err != nil || ap.Status != store.KeyApproved || ap.ApprovedAt == nil {
+		t.Fatalf("approve: %+v %v", ap, err)
+	}
+	if _, err := s.ApproveKey(ctx, "local", k.ID); !errors.Is(err, store.ErrInvalidState) {
+		t.Errorf("approve twice: %v", err)
+	}
+	rv, err := s.RevokeKey(ctx, "local", k.ID)
+	if err != nil || rv.Status != store.KeyRevoked || rv.RevokedAt == nil {
+		t.Fatalf("revoke: %+v %v", rv, err)
+	}
+	for name, f := range map[string]func() error{
+		"approve revoked": func() error { _, err := s.ApproveKey(ctx, "local", k.ID); return err },
+		"revoke revoked":  func() error { _, err := s.RevokeKey(ctx, "local", k.ID); return err },
+	} {
+		if err := f(); !errors.Is(err, store.ErrInvalidState) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if _, err := s.ApproveKey(ctx, "local", "nope"); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("missing key: %v", err)
+	}
+}
+
+func testCreateKeyRules(t *testing.T, h Harness) {
+	s := h.Open(t)
+	issued := newKey("http-agent", 'b', store.KeyApproved)
+	issued.Origin = store.KeyOriginIssued
+	k, err := s.CreateKey(ctx, "local", issued)
+	if err != nil || k.ApprovedAt == nil {
+		t.Fatalf("issued approved key: %+v %v", k, err)
+	}
+	for name, mut := range map[string]func(*store.ClientKey){
+		"revoked status": func(k *store.ClientKey) { k.Status = store.KeyRevoked },
+		"bad agent":      func(k *store.ClientKey) { k.AgentID = "a b" },
+		"short hash":     func(k *store.ClientKey) { k.KeyHash = "ab" },
+		"bad origin":     func(k *store.ClientKey) { k.Origin = "web" },
+	} {
+		k := newKey("x", 'c', store.KeyPending)
+		mut(&k)
+		if _, err := s.CreateKey(ctx, "local", k); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+	all, err := s.ListKeys(ctx, "local", "")
+	if err != nil || len(all) != 1 {
+		t.Errorf("list: %d %v", len(all), err)
+	}
+}
+
+func testGrantsReplaceAndRevoke(t *testing.T, h Harness) {
+	s := h.Open(t)
+	now := time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC)
+	if g, err := s.CurrentGrant(ctx, "local", "claude-code"); err != nil || g != nil {
+		t.Fatalf("no grant yet: %v %v", g, err)
+	}
+	g1 := grants.Default("G1", "local", "claude-code", now)
+	if _, err := s.ReplaceGrant(ctx, g1); err != nil {
+		t.Fatal(err)
+	}
+	exp := now.Add(time.Hour)
+	g2, err := grants.New(grants.Input{Categories: []string{"style"}, Scopes: []string{"user", "workspace:kontor"},
+		IncludeRestricted: true, ExpiresAt: &exp}, "G2", "local", "claude-code", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, err := s.ReplaceGrant(ctx, g2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !stored.IncludeRestricted || stored.ExpiresAt == nil || !stored.ExpiresAt.Equal(exp) ||
+		len(stored.Categories) != 2 || stored.Scopes[1] != "workspace:kontor" {
+		t.Errorf("round trip: %+v", stored)
+	}
+	cur, _ := s.CurrentGrant(ctx, "local", "claude-code")
+	if cur == nil || cur.ID != "G2" {
+		t.Fatalf("current = %+v", cur)
+	}
+	old, _ := s.GetGrant(ctx, "local", "G1")
+	if old.RevokedAt == nil {
+		t.Error("replaced grant was not revoked")
+	}
+	if list, _ := s.ListGrants(ctx, "local", "claude-code"); len(list) != 2 {
+		t.Errorf("list = %d", len(list))
+	}
+
+	// A grant for another agent is independent.
+	if _, err := s.ReplaceGrant(ctx, grants.Default("G3", "local", "codex", now)); err != nil {
+		t.Fatal(err)
+	}
+	if cur, _ := s.CurrentGrant(ctx, "local", "claude-code"); cur == nil || cur.ID != "G2" {
+		t.Error("another agent's grant replaced this one")
+	}
+
+	rv, err := s.RevokeGrant(ctx, "local", "G2")
+	if err != nil || rv.RevokedAt == nil {
+		t.Fatalf("revoke: %+v %v", rv, err)
+	}
+	if _, err := s.RevokeGrant(ctx, "local", "G2"); !errors.Is(err, store.ErrInvalidState) {
+		t.Errorf("revoke twice: %v", err)
+	}
+	if cur, _ := s.CurrentGrant(ctx, "local", "claude-code"); cur != nil {
+		t.Errorf("current after revoke = %+v", cur)
+	}
+
+	invalid := g1
+	invalid.ID, invalid.Categories = "G4", []profile.Category{profile.CategoryStyle}
+	if _, err := s.ReplaceGrant(ctx, invalid); !errors.Is(err, grants.ErrInvalid) {
+		t.Errorf("invalid grant: %v", err)
+	}
+}
+
+func testAccessRequests(t *testing.T, h Harness) {
+	s := h.Open(t)
+	k, _ := s.CreateKey(ctx, "local", newKey("claude-code", 'a', store.KeyPending))
+	r1, err := s.CreateRequest(ctx, "local", store.AccessRequest{AgentID: "claude-code", KeyID: k.ID,
+		Categories: []profile.Category{profile.CategoryStyle}, Reason: "tone"})
+	if err != nil || r1.Status != store.RequestOpen {
+		t.Fatalf("create: %+v %v", r1, err)
+	}
+	r2, err := s.CreateRequest(ctx, "local", store.AccessRequest{AgentID: "claude-code", KeyID: k.ID,
+		Categories: []profile.Category{profile.CategoryContext}, Reason: "time zone"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.GetRequest(ctx, "local", r1.ID); got.Status != store.RequestSuperseded || got.DecidedAt == nil {
+		t.Errorf("first request = %+v, want superseded", got)
+	}
+	open, _ := s.ListRequests(ctx, "local", store.RequestOpen)
+	if len(open) != 1 || open[0].ID != r2.ID {
+		t.Errorf("open = %+v", open)
+	}
+	if _, err := s.DecideRequest(ctx, "local", r1.ID, store.RequestApproved); !errors.Is(err, store.ErrInvalidState) {
+		t.Errorf("decide superseded: %v", err)
+	}
+	if _, err := s.DecideRequest(ctx, "local", r2.ID, store.RequestSuperseded); err == nil {
+		t.Error("decide to superseded accepted")
+	}
+	d, err := s.DecideRequest(ctx, "local", r2.ID, store.RequestRejected)
+	if err != nil || d.Status != store.RequestRejected {
+		t.Fatalf("reject: %+v %v", d, err)
+	}
+	if all, _ := s.ListRequests(ctx, "local", ""); len(all) != 2 || all[0].ID != r2.ID {
+		t.Errorf("all newest first = %+v", all)
+	}
+	if _, err := s.CreateRequest(ctx, "local", store.AccessRequest{AgentID: "claude-code", KeyID: "nope",
+		Categories: []profile.Category{profile.CategoryStyle}, Reason: "x"}); err == nil {
+		t.Error("request for an unknown key accepted")
+	}
+}
+
+func testProposalLifecycle(t *testing.T, h Harness) {
+	s := h.Open(t)
+	k, _ := s.CreateKey(ctx, "local", newKey("claude-code", 'a', store.KeyApproved))
+	create, err := s.CreateProposal(ctx, "local", store.Proposal{AgentID: "claude-code", KeyID: k.ID, Kind: store.ProposeCreate,
+		Draft: draftOf("Answer in German."), Reason: "you wrote in German twice"})
+	if err != nil || create.Status != store.ProposalPending || create.ID == "" {
+		t.Fatalf("create: %+v %v", create, err)
+	}
+	got, _ := s.GetProposal(ctx, "local", create.ID)
+	if got.Draft == nil || got.Draft.Value.Text != "Answer in German." || got.Draft.Scope != profile.UserScope() || got.TargetEntryID != "" {
+		t.Fatalf("round trip = %+v", got)
+	}
+
+	upd1, _ := s.CreateProposal(ctx, "local", store.Proposal{AgentID: "claude-code", KeyID: k.ID, Kind: store.ProposeUpdate,
+		TargetEntryID: "E1", TargetVersion: 3, Draft: draftOf("v4"), Reason: "r1"})
+	upd2, _ := s.CreateProposal(ctx, "local", store.Proposal{AgentID: "claude-code", KeyID: k.ID, Kind: store.ProposeDelete,
+		TargetEntryID: "E1", TargetVersion: 3, Reason: "r2"})
+	if p, _ := s.GetProposal(ctx, "local", upd1.ID); p.Status != store.ProposalSuperseded || p.DecidedAt == nil {
+		t.Errorf("same-target proposal not superseded: %+v", p)
+	}
+	if n, _ := s.CountPending(ctx, "local", "claude-code"); n != 2 {
+		t.Errorf("pending = %d, want 2", n)
+	}
+	if l, _ := s.ListProposals(ctx, "local", store.ProposalFilter{Status: store.ProposalPending}); len(l) != 2 || l[0].ID != upd2.ID {
+		t.Errorf("pending list = %+v", l)
+	}
+
+	stale, err := s.SetProposalStatus(ctx, "local", upd2.ID, store.ProposalStale, "", 0, store.ProposalPending)
+	if err != nil || stale.Status != store.ProposalStale || stale.DecidedAt != nil {
+		t.Fatalf("stale: %+v %v", stale, err)
+	}
+	ap, err := s.SetProposalStatus(ctx, "local", create.ID, store.ProposalApproved, "E9", 1, store.ProposalPending, store.ProposalStale)
+	if err != nil || ap.ResultEntryID != "E9" || ap.ResultVersion != 1 || ap.DecidedAt == nil {
+		t.Fatalf("approve: %+v %v", ap, err)
+	}
+	if _, err := s.SetProposalStatus(ctx, "local", create.ID, store.ProposalRejected, "", 0, store.ProposalPending, store.ProposalStale); !errors.Is(err, store.ErrInvalidState) {
+		t.Errorf("decide twice: %v", err)
+	}
+	if _, err := s.SetProposalStatus(ctx, "local", upd2.ID, store.ProposalApproved, "", 0, store.ProposalStale); err == nil {
+		t.Error("approved without a result entry")
+	}
+	if _, err := s.GetProposal(ctx, "other", create.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("other owner: %v", err)
+	}
+
+	for name, p := range map[string]store.Proposal{
+		"create with target": {AgentID: "claude-code", KeyID: k.ID, Kind: store.ProposeCreate, TargetEntryID: "E1", TargetVersion: 1, Draft: draftOf("x"), Reason: "r"},
+		"update no target":   {AgentID: "claude-code", KeyID: k.ID, Kind: store.ProposeUpdate, Draft: draftOf("x"), Reason: "r"},
+		"update no version":  {AgentID: "claude-code", KeyID: k.ID, Kind: store.ProposeUpdate, TargetEntryID: "E1", Draft: draftOf("x"), Reason: "r"},
+		"delete with draft":  {AgentID: "claude-code", KeyID: k.ID, Kind: store.ProposeDelete, TargetEntryID: "E1", TargetVersion: 1, Draft: draftOf("x"), Reason: "r"},
+		"create no draft":    {AgentID: "claude-code", KeyID: k.ID, Kind: store.ProposeCreate, Reason: "r"},
+		"no reason":          {AgentID: "claude-code", KeyID: k.ID, Kind: store.ProposeCreate, Draft: draftOf("x")},
+		"unknown key":        {AgentID: "claude-code", KeyID: "nope", Kind: store.ProposeCreate, Draft: draftOf("x"), Reason: "r"},
+		"unknown kind":       {AgentID: "claude-code", KeyID: k.ID, Kind: "merge", Draft: draftOf("x"), Reason: "r"},
+	} {
+		if _, err := s.CreateProposal(ctx, "local", p); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+}
+
+// Shared mode finds the owner from the presented key alone (ADR-0014).
+func testFindKeyByHashAcrossOwners(t *testing.T, h Harness) {
+	s := h.Open(t)
+	a, err := s.CreateKey(ctx, "user:a", newKey("claude-code", 'a', store.KeyApproved))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := s.CreateKey(ctx, "user:b", newKey("claude-code", 'b', store.KeyPending))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []store.ClientKey{a, b} {
+		got, err := s.FindKeyByHash(ctx, want.KeyHash)
+		if err != nil || got.ID != want.ID || got.OwnerID != want.OwnerID || got.Status != want.Status {
+			t.Errorf("find %s = %+v, %v; want %+v", want.KeyHash[:4], got, err, want)
+		}
+	}
+	if _, err := s.FindKeyByHash(ctx, hexOf('c', 64)); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("unknown hash: %v", err)
+	}
+	if _, err := s.CreateKey(ctx, "user:b", newKey("codex", 'a', store.KeyPending)); !errors.Is(err, store.ErrDuplicateKey) {
+		t.Errorf("hash reused by another owner: %v", err)
+	}
+	err = s.InTx(ctx, func(tx store.Tx) error {
+		got, err := tx.FindKeyByHash(ctx, a.KeyHash)
+		if err == nil && got.ID != a.ID {
+			err = fmt.Errorf("in tx: %+v", got)
+		}
+		return err
+	})
+	if err != nil {
+		t.Error(err)
+	}
+}

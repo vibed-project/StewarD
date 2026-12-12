@@ -31,6 +31,10 @@ func (s *Store) GetKeyByHash(ctx context.Context, ownerID, keyHash string) (stor
 	return s.reader().GetKeyByHash(ctx, ownerID, keyHash)
 }
 
+func (s *Store) FindKeyByHash(ctx context.Context, keyHash string) (store.ClientKey, error) {
+	return s.reader().FindKeyByHash(ctx, keyHash)
+}
+
 func (s *Store) ListKeys(ctx context.Context, ownerID, agentID string) ([]store.ClientKey, error) {
 	return s.reader().ListKeys(ctx, ownerID, agentID)
 }
@@ -102,6 +106,14 @@ func (t *tx) GetKey(ctx context.Context, ownerID, id string) (store.ClientKey, e
 
 func (t *tx) GetKeyByHash(ctx context.Context, ownerID, keyHash string) (store.ClientKey, error) {
 	return t.oneKey(ctx, `key_hash = ?`, ownerID, keyHash)
+}
+
+func (t *tx) FindKeyByHash(ctx context.Context, keyHash string) (store.ClientKey, error) {
+	k, err := scanKey(t.q.QueryRowContext(ctx, `SELECT `+keyColumns+` FROM client_keys WHERE key_hash = ?`, keyHash))
+	if errors.Is(err, sql.ErrNoRows) {
+		return store.ClientKey{}, store.ErrNotFound
+	}
+	return k, err
 }
 
 func (t *tx) oneKey(ctx context.Context, cond, ownerID, arg string) (store.ClientKey, error) {

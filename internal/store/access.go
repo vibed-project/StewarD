@@ -74,6 +74,11 @@ type AccessReader interface {
 	GetKey(ctx context.Context, ownerID, id string) (ClientKey, error)
 	// GetKeyByHash finds a key by the SHA-256 of its secret.
 	GetKeyByHash(ctx context.Context, ownerID, keyHash string) (ClientKey, error)
+	// FindKeyByHash finds a key by the SHA-256 of its secret across all
+	// owners; the result's OwnerID says whose key it is. Key hashes are
+	// unique across owners. Shared mode uses it to find the owner from a
+	// presented key (ADR-0014).
+	FindKeyByHash(ctx context.Context, keyHash string) (ClientKey, error)
 	// ListKeys returns keys oldest first; agentID "" lists all agents.
 	ListKeys(ctx context.Context, ownerID, agentID string) ([]ClientKey, error)
 

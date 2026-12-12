@@ -42,6 +42,7 @@ or the spec must be changed in the same commit.
 | `internal/proposals` | Agent proposals: rules, approve with edit, stale and rebase, provenance |
 | `internal/consent` | The user's decisions: approve/revoke keys, grants, requests; agent summaries |
 | `internal/store`, `store/sqlite` | Repository interfaces, SQLite driver |
+| `internal/store/storetest` | Conformance suite every store driver runs (ADR-0016) |
 | `internal/mcpserver` | MCP tool and resource |
 | `internal/api` | REST API, admin token, and the loopback/CSRF guard |
 | `internal/webui` | Embedded UI (built from `web/`) |
