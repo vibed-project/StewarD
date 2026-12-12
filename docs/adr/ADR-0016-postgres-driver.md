@@ -11,22 +11,30 @@ interfaces assume one write transaction at a time (`InTx`), and the
 ledger must never fork (ADR-0004).
 
 ## Decision
-- **Driver:** `internal/store/postgres` with `jackc/pgx/v5`. It
-  implements `store.Store` exactly; nothing above `internal/store`
-  imports a driver.
+- **Driver:** `internal/store/postgres` with `jackc/pgx/v5` through
+  `database/sql` (`pgx/v5/stdlib`), so the queries stay close to the
+  SQLite driver's. It implements `store.Store` exactly; nothing above
+  `internal/store` imports a driver.
 - **Schema:** its own embedded migrations, numbered like the SQLite ones
   and kept equivalent: same tables, columns, constraints and partial
-  unique indexes, in the Postgres dialect (`timestamptz`, `jsonb` for
-  values and schemas, `boolean`). `serve` applies pending migrations at
-  start under a session advisory lock, so several replicas can start at
-  once.
-- **Transactions:** `READ COMMITTED`. Version checks and state
-  transitions lock their row (`SELECT … FOR UPDATE`).
-- **Ledger:** an append takes `pg_advisory_xact_lock` on a hash of the
-  owner, reads the head and inserts in the same transaction, so appends
-  for one owner are serialized and the chain cannot fork. Hashes are
-  computed in Go exactly as for SQLite (JCS, ADR-0004), so a chain
-  verifies the same on both drivers.
+  unique indexes, in the Postgres dialect (`timestamptz`, `boolean`).
+  JSON columns (values, schemas, drafts, grant lists, delivered
+  entries) are `text`, not `jsonb`: `jsonb` reorders keys and drops
+  whitespace, and both drivers must return the same bytes. `serve`
+  applies pending migrations at start in one transaction under an
+  advisory lock, so several replicas can start at once (Postgres DDL is
+  transactional).
+- **Transactions:** `READ COMMITTED`. Inside a write transaction every
+  operation on an owner's rows first takes `pg_advisory_xact_lock` on a
+  hash of the owner, held until commit. One owner's writes are therefore
+  serialized exactly as SQLite serializes all writes, so version checks,
+  state transitions and service-level checks keep the same guarantees
+  without row locks. Reads of the shared `org` and `team:<id>` owners do
+  not lock, so resolves for different users never wait on each other.
+- **Ledger:** an append reads the head and inserts its successor under
+  the owner's lock, so the chain cannot fork; `UNIQUE (owner_id, seq)`
+  is the backstop. Hashes are computed in Go exactly as for SQLite
+  (JCS, ADR-0004), so a chain verifies the same on both drivers.
 - **One test suite for both drivers:** `internal/store/storetest` holds
   the driver-neutral tests, including concurrent ledger appends. It runs
   against SQLite in `make check` and against Postgres in a podman
@@ -36,8 +44,13 @@ ledger must never fork (ADR-0004).
 
 ## Options considered
 - *`SERIALIZABLE` everywhere.* Correct, but every conflict becomes a
-  retry the callers do not expect. Row and advisory locks give the same
-  guarantees for the operations StewarD has.
+  retry the callers do not expect.
+- *Row locks (`SELECT … FOR UPDATE`) per operation.* Protects each row,
+  but not checks a service makes across several rows in one
+  transaction. The per-owner lock does, at the cost of serializing one
+  user's writes, which are few.
+- *`jsonb` columns.* Queryable, but the drivers would return different
+  bytes for the same entry.
 - *An ORM or a query builder.* Two small drivers with plain SQL are
   easier to review than a generated layer.
 - *A shared SQL file for both drivers.* The dialects differ in types and

@@ -1,0 +1,192 @@
+package postgres
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+
+	"github.com/oklog/ulid/v2"
+
+	"github.com/vibed-project/StewarD/internal/store"
+)
+
+const proposalColumns = `id, owner_id, agent_id, key_id, kind, target_entry_id, target_version, draft, reason, status, created_at, decided_at, result_entry_id, result_version`
+
+func (s *Store) GetProposal(ctx context.Context, ownerID, id string) (store.Proposal, error) {
+	return s.reader().GetProposal(ctx, ownerID, id)
+}
+
+func (s *Store) ListProposals(ctx context.Context, ownerID string, f store.ProposalFilter) ([]store.Proposal, error) {
+	return s.reader().ListProposals(ctx, ownerID, f)
+}
+
+func (s *Store) CountPending(ctx context.Context, ownerID, agentID string) (int, error) {
+	return s.reader().CountPending(ctx, ownerID, agentID)
+}
+
+func (s *Store) CreateProposal(ctx context.Context, ownerID string, p store.Proposal) (out store.Proposal, err error) {
+	err = s.inTx(ctx, func(t *tx) error { out, err = t.CreateProposal(ctx, ownerID, p); return err })
+	return out, err
+}
+
+func (s *Store) SetProposalStatus(ctx context.Context, ownerID, id string, to store.ProposalStatus, resultID string, resultVersion int, from ...store.ProposalStatus) (out store.Proposal, err error) {
+	err = s.inTx(ctx, func(t *tx) error {
+		out, err = t.SetProposalStatus(ctx, ownerID, id, to, resultID, resultVersion, from...)
+		return err
+	})
+	return out, err
+}
+
+func (t *tx) GetProposal(ctx context.Context, ownerID, id string) (store.Proposal, error) {
+	if err := t.lock(ctx, ownerID, false); err != nil {
+		return store.Proposal{}, err
+	}
+	p, err := scanProposal(t.q.QueryRowContext(ctx, `SELECT `+proposalColumns+` FROM proposals WHERE owner_id = ? AND id = ?`, ownerID, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return store.Proposal{}, store.ErrNotFound
+	}
+	return p, err
+}
+
+func (t *tx) ListProposals(ctx context.Context, ownerID string, f store.ProposalFilter) ([]store.Proposal, error) {
+	if err := t.lock(ctx, ownerID, false); err != nil {
+		return nil, err
+	}
+	query, args := `SELECT `+proposalColumns+` FROM proposals WHERE owner_id = ?`, []any{ownerID}
+	if f.Status != "" {
+		query += ` AND status = ?`
+		args = append(args, string(f.Status))
+	}
+	if f.AgentID != "" {
+		query += ` AND agent_id = ?`
+		args = append(args, f.AgentID)
+	}
+	rows, err := t.q.QueryContext(ctx, query+` ORDER BY created_at DESC, id DESC`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: list proposals: %w", err)
+	}
+	defer rows.Close()
+	out := []store.Proposal{}
+	for rows.Next() {
+		p, err := scanProposal(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+func (t *tx) CountPending(ctx context.Context, ownerID, agentID string) (int, error) {
+	if err := t.lock(ctx, ownerID, false); err != nil {
+		return 0, err
+	}
+	var n int
+	err := t.q.QueryRowContext(ctx, `SELECT COUNT(*) FROM proposals WHERE owner_id = ? AND agent_id = ? AND status = 'pending'`,
+		ownerID, agentID).Scan(&n)
+	return n, err
+}
+
+func (t *tx) CreateProposal(ctx context.Context, ownerID string, p store.Proposal) (store.Proposal, error) {
+	switch {
+	case p.AgentID == "" || p.KeyID == "" || p.Reason == "":
+		return store.Proposal{}, errors.New("postgres: create proposal: agent, key and reason are required")
+	case p.Kind != store.ProposeCreate && p.Kind != store.ProposeUpdate && p.Kind != store.ProposeDelete:
+		return store.Proposal{}, fmt.Errorf("postgres: create proposal: unknown kind %q", p.Kind)
+	case (p.Kind == store.ProposeCreate) != (p.TargetEntryID == ""):
+		return store.Proposal{}, errors.New("postgres: create proposal: only update and delete name a target")
+	case p.Kind != store.ProposeCreate && p.TargetVersion < 1:
+		return store.Proposal{}, errors.New("postgres: create proposal: update and delete need the target version")
+	case (p.Kind == store.ProposeDelete) != (p.Draft == nil):
+		return store.Proposal{}, errors.New("postgres: create proposal: create and update carry a draft, delete does not")
+	}
+	if err := t.lock(ctx, ownerID, true); err != nil {
+		return store.Proposal{}, err
+	}
+	now := ts(t.now())
+	if p.TargetEntryID != "" {
+		if _, err := t.q.ExecContext(ctx, `UPDATE proposals SET status = 'superseded', decided_at = ?
+			WHERE owner_id = ? AND agent_id = ? AND target_entry_id = ? AND status IN ('pending', 'stale')`,
+			now, ownerID, p.AgentID, p.TargetEntryID); err != nil {
+			return store.Proposal{}, fmt.Errorf("postgres: supersede proposal: %w", err)
+		}
+	}
+	var draft any
+	if p.Draft != nil {
+		b, err := json.Marshal(p.Draft)
+		if err != nil {
+			return store.Proposal{}, err
+		}
+		draft = string(b)
+	}
+	var target, version any
+	if p.TargetEntryID != "" {
+		target, version = p.TargetEntryID, p.TargetVersion
+	}
+	p.ID, p.OwnerID, p.Status, p.CreatedAt = ulid.Make().String(), ownerID, store.ProposalPending, now
+	p.DecidedAt, p.ResultEntryID, p.ResultVersion = nil, "", 0
+	if _, err := t.q.ExecContext(ctx, `INSERT INTO proposals (`+proposalColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, NULL, NULL, NULL)`,
+		p.ID, ownerID, p.AgentID, p.KeyID, string(p.Kind), target, version, draft, p.Reason, now); err != nil {
+		return store.Proposal{}, fmt.Errorf("postgres: create proposal: %w", err)
+	}
+	return p, nil
+}
+
+func (t *tx) SetProposalStatus(ctx context.Context, ownerID, id string, to store.ProposalStatus, resultID string, resultVersion int, from ...store.ProposalStatus) (store.Proposal, error) {
+	if err := t.lock(ctx, ownerID, true); err != nil {
+		return store.Proposal{}, err
+	}
+	p, err := t.GetProposal(ctx, ownerID, id)
+	if err != nil {
+		return store.Proposal{}, err
+	}
+	if !slices.Contains(from, p.Status) {
+		return store.Proposal{}, fmt.Errorf("%w: proposal %s is %s", store.ErrInvalidState, id, p.Status)
+	}
+	if (to == store.ProposalApproved) != (resultID != "") {
+		return store.Proposal{}, errors.New("postgres: an approved proposal needs the resulting entry, other states none")
+	}
+	var rid, rver any
+	if resultID != "" {
+		rid, rver = resultID, resultVersion
+	}
+	var decided any = ts(t.now())
+	if to == store.ProposalStale {
+		decided = nil // still open for a decision
+	}
+	if _, err := t.q.ExecContext(ctx, `UPDATE proposals SET status = ?, decided_at = ?, result_entry_id = ?, result_version = ?
+		WHERE owner_id = ? AND id = ?`, string(to), decided, rid, rver, ownerID, id); err != nil {
+		return store.Proposal{}, fmt.Errorf("postgres: update proposal: %w", err)
+	}
+	return t.GetProposal(ctx, ownerID, id)
+}
+
+func scanProposal(r scanner) (store.Proposal, error) {
+	var (
+		p                  store.Proposal
+		kind, status       string
+		target, draft      sql.NullString
+		version, resultVer sql.NullInt64
+		resultEntry        sql.NullString
+		decided            sql.NullTime
+	)
+	if err := r.Scan(&p.ID, &p.OwnerID, &p.AgentID, &p.KeyID, &kind, &target, &version, &draft, &p.Reason, &status,
+		&p.CreatedAt, &decided, &resultEntry, &resultVer); err != nil {
+		return store.Proposal{}, err
+	}
+	p.Kind, p.Status = store.ProposalKind(kind), store.ProposalStatus(status)
+	p.TargetEntryID, p.TargetVersion = target.String, int(version.Int64)
+	p.ResultEntryID, p.ResultVersion = resultEntry.String, int(resultVer.Int64)
+	if draft.Valid {
+		var d store.EntryDraft
+		if err := json.Unmarshal([]byte(draft.String), &d); err != nil {
+			return store.Proposal{}, fmt.Errorf("postgres: proposal %s draft: %w", p.ID, err)
+		}
+		p.Draft = &d
+	}
+	p.CreatedAt, p.DecidedAt = p.CreatedAt.UTC(), fromNull(decided)
+	return p, nil
+}

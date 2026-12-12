@@ -1,0 +1,274 @@
+package postgres
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/oklog/ulid/v2"
+
+	"github.com/vibed-project/StewarD/internal/contracts"
+	"github.com/vibed-project/StewarD/internal/profile"
+	"github.com/vibed-project/StewarD/internal/store"
+)
+
+const entryColumns = `id, owner_id, scope, category, key, value, schema, sensitivity, source, version, created_at, updated_at, deleted_at`
+
+// ---- Store methods: reads go straight to the pool, writes get their own tx.
+
+func (s *Store) ListEntries(ctx context.Context, ownerID string, opts store.ListOptions) ([]profile.Entry, error) {
+	return s.reader().ListEntries(ctx, ownerID, opts)
+}
+
+func (s *Store) GetEntry(ctx context.Context, ownerID, id string) (profile.Entry, error) {
+	return s.reader().GetEntry(ctx, ownerID, id)
+}
+
+func (s *Store) GetEntryVersion(ctx context.Context, ownerID, id string, version int) (profile.Entry, error) {
+	return s.reader().GetEntryVersion(ctx, ownerID, id, version)
+}
+
+func (s *Store) CreateEntry(ctx context.Context, ownerID string, e profile.Entry) (out profile.Entry, err error) {
+	err = s.inTx(ctx, func(t *tx) error { out, err = t.CreateEntry(ctx, ownerID, e); return err })
+	return out, err
+}
+
+func (s *Store) UpdateEntry(ctx context.Context, ownerID, id string, expectedVersion int, e profile.Entry) (out profile.Entry, err error) {
+	err = s.inTx(ctx, func(t *tx) error { out, err = t.UpdateEntry(ctx, ownerID, id, expectedVersion, e); return err })
+	return out, err
+}
+
+func (s *Store) DeleteEntry(ctx context.Context, ownerID, id string, expectedVersion int) (out profile.Entry, err error) {
+	err = s.inTx(ctx, func(t *tx) error { out, err = t.DeleteEntry(ctx, ownerID, id, expectedVersion); return err })
+	return out, err
+}
+
+// ---- tx methods
+
+func (t *tx) ListEntries(ctx context.Context, ownerID string, opts store.ListOptions) ([]profile.Entry, error) {
+	if err := t.lock(ctx, ownerID, false); err != nil {
+		return nil, err
+	}
+	query := `SELECT ` + entryColumns + ` FROM entries WHERE owner_id = ?`
+	if !opts.IncludeDeleted {
+		query += ` AND deleted_at IS NULL`
+	}
+	query += ` ORDER BY id`
+	rows, err := t.q.QueryContext(ctx, query, ownerID)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: list entries: %w", err)
+	}
+	defer rows.Close()
+	out := []profile.Entry{}
+	for rows.Next() {
+		e, err := scanEntry(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+func (t *tx) GetEntry(ctx context.Context, ownerID, id string) (profile.Entry, error) {
+	if err := t.lock(ctx, ownerID, false); err != nil {
+		return profile.Entry{}, err
+	}
+	row := t.q.QueryRowContext(ctx, `SELECT `+entryColumns+` FROM entries WHERE owner_id = ? AND id = ?`, ownerID, id)
+	e, err := scanEntry(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return profile.Entry{}, store.ErrNotFound
+	}
+	return e, err
+}
+
+func (t *tx) GetEntryVersion(ctx context.Context, ownerID, id string, version int) (profile.Entry, error) {
+	if err := t.lock(ctx, ownerID, false); err != nil {
+		return profile.Entry{}, err
+	}
+	row := t.q.QueryRowContext(ctx,
+		`SELECT entry_id, owner_id, scope, category, key, value, schema, sensitivity, source, version, created_at, updated_at, deleted_at
+		   FROM entry_versions WHERE owner_id = ? AND entry_id = ? AND version = ?`, ownerID, id, version)
+	e, err := scanEntry(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return profile.Entry{}, store.ErrNotFound
+	}
+	return e, err
+}
+
+func (t *tx) CreateEntry(ctx context.Context, ownerID string, in profile.Entry) (profile.Entry, error) {
+	if ownerID == "" {
+		return profile.Entry{}, errors.New("postgres: empty owner id")
+	}
+	if err := in.ValidateContent(); err != nil {
+		return profile.Entry{}, err
+	}
+	if err := t.lock(ctx, ownerID, true); err != nil {
+		return profile.Entry{}, err
+	}
+	now := ts(t.now())
+	e := profile.Entry{
+		ID:          ulid.Make().String(),
+		OwnerID:     ownerID,
+		Scope:       in.Scope,
+		Category:    in.Category,
+		Key:         in.Key,
+		Value:       in.Value,
+		Schema:      schemaOrNil(in.Schema),
+		Sensitivity: in.Sensitivity,
+		Source:      in.Source,
+		Version:     1,
+		CreatedAt:   now,
+		UpdatedAt:   now,
+	}
+	value, err := json.Marshal(e.Value)
+	if err != nil {
+		return profile.Entry{}, err
+	}
+	_, err = t.q.ExecContext(ctx,
+		`INSERT INTO entries (`+entryColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, NULL)`,
+		e.ID, e.OwnerID, e.Scope.String(), string(e.Category), e.Key, string(value), schemaArg(e.Schema),
+		string(e.Sensitivity), e.Source, now, now)
+	if isUniqueViolation(err) {
+		return profile.Entry{}, store.ErrDuplicateKey
+	}
+	if err != nil {
+		return profile.Entry{}, fmt.Errorf("postgres: insert entry: %w", err)
+	}
+	return e, t.recordVersion(ctx, e.ID)
+}
+
+func (t *tx) UpdateEntry(ctx context.Context, ownerID, id string, expectedVersion int, in profile.Entry) (profile.Entry, error) {
+	// The writer states the source: "user" for the user's own edits,
+	// agent_proposal:<id> when approving a proposal (ADR-0011).
+	if err := t.lock(ctx, ownerID, true); err != nil {
+		return profile.Entry{}, err
+	}
+	if _, err := t.liveAt(ctx, ownerID, id, expectedVersion); err != nil {
+		return profile.Entry{}, err
+	}
+	if err := in.ValidateContent(); err != nil {
+		return profile.Entry{}, err
+	}
+	value, err := json.Marshal(in.Value)
+	if err != nil {
+		return profile.Entry{}, err
+	}
+	now := ts(t.now())
+	_, err = t.q.ExecContext(ctx,
+		`UPDATE entries SET scope = ?, category = ?, key = ?, value = ?, schema = ?, sensitivity = ?, source = ?,
+		        version = version + 1, updated_at = ?
+		  WHERE owner_id = ? AND id = ? AND version = ?`,
+		in.Scope.String(), string(in.Category), in.Key, string(value), schemaArg(in.Schema), string(in.Sensitivity), in.Source,
+		now, ownerID, id, expectedVersion)
+	if isUniqueViolation(err) {
+		return profile.Entry{}, store.ErrDuplicateKey
+	}
+	if err != nil {
+		return profile.Entry{}, fmt.Errorf("postgres: update entry: %w", err)
+	}
+	if err := t.recordVersion(ctx, id); err != nil {
+		return profile.Entry{}, err
+	}
+	return t.GetEntry(ctx, ownerID, id)
+}
+
+func (t *tx) DeleteEntry(ctx context.Context, ownerID, id string, expectedVersion int) (profile.Entry, error) {
+	if err := t.lock(ctx, ownerID, true); err != nil {
+		return profile.Entry{}, err
+	}
+	if _, err := t.liveAt(ctx, ownerID, id, expectedVersion); err != nil {
+		return profile.Entry{}, err
+	}
+	now := ts(t.now())
+	if _, err := t.q.ExecContext(ctx,
+		`UPDATE entries SET deleted_at = ?, updated_at = ?, version = version + 1
+		  WHERE owner_id = ? AND id = ? AND version = ?`,
+		now, now, ownerID, id, expectedVersion); err != nil {
+		return profile.Entry{}, fmt.Errorf("postgres: delete entry: %w", err)
+	}
+	if err := t.recordVersion(ctx, id); err != nil {
+		return profile.Entry{}, err
+	}
+	return t.GetEntry(ctx, ownerID, id)
+}
+
+// liveAt returns the entry if it exists, is not deleted, and is at
+// expectedVersion. Callers hold the owner lock, so the state cannot change
+// between this check and their write.
+func (t *tx) liveAt(ctx context.Context, ownerID, id string, expectedVersion int) (profile.Entry, error) {
+	cur, err := t.GetEntry(ctx, ownerID, id)
+	if err != nil {
+		return profile.Entry{}, err
+	}
+	if cur.Deleted() {
+		return profile.Entry{}, store.ErrNotFound
+	}
+	if cur.Version != expectedVersion {
+		return profile.Entry{}, fmt.Errorf("%w: entry %s is at version %d, expected %d", store.ErrConflict, id, cur.Version, expectedVersion)
+	}
+	return cur, nil
+}
+
+// recordVersion copies the entry's current row into entry_versions.
+func (t *tx) recordVersion(ctx context.Context, id string) error {
+	_, err := t.q.ExecContext(ctx,
+		`INSERT INTO entry_versions (entry_id, version, owner_id, scope, category, key, value, schema, sensitivity, source, created_at, updated_at, deleted_at)
+		 SELECT id, version, owner_id, scope, category, key, value, schema, sensitivity, source, created_at, updated_at, deleted_at
+		   FROM entries WHERE id = ?`, id)
+	if err != nil {
+		return fmt.Errorf("postgres: record entry version: %w", err)
+	}
+	return nil
+}
+
+type scanner interface{ Scan(dest ...any) error }
+
+func scanEntry(r scanner) (profile.Entry, error) {
+	var (
+		e                profile.Entry
+		scope, cat, sens string
+		value            string
+		schema           sql.NullString
+		deleted          sql.NullTime
+	)
+	if err := r.Scan(&e.ID, &e.OwnerID, &scope, &cat, &e.Key, &value, &schema, &sens, &e.Source,
+		&e.Version, &e.CreatedAt, &e.UpdatedAt, &deleted); err != nil {
+		return profile.Entry{}, err
+	}
+	var err error
+	if e.Scope, err = profile.ParseScope(scope); err != nil {
+		return profile.Entry{}, fmt.Errorf("postgres: entry %s: %w", e.ID, err)
+	}
+	e.Category, e.Sensitivity = profile.Category(cat), profile.Sensitivity(sens)
+	if err := json.Unmarshal([]byte(value), &e.Value); err != nil {
+		return profile.Entry{}, fmt.Errorf("postgres: entry %s value: %w", e.ID, err)
+	}
+	if schema.Valid {
+		e.Schema = json.RawMessage(schema.String)
+	}
+	e.CreatedAt, e.UpdatedAt, e.DeletedAt = e.CreatedAt.UTC(), e.UpdatedAt.UTC(), fromNull(deleted)
+	return e, nil
+}
+
+// schemaArg stores a null schema as SQL NULL and a typed one as compact JSON.
+func schemaArg(raw json.RawMessage) any {
+	if contracts.IsNull(raw) {
+		return nil
+	}
+	var b bytes.Buffer
+	if err := json.Compact(&b, raw); err != nil {
+		return string(raw) // validated before; keep as is
+	}
+	return b.String()
+}
+
+func schemaOrNil(raw json.RawMessage) json.RawMessage {
+	if v := schemaArg(raw); v != nil {
+		return json.RawMessage(v.(string))
+	}
+	return nil
+}

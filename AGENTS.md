@@ -41,7 +41,7 @@ or the spec must be changed in the same commit.
 | `internal/resolve` | Key and grant decision, merge, ledger append in one transaction; `request_access` |
 | `internal/proposals` | Agent proposals: rules, approve with edit, stale and rebase, provenance |
 | `internal/consent` | The user's decisions: approve/revoke keys, grants, requests; agent summaries |
-| `internal/store`, `store/sqlite` | Repository interfaces, SQLite driver |
+| `internal/store`, `store/sqlite`, `store/postgres` | Repository interfaces, SQLite driver, Postgres driver (ADR-0016) |
 | `internal/store/storetest` | Conformance suite every store driver runs (ADR-0016) |
 | `internal/mcpserver` | MCP tool and resource |
 | `internal/api` | REST API, admin token, and the loopback/CSRF guard |
@@ -71,6 +71,8 @@ placeholder packages or tools that return "not implemented".
   `make web-check`. Never branch on `Response.statusText`.
 - Merge rules and boundary handling: table-driven tests, always.
 - Ledger changes: tests for chain integrity and tamper detection.
+- `make test-pg` runs the Postgres driver and the conformance suite
+  against a throwaway Postgres in podman; run it after any store change.
 - `make test-e2e` builds `stewardd` and drives it with real stdio and
   HTTP MCP clients (the M1, M2 and M3 done criteria); run it before calling
   a change done. It sets XDG_CONFIG_HOME so key files never touch the

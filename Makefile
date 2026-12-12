@@ -45,6 +45,11 @@ web:
 web-check:
 	cd web && npm run typecheck
 
+# Postgres store driver against a throwaway Postgres in podman (ADR-0016).
+.PHONY: test-pg
+test-pg:
+	./scripts/test-pg.sh -v
+
 # End-to-end: builds stewardd and drives it with real stdio MCP subprocesses.
 .PHONY: test-e2e
 test-e2e:
