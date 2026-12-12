@@ -60,6 +60,9 @@ func Run(t *testing.T, h Harness) {
 		{"AccessRequests", testAccessRequests},
 		{"ProposalLifecycle", testProposalLifecycle},
 		{"FindKeyByHashAcrossOwners", testFindKeyByHashAcrossOwners},
+		{"Users", testUsers},
+		{"Sessions", testSessions},
+		{"LoginStates", testLoginStates},
 	} {
 		t.Run(tc.name, func(t *testing.T) { tc.fn(t, h) })
 	}
@@ -768,5 +771,134 @@ func testFindKeyByHashAcrossOwners(t *testing.T, h Harness) {
 	})
 	if err != nil {
 		t.Error(err)
+	}
+}
+
+func testUsers(t *testing.T, h Harness) {
+	s := h.Open(t)
+	if _, err := s.GetUser(ctx, "user:a"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("missing user: %v", err)
+	}
+	u, err := s.UpsertUser(ctx, store.User{OwnerID: "user:a", Issuer: "https://idp", Subject: "a", Name: "Ada",
+		TeamID: "platform", Roles: []string{"team_admin:platform"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u.Disabled || u.TeamID != "platform" || len(u.Roles) != 1 || u.CreatedAt.IsZero() || !u.CreatedAt.Equal(u.LastLoginAt) {
+		t.Fatalf("created = %+v", u)
+	}
+	if _, err := s.SetUserDisabled(ctx, "user:a", true); err != nil {
+		t.Fatal(err)
+	}
+	// A later login updates name, team, roles and last login; it keeps
+	// created_at and the disabled flag.
+	again, err := s.UpsertUser(ctx, store.User{OwnerID: "user:a", Issuer: "https://idp", Subject: "a", Name: "Ada L."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.Name != "Ada L." || again.TeamID != "" || len(again.Roles) != 0 || again.Roles == nil ||
+		!again.Disabled || !again.CreatedAt.Equal(u.CreatedAt) || !again.LastLoginAt.After(u.LastLoginAt) {
+		t.Errorf("updated = %+v", again)
+	}
+	if _, err := s.UpsertUser(ctx, store.User{OwnerID: "user:b", Issuer: "https://idp", Subject: "b", Name: "Bo"}); err != nil {
+		t.Fatal(err)
+	}
+	list, err := s.ListUsers(ctx)
+	if err != nil || len(list) != 2 || list[0].OwnerID != "user:b" {
+		t.Errorf("list = %+v, %v", list, err)
+	}
+	if _, err := s.UpsertUser(ctx, store.User{OwnerID: "user:c", Issuer: "https://idp", Subject: "a", Name: "x"}); !errors.Is(err, store.ErrDuplicateKey) {
+		t.Errorf("same issuer and subject under another owner: %v", err)
+	}
+	if _, err := s.UpsertUser(ctx, store.User{OwnerID: "user:d", Issuer: "https://idp", Subject: "d"}); err == nil {
+		t.Error("user without a name accepted")
+	}
+	if _, err := s.SetUserDisabled(ctx, "user:nobody", true); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("disable missing user: %v", err)
+	}
+}
+
+func testSessions(t *testing.T, h Harness) {
+	s := h.Open(t)
+	clock := NewClock()
+	for _, o := range []string{"user:a", "user:b"} {
+		if _, err := s.UpsertUser(ctx, store.User{OwnerID: o, Issuer: "https://idp", Subject: o, Name: o}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t0 := clock.Now()
+	mk := func(c byte, owner string, created time.Time) store.Session {
+		sess := store.Session{IDHash: hexOf(c, 64), OwnerID: owner, CreatedAt: created, LastSeenAt: created}
+		if err := s.CreateSession(ctx, sess); err != nil {
+			t.Fatal(err)
+		}
+		return sess
+	}
+	a := mk('a', "user:a", t0)
+	mk('b', "user:b", t0)
+	mk('c', "user:a", t0.Add(time.Hour))
+	if err := s.CreateSession(ctx, store.Session{IDHash: hexOf('d', 64), OwnerID: "user:nobody", CreatedAt: t0, LastSeenAt: t0}); err == nil {
+		t.Error("session for an unknown user accepted")
+	}
+	got, err := s.GetSession(ctx, a.IDHash)
+	if err != nil || got.OwnerID != "user:a" || !got.CreatedAt.Equal(t0) {
+		t.Fatalf("get = %+v, %v", got, err)
+	}
+	if err := s.TouchSession(ctx, a.IDHash, t0.Add(30*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.GetSession(ctx, a.IDHash); !got.LastSeenAt.Equal(t0.Add(30 * time.Minute)) {
+		t.Errorf("touched = %+v", got)
+	}
+	if err := s.TouchSession(ctx, hexOf('e', 64), t0); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("touch missing: %v", err)
+	}
+	// Idle before t0+10m removes b (last seen t0); created before t0 removes nothing more.
+	if n, err := s.DeleteSessions(ctx, t0.Add(10*time.Minute), t0); err != nil || n != 1 {
+		t.Errorf("delete idle = %d, %v", n, err)
+	}
+	if _, err := s.GetSession(ctx, hexOf('b', 64)); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("idle session kept: %v", err)
+	}
+	// Disabling a user ends their sessions.
+	if _, err := s.SetUserDisabled(ctx, "user:a", true); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []byte{'a', 'c'} {
+		if _, err := s.GetSession(ctx, hexOf(c, 64)); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("session %c of a disabled user kept: %v", c, err)
+		}
+	}
+	mk('f', "user:b", t0)
+	if err := s.DeleteSession(ctx, hexOf('f', 64)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.GetSession(ctx, hexOf('f', 64)); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("deleted session kept: %v", err)
+	}
+}
+
+func testLoginStates(t *testing.T, h Harness) {
+	s := h.Open(t)
+	t0 := NewClock().Now()
+	st := store.LoginState{StateHash: hexOf('a', 64), Nonce: "n", Verifier: "v", CreatedAt: t0}
+	if err := s.PutLoginState(ctx, st); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutLoginState(ctx, store.LoginState{StateHash: hexOf('b', 64), Nonce: "n", Verifier: "v", CreatedAt: t0.Add(-time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutLoginState(ctx, st); !errors.Is(err, store.ErrDuplicateKey) {
+		t.Errorf("reused state: %v", err)
+	}
+	got, err := s.TakeLoginState(ctx, st.StateHash)
+	if err != nil || got.Nonce != "n" || got.Verifier != "v" || !got.CreatedAt.Equal(t0) {
+		t.Fatalf("take = %+v, %v", got, err)
+	}
+	if _, err := s.TakeLoginState(ctx, st.StateHash); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("state taken twice: %v", err)
+	}
+	if n, err := s.DeleteLoginStates(ctx, t0); err != nil || n != 1 {
+		t.Errorf("delete old = %d, %v", n, err)
 	}
 }

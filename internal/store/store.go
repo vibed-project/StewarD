@@ -90,6 +90,8 @@ type Tx interface {
 	AccessWriter
 	ProposalReader
 	ProposalWriter
+	UserReader
+	UserWriter
 }
 
 // Store is a StewarD repository. Its own methods each run in their own

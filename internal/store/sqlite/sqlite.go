@@ -199,7 +199,10 @@ func parseTime(s string) (time.Time, error) { return time.Parse(tsLayout, s) }
 // sqliteCoder is implemented by modernc.org/sqlite's *Error.
 type sqliteCoder interface{ Code() int }
 
-const sqliteConstraintUnique = 2067 // SQLITE_CONSTRAINT_UNIQUE
+const (
+	sqliteConstraintUnique     = 2067 // SQLITE_CONSTRAINT_UNIQUE
+	sqliteConstraintPrimaryKey = 1555 // SQLITE_CONSTRAINT_PRIMARYKEY
+)
 
 const sqliteBusy = 5 // SQLITE_BUSY; extended codes keep it in the low byte
 
@@ -210,5 +213,5 @@ func isBusy(err error) bool {
 
 func isUniqueViolation(err error) bool {
 	var c sqliteCoder
-	return errors.As(err, &c) && c.Code() == sqliteConstraintUnique
+	return errors.As(err, &c) && (c.Code() == sqliteConstraintUnique || c.Code() == sqliteConstraintPrimaryKey)
 }
