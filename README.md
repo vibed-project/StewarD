@@ -187,6 +187,9 @@ UI and REST API (`admin.token`) sits next to it; client keys are in
 - **Shared mode** serves one organization per deployment and one team
   per user, and its operator can read every profile (no encryption at
   rest). There is no published image yet: `make image` builds it.
+- **One user per hiveD agent.** A bound hiveD agent reads the profile
+  of the user who bound it on every Run. Several users per agent need
+  hiveD's `onBehalfOf` claim and come in M6.
 - **Not yet:** automatic approval rules. Exporting and importing your
   data (also from local to shared mode), forgetting single entries and
   (in shared mode) erasing an account work.

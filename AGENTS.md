@@ -56,7 +56,7 @@ or the spec must be changed in the same commit.
 
 ## Milestones
 
-M1, M2, M3 and M4 (shared service) are complete. M5 is in progress:
+M1, M2, M3, M4 (shared service) and M5 (your data) are complete. M5:
 export, import, forget and erase are decided in ADR-0017 and specified
 in [spec/export.md](spec/export.md). Export (`internal/export`,
 `stewardd export`, `POST /v1/export`), offline verification
@@ -67,8 +67,9 @@ migration 0007, Postgres only) and import (`internal/importer`,
 `stewardd import`, `POST /v1/import`; SQLite migration 0007, Postgres
 0008; spaces via `importer.ImportSpace`, `POST /v1/org/import`) are
 implemented. The mindD profile lane is specified in
-`spec/mindd-profile-lane.md` (mindD implements it; multi-user hiveD
-bindings wait for hiveD). M4 added, per ADR-0013..0016 and
+`spec/mindd-profile-lane.md` (mindD implements it). Next, M6: several
+users per hiveD agent (ADR-0015 amended), once hiveD agrees on the
+`onBehalfOf` claim. M4 added, per ADR-0013..0016 and
 [spec/shared-mode.md](spec/shared-mode.md): a Postgres driver behind
 `internal/store`, OIDC sign-in with server-side sessions, org and team
 entries edited by admins and read by members, keys issued per user,

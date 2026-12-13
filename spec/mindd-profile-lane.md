@@ -102,8 +102,8 @@ Until multi-user bindings exist, **mindD enables the lane only for an
 agent that acts for one user**, who binds it in StewarD. Multi-user
 bindings (one binding per user, chosen by the token's `onBehalfOf`
 claim; [ADR-0015](../docs/adr/ADR-0015-hived-run-tokens.md) is to be
-amended) wait for hiveD to agree on the claim's name and value: M5 if
-it does in time, otherwise M6. mindD's acceptance test, two users asking the same
+amended) wait for hiveD to agree on the claim's name and value, and
+are planned for M6. mindD's acceptance test, two users asking the same
 question and each getting only their own profile and ledger record,
 needs them.
 

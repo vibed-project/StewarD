@@ -1,9 +1,14 @@
 # Changelog
 
-## Unreleased — M5 (in progress: your data)
+## Unreleased — M5 (your data)
 
 Take your data with you, or remove it for good. ADR-0017, spec/export.md,
-docs/guides/export-your-data.md.
+docs/guides/export-your-data.md, docs/guides/move-to-shared.md.
+
+Moved to M6: several users per hiveD agent (one binding per user,
+chosen by the run token's `onBehalfOf` claim), which waits for hiveD to
+agree on the claim. Until then a hiveD agent, including a mindD-backed
+one, reads for the one user who bound it. The HCP mapping stays a stub.
 
 - **Gateway API in the Helm chart.** `gateway.enabled` renders an
   `HTTPRoute` (`gateway.networking.k8s.io/v1`) for `publicURL`'s host,
