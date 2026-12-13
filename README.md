@@ -130,7 +130,16 @@ An approved agent can suggest a new entry, a change or a deletion with
 changes until you decide in the **Suggestions** tab, which shows the
 entry as it is, as the agent saw it, and as suggested. You can approve,
 edit then approve, or reject. Approved entries get a new version marked
-"proposed by" the agent. Details: [spec/proposals.md](spec/proposals.md).
+"proposed by" the agent.
+
+For small things you can give an agent an **approval rule** (Agents
+tab or `stewardd rules add`): its new or changed `style`, `preference`,
+`context` or `expectation` entries are saved without asking you, by
+default only in its own scope and at most 10 a day. Boundaries,
+deletes and restricted entries always wait for you, and **Undo** puts
+an entry back. Guide:
+[docs/guides/approval-rules.md](docs/guides/approval-rules.md).
+Details: [spec/proposals.md](spec/proposals.md).
 
 ## The ledger
 
@@ -162,6 +171,7 @@ stewardd agents list [--json]
 stewardd agents approve AGENT          # asks you to type the fingerprint
 stewardd agents add AGENT              # key for an HTTP client, shown once
 stewardd agents revoke AGENT [--key FINGERPRINT]
+stewardd rules list [AGENT] | add AGENT --categories LIST | revoke AGENT
 stewardd ledger verify [--db PATH] [--head-seq N --head-hash HEX] [--json]
 stewardd version
 ```
@@ -198,9 +208,10 @@ UI and REST API (`admin.token`) sits next to it; client keys are in
 - **One user per hiveD agent.** A bound hiveD agent reads the profile
   of the user who bound it on every Run. Several users per agent need
   hiveD's `onBehalfOf` claim, which hiveD has not agreed on yet.
-- **Not yet:** automatic approval rules. Exporting and importing your
-  data (also from local to shared mode), forgetting single entries and
-  (in shared mode) erasing an account work.
+- **Approval rules trust the agent.** A rule saves an agent's small
+  suggestions without asking you; what the agent read can steer them.
+  Rules never cover boundaries, deletes or restricted entries, stay in
+  the agent's own scope by default, and every change can be undone.
 
 ## Development
 

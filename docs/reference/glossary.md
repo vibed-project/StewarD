@@ -11,6 +11,7 @@ title: Glossary
 | Access request | An agent's `request_access` call, waiting for you to allow or decline it. |
 | Admin token | Local mode's credential for the web UI and REST API, `stwa_...`, in `admin.token` next to the database. |
 | Agent id | The name you approve and grant, such as `claude-code`. Decides which `agent:<id>` entries apply. |
+| Approval rule | Your rule that saves an agent's small suggestions without asking you, within limits and a daily number. Each change can be undone. |
 | Binding | A user's link between a hiveD agent and an agent id in their StewarD. |
 | Boundary | A hard constraint agents must never break. Never overridden by a stronger scope. |
 | Category | `style`, `preference`, `expectation`, `boundary` or `context`. |
@@ -33,5 +34,6 @@ title: Glossary
 | Sensitivity | `public`, `normal` or `restricted`. |
 | Shadowed | Entries a stronger-scope entry with the same key replaced in a resolve. |
 | Shared mode | One StewarD for an organization, with Postgres and OIDC sign-in. |
+| Undo | Reverses a change an approval rule saved: the previous content as a new version, or the new entry deleted. |
 | Tightened | Weaker typed boundaries a stricter one replaced in a resolve. |
 | Workspace | A context you choose, such as a project, given with `--workspace` or `X-Steward-Workspace`. |
