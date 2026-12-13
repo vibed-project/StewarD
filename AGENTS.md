@@ -67,7 +67,11 @@ migrations SQLite 0008 and Postgres 0009, `stewardd rules`,
 `/v1/rules`) and applied when an agent proposes
 (`proposals.Service.Propose`, in the propose transaction; the write
 runs in a `store.Tx.Savepoint` so a failed write leaves the proposal
-pending). Undo and the UI are not implemented yet. M5:
+pending). Undo is `proposals.Service.Undo` and
+`POST /v1/proposals/{id}/undo`; the web UI edits rules on the Agents
+tab (`web/src/RuleEditor.tsx`) and offers Undo in Suggestions and on
+the entry. Left in M7: the guide and security model page, e2e, the
+0.2.0 release. M5:
 export, import, forget and erase are decided in ADR-0017 and specified
 in [spec/export.md](spec/export.md). Export (`internal/export`,
 `stewardd export`, `POST /v1/export`), offline verification

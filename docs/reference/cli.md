@@ -127,7 +127,9 @@ you, within limits you set: one agent, `create` and/or `update` (never
 delete), `style`, `preference`, `context` or `expectation` entries
 (never boundaries), entries that are not restricted, and at most a
 daily number. An agent has at most one rule; a new one replaces it.
-Acts on the local database only. In shared mode, use the REST API.
+Acts on the local database only. The web UI's **Agents** tab sets the
+same rules, also in shared mode, and **Suggestions** undoes a change
+a rule made.
 
 A suggestion the rule covers is approved the moment the agent makes
 it, and the agent is told so. Anything else, and anything beyond the

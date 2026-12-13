@@ -203,7 +203,7 @@ export interface EntryDraft {
   sensitivity: Sensitivity;
 }
 
-export type ProposalStatus = "pending" | "approved" | "rejected" | "superseded" | "stale";
+export type ProposalStatus = "pending" | "approved" | "rejected" | "superseded" | "stale" | "undone";
 
 export interface Proposal {
   id: string;
@@ -219,6 +219,45 @@ export interface Proposal {
   decided_at?: string;
   result_entry_id?: string;
   result_version?: number;
+  /** "user", or "rule:<rule id>" when an approval rule approved it; absent before M7. */
+  decided_by?: string;
+}
+
+/** Approved by an approval rule and not undone: the user can undo it. */
+export const undoable = (p: Proposal) => p.status === "approved" && !!p.decided_by?.startsWith("rule:");
+export const byRule = (p: Proposal) => !!p.decided_by?.startsWith("rule:");
+
+/** What an approval rule may cover (spec/proposals.md, Approval rules). */
+export const RULE_KINDS = ["create", "update"] as const;
+export const RULE_CATEGORIES: Category[] = ["style", "preference", "context", "expectation"];
+export const RULE_SCOPES = ["agent", "workspace:*", "user"] as const;
+export const RULE_DEFAULT_CAP = 10;
+export const RULE_MAX_CAP = 50;
+
+export interface RuleInput {
+  agent_id: string;
+  kinds: string[];
+  categories: Category[];
+  scopes: string[];
+  daily_cap?: number;
+  expires_at?: string | null;
+}
+
+export interface Rule {
+  id: string;
+  owner_id: string;
+  agent_id: string;
+  kinds: ("create" | "update")[];
+  categories: Category[];
+  scopes: string[];
+  daily_cap: number;
+  expires_at?: string | null;
+  created_at: string;
+  revoked_at?: string | null;
+  active: boolean;
+  /** Approvals by this rule in the last 24 hours, undone ones included. */
+  approved_24h: number;
+  last_used_at?: string | null;
 }
 
 export interface ProposalDetail {

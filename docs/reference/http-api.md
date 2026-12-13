@@ -145,10 +145,21 @@ Issuing a key:
 | `GET /v1/proposals/{id}` | One suggestion with `base` (as the agent saw it) and `current` |
 | `POST /v1/proposals/{id}/approve` | Approve; optional body `{"draft": {...}, "rebase": true}` |
 | `POST /v1/proposals/{id}/reject` | Reject |
+| `POST /v1/proposals/{id}/undo` | Undo a change an approval rule made: a new version with the content before it, or the created entry deleted; answers `{"proposal", "entry"}` |
 
 A decided suggestion has `decided_by`: `user`, or `rule:<id>` when an
 approval rule approved it. Suggestions decided before version 0.2 have
 none.
+
+Undo writes as you (`source` `user`) and marks the suggestion `undone`;
+it keeps `decided_by`, `decided_at` and the result, so it still counts
+toward the rule's daily cap. It is 409 `stale` if the entry changed
+after the rule saved it, and 409 `invalid_state` for a suggestion you
+approved yourself, one that is not approved, or one already undone:
+
+```json
+{"error":{"code":"invalid_state","message":"undo proposal: invalid state for this operation: proposal 01M9RN43HK4RR3Q6902DTME1HG is already undone"}}
+```
 
 See [Review suggestions](../guides/review-suggestions.md).
 

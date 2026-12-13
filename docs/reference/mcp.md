@@ -198,11 +198,11 @@ written entry and its version:
 
 ```json
 {
-  "proposal_id": "01M9RH68AN9SG9VV38SH44B201",
+  "proposal_id": "01M9RN34DH664B8K4NWKWJDVFE",
   "status": "approved",
-  "entry_id": "01M9RH68AN9SG9VV38SJM99W1S",
-  "version": 1,
-  "message": "Approved by the user's rule: entry 01M9RH68AN9SG9VV38SJM99W1S is now at version 1. Call resolve again to see the profile."
+  "entry_id": "01M9RH5NVM9NA4FXP5HGW95CZY",
+  "version": 4,
+  "message": "Approved by the user's rule: entry 01M9RH5NVM9NA4FXP5HGW95CZY is now at version 4. The user can still undo it; call resolve again to see the profile."
 }
 ```
 

@@ -81,7 +81,9 @@ names one agent and covers only new or changed `style`, `preference`,
 scopes you choose, up to a daily number. A suggestion it covers is
 written at once, still with source `agent_proposal:<agent>`, and the
 agent is told it was approved. Boundaries, deletes, restricted entries
-and anything beyond the daily number wait for you.
+and anything beyond the daily number wait for you. You set rules on
+the **Agents** tab, and you can undo each change a rule made
+([Review suggestions](../guides/review-suggestions.md#undo-a-change-a-rule-made)).
 
 ## Outcome checks
 

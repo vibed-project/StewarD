@@ -380,6 +380,67 @@ func (s *Service) Reject(ctx context.Context, id string) (store.Proposal, error)
 	return p, err
 }
 
+// Undo reverses the change an approval rule made (spec/proposals.md,
+// Undo): an update gets a new version with the content before it, a
+// created entry is deleted, both as the user's own write. The proposal
+// becomes undone and keeps decided_by, decided_at and the result entry.
+// Only rule approvals can be undone (ErrInvalidState otherwise), and only
+// while the entry is still as the rule wrote it (ErrStale otherwise).
+func (s *Service) Undo(ctx context.Context, id string) (store.Proposal, profile.Entry, error) {
+	var (
+		p       store.Proposal
+		written profile.Entry
+	)
+	err := s.store.InTx(ctx, func(tx store.Tx) error {
+		var err error
+		if p, err = tx.GetProposal(ctx, s.ownerID, id); err != nil {
+			return err
+		}
+		switch {
+		case p.Status == store.ProposalUndone:
+			return fmt.Errorf("%w: proposal %s is already undone", store.ErrInvalidState, id)
+		case p.Status != store.ProposalApproved:
+			return fmt.Errorf("%w: proposal %s is %s; only approved ones can be undone", store.ErrInvalidState, id, p.Status)
+		case !strings.HasPrefix(p.DecidedBy, "rule:"):
+			return fmt.Errorf("%w: you approved proposal %s yourself; edit the entry instead", store.ErrInvalidState, id)
+		}
+		cur, err := tx.GetEntry(ctx, s.ownerID, p.ResultEntryID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		if err != nil || cur.Deleted() || cur.Version != p.ResultVersion {
+			return undoStale{}
+		}
+		if p.Kind == store.ProposeCreate {
+			written, err = tx.DeleteEntry(ctx, s.ownerID, cur.ID, cur.Version)
+		} else {
+			var prev profile.Entry
+			if prev, err = tx.GetEntryVersion(ctx, s.ownerID, cur.ID, cur.Version-1); err != nil {
+				return err
+			}
+			prev.Source = profile.SourceUser
+			written, err = tx.UpdateEntry(ctx, s.ownerID, cur.ID, cur.Version, prev)
+		}
+		if err != nil {
+			return err
+		}
+		p, err = tx.SetProposalStatus(ctx, s.ownerID, id, store.ProposalUndone, "", "", 0, store.ProposalApproved)
+		return err
+	})
+	if err != nil {
+		return store.Proposal{}, profile.Entry{}, fmt.Errorf("undo proposal: %w", err)
+	}
+	return p, written, nil
+}
+
+// undoStale is ErrStale with a message that fits undo.
+type undoStale struct{}
+
+func (undoStale) Error() string {
+	return "the entry changed after the rule saved it, so nothing was undone"
+}
+func (undoStale) Is(target error) bool { return target == ErrStale }
+
 // Detail is a proposal with the target as the agent saw it (Base) and as
 // it is now (Current), for the diff (spec/proposals.md).
 type Detail struct {
