@@ -1,19 +1,15 @@
 ---
-sidebar_position: 6
-title: Security model
+sidebar_position: 1
+title: Security and threat model
 ---
 
-# Security model
+# Security and threat model
 
 What StewarD protects, and what it does not: first in local mode, then
-in [shared mode](#shared-mode).
+in [shared mode](#shared-mode). To report a vulnerability, see
+[SECURITY.md](https://github.com/vibed-project/StewarD/blob/main/SECURITY.md).
 
 ## Local mode
-
-The decisions behind it are
-[ADR-0006](adr/ADR-0006-local-client-keys.md) (client keys),
-[ADR-0007](adr/ADR-0007-grants-and-consent.md) (grants and consent) and
-[ADR-0008](adr/ADR-0008-local-admin-token.md) (admin token).
 
 ### What it protects
 
@@ -26,7 +22,7 @@ The decisions behind it are
 | An agent approves itself over the REST API | Every `/v1` call needs the admin token |
 | An agent approves itself with the CLI | `agents approve` and `agents add` refuse without a terminal and need the fingerprint or agent id typed |
 | A web page in your browser calls StewarD | Loopback-only Host check (DNS rebinding) and cross-origin protection on the API, MCP and UI |
-| Someone edits or removes ledger records | The hash chain detects it; keep the head hash elsewhere to detect removal of the newest records ([ledger.md](ledger.md)) |
+| Someone edits or removes ledger records | The hash chain detects it; keep the head hash elsewhere to detect removal of the newest records ([Verify the ledger](../guides/verify-ledger.md)) |
 | An agent rewrites your profile | Agents can only suggest changes; nothing is written until you approve, and approved entries are marked with the proposing agent |
 | An agent learns about entries it may not read through proposals or checks | Both only accept entries the agent's grant covers; refusals look the same as for entries that do not exist |
 | Agent results end up in the ledger | `check_outcome` records only the outcome and error count, never the result |
@@ -45,7 +41,7 @@ So the protections above stop accidental, careless or overly helpful
 agents, not malicious code running as you. For real separation, run
 agents as a different OS user, in a sandbox without access to your
 StewarD files, or connect them to a shared StewarD
-([shared mode](shared-mode.md)), where people sign in through OIDC and
+([shared mode](../guides/shared-mode.md)), where people sign in through OIDC and
 agents use keys issued per user or hiveD run tokens.
 
 Two practical consequences:
@@ -71,11 +67,7 @@ Local mode makes no outbound network calls and sends no telemetry.
 
 In shared mode StewarD runs as a service, and agents run elsewhere, as
 other people or other machines. People sign in through your OIDC
-provider; agents present a key a user issued, or a hiveD run token. The
-decisions behind it are
-[ADR-0013](adr/ADR-0013-shared-mode-tenancy-and-owners.md) (owners),
-[ADR-0014](adr/ADR-0014-shared-mode-identity-and-sessions.md) (identity
-and sessions) and [ADR-0015](adr/ADR-0015-hived-run-tokens.md) (hiveD).
+provider; agents present a key a user issued, or a hiveD run token.
 
 ### What it protects
 
