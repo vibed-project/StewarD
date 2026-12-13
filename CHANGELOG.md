@@ -7,6 +7,16 @@ web UI may change in a minor version.
 
 ## Unreleased
 
+- **Signed releases.** A release tag must be signed by a key in
+  `.github/release-signers.asc` (`scripts/release-check.sh` verifies it
+  against only those keys), and the release workflow signs `SHA256SUMS`
+  and the SBOM with cosign keyless, next to the image it already
+  signed. The bundles (`*.sigstore.json`) are on the release; the
+  release notes and docs/install.md show how to verify them. Commits
+  are GPG-signed from now on.
+- **M6 is done** with 0.1.0. Several users per hiveD agent moved out
+  again: it still waits for hiveD's `onBehalfOf` claim.
+
 ## 0.1.0 — 2026-12-13
 
 The first release. StewarD keeps one profile per user (how agents

@@ -197,7 +197,7 @@ UI and REST API (`admin.token`) sits next to it; client keys are in
   rest). The image is `ghcr.io/vibed-project/stewardd`.
 - **One user per hiveD agent.** A bound hiveD agent reads the profile
   of the user who bound it on every Run. Several users per agent need
-  hiveD's `onBehalfOf` claim and come in M6.
+  hiveD's `onBehalfOf` claim, which hiveD has not agreed on yet.
 - **Not yet:** automatic approval rules. Exporting and importing your
   data (also from local to shared mode), forgetting single entries and
   (in shared mode) erasing an account work.

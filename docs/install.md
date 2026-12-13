@@ -36,6 +36,23 @@ stewardd_0.1.0_linux_amd64.tar.gz: OK
 stewardd v0.1.0 (commit …, built …)
 ```
 
+From 0.1.1 on, `SHA256SUMS` is also signed by the repository's release
+workflow, so you can check that the checksums themselves are genuine
+with [cosign](https://docs.sigstore.dev/) before trusting them:
+
+```sh
+curl -fLO "${BASE}/SHA256SUMS.sigstore.json"
+cosign verify-blob SHA256SUMS --bundle SHA256SUMS.sigstore.json \
+  --certificate-identity-regexp '^https://github.com/vibed-project/StewarD/.github/workflows/release.yml@refs/tags/v' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+Release tags are signed with a maintainer's GPG key; the keys are in
+[`.github/release-signers.asc`](https://github.com/vibed-project/StewarD/blob/main/.github/release-signers.asc).
+In a clone, after importing them, `git verify-tag v<version>` checks a
+tag. 0.1.0 predates this: its image is signed, its tag and checksums
+are not.
+
 If you download the archive with a browser on macOS, Gatekeeper blocks
 the unsigned binary; allow it with
 `xattr -d com.apple.quarantine ~/.local/bin/stewardd`.
