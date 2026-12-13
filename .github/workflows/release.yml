@@ -1,0 +1,149 @@
+# Release (ADR-0018). A pushed tag vMAJOR.MINOR.PATCH builds and publishes:
+# the stewardd archives with SHA256SUMS and an SBOM on the GitHub release,
+# and the image on ghcr.io/vibed-project/stewardd, signed with cosign
+# keyless. A maintainer pushes the tag; nothing publishes on merge.
+#
+# Pull requests that change the release files, and manual runs, build
+# everything and publish nothing.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - Containerfile
+      - Makefile
+      - scripts/release-check.sh
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  IMAGE_REPO: ghcr.io/vibed-project/stewardd
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: write   # the GitHub release
+      packages: write   # the image on ghcr.io
+      id-token: write   # cosign keyless signing
+    env:
+      PUBLISH: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: version
+        id: v
+        run: |
+          if [ "${PUBLISH}" = true ]; then
+            scripts/release-check.sh "${GITHUB_REF_NAME}" notes.md
+            tag="${GITHUB_REF_NAME}"
+          else
+            tag="v0.0.0-dryrun.$(git rev-parse --short HEAD)"
+          fi
+          {
+            echo "tag=${tag}"
+            echo "version=${tag#v}"
+            echo "build_date=$(git log -1 --format=%cI)"
+          } >> "${GITHUB_OUTPUT}"
+
+      - uses: actions/cache@v6
+        with:
+          path: |
+            .gomodcache
+            .gocache
+          key: go-release-${{ hashFiles('go.sum') }}
+          restore-keys: go-
+
+      - name: archives
+        run: make dist VERSION="${{ steps.v.outputs.tag }}" BUILD_DATE="${{ steps.v.outputs.build_date }}"
+
+      - name: image (linux/amd64, linux/arm64)
+        run: make image-release VERSION="${{ steps.v.outputs.tag }}" BUILD_DATE="${{ steps.v.outputs.build_date }}" IMAGE="localhost/stewardd:${{ steps.v.outputs.version }}"
+
+      - name: smoke test
+        run: |
+          set -x
+          mkdir -p smoke
+          tar -xzf "dist/stewardd_${{ steps.v.outputs.version }}_linux_amd64.tar.gz" -C smoke
+          "smoke/stewardd_${{ steps.v.outputs.version }}_linux_amd64/stewardd" version | grep -F "stewardd ${{ steps.v.outputs.tag }} "
+          podman run --rm --platform linux/amd64 "localhost/stewardd:${{ steps.v.outputs.version }}" version | grep -F "stewardd ${{ steps.v.outputs.tag }} "
+          (cd dist && sha256sum -c SHA256SUMS)
+
+      - name: SBOM
+        uses: anchore/sbom-action@v0.24.4
+        with:
+          path: .
+          format: spdx-json
+          output-file: dist/stewardd_${{ steps.v.outputs.version }}.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+
+      - name: keep the build
+        if: env.PUBLISH != 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/
+          retention-days: 7
+
+      # ---- publish: tag pushes only
+
+      - name: push the image
+        if: env.PUBLISH == 'true'
+        id: push
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p ~/.docker
+          echo "${GH_TOKEN}" | podman login ghcr.io -u "${{ github.actor }}" --password-stdin --authfile ~/.docker/config.json
+          v="${{ steps.v.outputs.version }}"
+          podman manifest push --all --authfile ~/.docker/config.json --digestfile digest \
+            "localhost/stewardd:${v}" "docker://${IMAGE_REPO}:${v}"
+          podman manifest push --all --authfile ~/.docker/config.json \
+            "localhost/stewardd:${v}" "docker://${IMAGE_REPO}:${v%.*}"
+          echo "digest=$(cat digest)" >> "${GITHUB_OUTPUT}"
+
+      - uses: sigstore/cosign-installer@v4.1.4
+        if: env.PUBLISH == 'true'
+
+      - name: sign the image and attach the SBOM
+        if: env.PUBLISH == 'true'
+        run: |
+          ref="${IMAGE_REPO}@${{ steps.push.outputs.digest }}"
+          cosign sign --yes "${ref}"
+          cosign attest --yes --type spdxjson \
+            --predicate "dist/stewardd_${{ steps.v.outputs.version }}.spdx.json" "${ref}"
+
+      - name: GitHub release
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            cat notes.md
+            echo
+            echo "## Image"
+            echo
+            echo '```'
+            echo "${IMAGE_REPO}:${{ steps.v.outputs.version }}"
+            echo "${IMAGE_REPO}@${{ steps.push.outputs.digest }}"
+            echo '```'
+            echo
+            echo "Verify the signature:"
+            echo
+            echo '```sh'
+            echo "cosign verify ${IMAGE_REPO}:${{ steps.v.outputs.version }} \\"
+            echo "  --certificate-identity-regexp '^https://github.com/vibed-project/StewarD/.github/workflows/release.yml@refs/tags/v' \\"
+            echo "  --certificate-oidc-issuer https://token.actions.githubusercontent.com"
+            echo '```'
+          } > release-notes.md
+          gh release create "${GITHUB_REF_NAME}" dist/*.tar.gz dist/SHA256SUMS dist/*.spdx.json \
+            --verify-tag --title "StewarD ${{ steps.v.outputs.version }}" --notes-file release-notes.md

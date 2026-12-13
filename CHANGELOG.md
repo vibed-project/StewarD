@@ -23,6 +23,11 @@ Releases and what they keep: ADR-0018, docs/operations/data.md.
   format, the ledger hash rule, the MCP tools, and databases of earlier
   versions. May change in a minor release: the REST API, `steward.yaml`,
   Helm values, CLI text and the web UI.
+- **Release workflow.** A tag `vX.Y.Z` builds `stewardd` for linux and
+  darwin (amd64, arm64) as reproducible archives with SHA256SUMS and an
+  SBOM, and the image for linux/amd64 and linux/arm64, signed with
+  cosign keyless; `make dist` and `make image-release` build the same
+  locally. The Containerfile cross-compiles instead of emulating.
 
 ## Unreleased — M5 (your data)
 
