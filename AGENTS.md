@@ -1,9 +1,9 @@
 # Working on StewarD
 
 Read [README.md](README.md), then [docs/adr/](docs/adr/) and [spec/](spec/).
-User-facing docs: [docs/connecting-clients.md](docs/connecting-clients.md),
-[docs/ledger.md](docs/ledger.md),
-[docs/security-model.md](docs/security-model.md).
+User-facing docs live in [docs/](docs/) (start at
+[docs/intro.md](docs/intro.md)); they are mirrored into the vibed.run
+website.
 ADRs and spec are normative: if code and spec disagree, the code is wrong
 or the spec must be changed in the same commit.
 
@@ -66,6 +66,17 @@ Out of scope in M4: several orgs per deployment, several teams per
 user, SPIFFE, export/import/delete, family adapters, encryption at
 rest, automatic approval rules, HCP mapping beyond a stub. Do not add
 placeholder packages or tools that return "not implemented".
+
+## Documentation
+
+Every PR that adds or changes user-visible behaviour (a `feat`, or a
+`fix` that changes how something is used, configured, deployed or what
+it outputs) updates the website docs in `docs/` in the same PR. If no
+docs change is needed, say why in the PR description. Pages in `docs/`
+keep Docusaurus front matter (`title`, `sidebar_position`), link to each
+other and to `docs/adr/` with relative paths, and link to `spec/` and
+other files outside `docs/` with full GitHub URLs. Document only what
+`main` does; mark unfinished milestones as preview.
 
 ## Rules
 
