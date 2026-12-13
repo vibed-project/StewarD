@@ -2,7 +2,9 @@
 
 Normative source: [ADR-0004](../docs/adr/ADR-0004-ledger-hash-chain.md);
 M2 fields: [ADR-0006](../docs/adr/ADR-0006-local-client-keys.md),
-[ADR-0007](../docs/adr/ADR-0007-grants-and-consent.md), [access.md](access.md).
+[ADR-0007](../docs/adr/ADR-0007-grants-and-consent.md), [access.md](access.md);
+check records: [ADR-0012](../docs/adr/ADR-0012-outcome-checks-in-the-ledger.md);
+owner events (M5, not implemented yet): [ADR-0017](../docs/adr/ADR-0017-data-portability.md).
 
 ## AccessEvent
 
@@ -12,13 +14,14 @@ M2 fields: [ADR-0006](../docs/adr/ADR-0006-local-client-keys.md),
 | owner_id | string | One chain per owner |
 | seq | integer ≥ 1 | Position in the owner's chain |
 | ts | string, RFC 3339, UTC, millisecond precision | |
-| agent_id | string | From the client key (M2); self-reported in M1 records and for `denied` reads without a valid key |
+| agent_id | string | From the client key (M2); self-reported in M1 records and for `denied` reads without a valid key; `@owner` on owner events |
 | identity_verified | boolean | `true` only when the read used an approved client key; always `false` in M1 records |
 | decision | `delivered` \| `pending` \| `denied` | Since M2 (access.md). **Omitted** in M1 records, which are all deliveries |
 | key_id | string | Since M2: the client key used, when the key is known. **Omitted** when there was none |
-| kind | `check` | Since M3 (ADR-0012). **Omitted** on reads; absent means a read |
+| kind | `check` \| `export` \| `forget` \| `import` | `check` since M3 (ADR-0012), the others are owner events (M5). **Omitted** on reads; absent means a read |
 | outcome | `pass` \| `fail` | Checks only |
 | error_count | integer ≥ 0 | Checks only |
+| import_head | `{owner_id, seq, hash}` | `import` events only, when the imported chain was not empty: its owner and head |
 | client | string | MCP client name from `initialize`, or `rest` |
 | session_id | string | MCP session id; for stdio, one id generated per process |
 | workspace_id | string | Empty when none |
@@ -46,6 +49,19 @@ hash = lower_hex( SHA-256( raw_bytes(prev_hash) || JCS(event_without_hash) ) )
   requires (for example U+2028, `<`, `&` stay literal), which plain
   `encoding/json` does not do; the implementation uses
   `github.com/gowebpki/jcs`.
+- **Owner events** (ADR-0017) record what the owner did, not what an
+  agent read. Owner events:
+  - have `agent_id: "@owner"`, which no agent id can be;
+  - set `identity_verified: false`, `grant_id: null`, `session_id` and
+    `workspace_id` to `""`, `client` to `rest` (API and web UI) or
+    `cli` (the CLI on the database), and `purpose` to the kind;
+  - leave out `decision`, `key_id`, `outcome` and `error_count`.
+
+  | kind | entries | Other |
+  |---|---|---|
+  | `export` | `[]` | Appended before the export reads the data |
+  | `forget` | the forgotten entry's last `{id, version}` | |
+  | `import` | `[]` | `import_head`, unless the imported chain was empty |
 - Worked example: `internal/ledger/ledger_test.go`
   (`TestHashMatchesSpecIndependently`) writes the canonical bytes out by
   hand and hashes them without the ledger package.

@@ -842,9 +842,17 @@ components:
         identity_verified: { type: boolean }
         decision: { enum: [delivered, pending, denied] }
         key_id: { type: string }
-        kind: { enum: [check], description: "Absent on reads (ADR-0012)" }
+        kind: { enum: [check, export, forget, import], description: "Absent on reads. check: ADR-0012; export, forget, import: owner events (ADR-0017, M5, not implemented yet)" }
         outcome: { enum: [pass, fail], description: Checks only }
         error_count: { type: integer, description: Checks only }
+        import_head:
+          type: object
+          description: import events only (ADR-0017)
+          required: [owner_id, seq, hash]
+          properties:
+            owner_id: { type: string }
+            seq: { type: integer, minimum: 1 }
+            hash: { type: string }
         client: { type: string }
         session_id: { type: string }
         workspace_id: { type: string }

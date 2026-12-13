@@ -1,0 +1,132 @@
+# Export, import, forget and erase
+
+Normative source: [ADR-0017](../docs/adr/ADR-0017-data-portability.md).
+JSON Schema: [export.schema.json](export.schema.json). Status: M5
+(specified; not implemented yet).
+
+## Export document
+
+One JSON object, UTF-8, served as `application/json`.
+
+| Field | Type | Notes |
+|---|---|---|
+| format | `steward-export/1` | A reader refuses any other value |
+| exported_at | RFC 3339, UTC, millisecond precision | |
+| server_version | string | `stewardd` version that wrote it |
+| mode | `local` \| `shared` | |
+| space | `user` \| `org` \| `team` | What was exported (see below) |
+| owner_id | string | `local`, `user:<hash>`, `org` or `team:<id>` |
+| entry_versions | array of `ProfileEntry` ([profile.schema.json](profile.schema.json)) | Every stored version of every entry of the owner, deleted entries included, ordered by `id`, then `version`. The current state of an entry is its highest version |
+| grants | array of Grant ([access.md](access.md)) | `space = user` only. Revoked and expired grants included |
+| keys | array of ClientKey record ([access.md](access.md)) | `space = user` only. Never `key_hash`; the fingerprint is kept |
+| access_requests | array of access request ([access.md](access.md)) | `space = user` only |
+| proposals | array of Proposal record ([proposals.md](proposals.md)) | `space = user` only. Drafts of forgotten entries are absent |
+| ledger | Chain | `space = user` only. The owner's own chain |
+| imported_ledgers | array of Chain | `space = user` only. Chains brought in by earlier imports, oldest first |
+
+A `space = org` or `team` export holds only `entry_versions` (and the
+header fields): spaces have no keys, grants or ledger (ADR-0013).
+
+### Chain
+
+| Field | Type | Notes |
+|---|---|---|
+| owner_id | string | The owner the events were written for |
+| imported_at | RFC 3339 | Imported chains only |
+| events | array of AccessEvent ([ledger.md](ledger.md)) | Ascending `seq`, from 1, with `prev_hash` and `hash` |
+| head | `{seq, hash}` or null | The last event; null for an empty chain |
+
+## Who exports
+
+| Caller | Exports | Ledger event |
+|---|---|---|
+| A local user (CLI on the database, or the admin token) | `local`, `space = user` | `export` |
+| A signed-in shared user | their own owner, `space = user` | `export` |
+| An org admin | `org`, `space = org` | none |
+| A team admin | their team, `space = team` | none |
+
+The `export` event is appended before the data is read, so the file's
+`ledger.head` is that event. Nobody exports another user's owner
+through StewarD.
+
+## Offline verification
+
+`stewardd ledger verify --file <export>` needs no server and no
+database. For each Chain in `ledger` and `imported_ledgers` it:
+
+1. verifies the events as in [ledger.md](ledger.md) (Verification),
+   with every event's `owner_id` equal to the Chain's;
+2. checks that `head` equals the last event (or is null when there are
+   none);
+3. for each `import` event in a chain, checks that its `import_head`
+   equals the head of exactly one chain in `imported_ledgers`.
+
+It reports the first failure with the chain's owner and `seq`. A
+recorded head (`--head-seq`, `--head-hash`) is checked against
+`ledger`, as for a live chain. Without one, removed newest events are
+not detectable, as ADR-0004 says.
+
+## Import
+
+Into a signed-in shared user, or into `local`, with `space = user`
+files:
+
+1. The target owner has no entries (live or deleted) and no imported
+   chain. Otherwise: 409 `conflict`, nothing written.
+2. `format` is known and every chain verifies (Offline verification).
+   Otherwise: 400 `invalid`.
+3. Every entry version passes the validation of entry create (scope,
+   category, key, value, schema, sensitivity). Versions of one id are
+   contiguous from 1 and agree on `id` and `scope`.
+4. `org` and `team` scope versions are skipped and listed in the
+   result. All other versions are stored under the target owner with
+   their `id`, `version` and timestamps unchanged. An `id` that exists
+   under any owner refuses the whole import (409 `conflict`).
+5. `ledger` and every chain in `imported_ledgers` are stored verbatim,
+   read-only, as imported chains of the target, with `imported_at` set
+   to now.
+6. An `import` event is appended to the target's chain. Its
+   `import_head` is `{owner_id, seq, hash}` of the file's `ledger` (it
+   is left out when that chain is empty).
+
+Steps 1–6 are one transaction. Keys, grants, access requests and
+proposals in the file are not imported.
+
+Into a space (org admin into `org`, team admin into their team), any
+`space`:
+
+- Only versions with the matching scope (`org`, or `team`) are taken.
+  Their owner becomes the space. A `restricted` one refuses the whole
+  import (400 `invalid`).
+- The space has no entries yet (409 `conflict` otherwise).
+- No chain is stored and no event is appended.
+
+## Forget (hard delete of one entry)
+
+For an entry of the caller's owner (or of a space they administer):
+
+- The entry and all its versions are removed.
+- Every proposal whose `target_entry_id` or `result_entry_id` is the
+  entry loses its draft. A `pending` one becomes `stale`.
+- For a user's owner, a `forget` event is appended, naming the entry's
+  last `{id, version}`.
+- The ledger is unchanged. Its references to the entry no longer
+  resolve, and UIs show them as forgotten.
+- SQLite runs with `PRAGMA secure_delete = ON` and runs
+  `wal_checkpoint(TRUNCATE)` after the delete.
+
+## Erase (shared mode only)
+
+- `POST /v1/me/erase` removes the caller's own owner. It requires the
+  request body `{"confirm": "<the user's owner id>"}`. The users row is
+  removed too: signing in again starts an empty account.
+- `POST /v1/users/{owner_id}/erase` (org admin) removes a user who is
+  disabled (409 `conflict` otherwise). The users row stays, disabled
+  and with an empty name.
+- Both remove, in one transaction, every row with that `owner_id`:
+  entries, entry versions, keys and hiveD bindings, grants, access
+  requests, proposals, sessions, the ledger and imported chains.
+- An `erasures` row records `owner_id`, `erased_at` and `erased_by`
+  (an owner id). It holds no content.
+- Ledger and grant rows are deleted only by the Postgres function
+  `steward_erase_owner(owner_id)`. The triggers reject any other delete.

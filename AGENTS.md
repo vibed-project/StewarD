@@ -56,8 +56,10 @@ or the spec must be changed in the same commit.
 
 ## Milestones
 
-M1, M2, M3 and M4 (shared service) are complete. M5 (export, import and
-delete, the mindD adapter) is not planned in detail yet. M4 added, per ADR-0013..0016 and
+M1, M2, M3 and M4 (shared service) are complete. M5 is in progress:
+export, import, forget and erase are decided in ADR-0017 and specified
+in [spec/export.md](spec/export.md), not implemented yet; the mindD
+profile lane follows. M4 added, per ADR-0013..0016 and
 [spec/shared-mode.md](spec/shared-mode.md): a Postgres driver behind
 `internal/store`, OIDC sign-in with server-side sessions, org and team
 entries edited by admins and read by members, keys issued per user,

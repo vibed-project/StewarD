@@ -1,0 +1,143 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/vibed-project/StewarD/spec/export.schema.json",
+  "title": "StewardExport",
+  "description": "A StewarD export (format steward-export/1). See export.md and ADR-0017. Grants, keys, access requests and proposals follow access.md and proposals.md; their shapes are the REST shapes in openapi.yaml, without derived fields.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "exported_at", "server_version", "mode", "space", "owner_id", "entry_versions"],
+  "properties": {
+    "format": { "const": "steward-export/1" },
+    "exported_at": { "type": "string", "format": "date-time" },
+    "server_version": { "type": "string" },
+    "mode": { "enum": ["local", "shared"] },
+    "space": { "enum": ["user", "org", "team"] },
+    "owner_id": { "type": "string", "minLength": 1 },
+    "entry_versions": {
+      "type": "array",
+      "description": "Every stored version of every entry, deleted entries included, ordered by id, then version.",
+      "items": { "$ref": "profile.schema.json" }
+    },
+    "grants": { "type": "array", "items": { "$ref": "#/$defs/record" } },
+    "keys": {
+      "type": "array",
+      "items": {
+        "allOf": [
+          { "$ref": "#/$defs/record" },
+          { "not": { "required": ["key_hash"] } }
+        ]
+      }
+    },
+    "access_requests": { "type": "array", "items": { "$ref": "#/$defs/record" } },
+    "proposals": { "type": "array", "items": { "$ref": "#/$defs/record" } },
+    "ledger": { "$ref": "#/$defs/chain" },
+    "imported_ledgers": {
+      "type": "array",
+      "items": {
+        "allOf": [
+          { "$ref": "#/$defs/chain" },
+          { "required": ["imported_at"] }
+        ]
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "space": { "const": "user" } } },
+      "then": { "required": ["grants", "keys", "access_requests", "proposals", "ledger", "imported_ledgers"] },
+      "else": {
+        "not": {
+          "anyOf": [
+            { "required": ["grants"] },
+            { "required": ["keys"] },
+            { "required": ["access_requests"] },
+            { "required": ["proposals"] },
+            { "required": ["ledger"] },
+            { "required": ["imported_ledgers"] }
+          ]
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "record": {
+      "type": "object",
+      "required": ["id", "owner_id"],
+      "properties": {
+        "id": { "type": "string" },
+        "owner_id": { "type": "string" }
+      }
+    },
+    "hash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "chain": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["owner_id", "events", "head"],
+      "properties": {
+        "owner_id": { "type": "string", "minLength": 1 },
+        "imported_at": { "type": "string", "format": "date-time" },
+        "events": { "type": "array", "items": { "$ref": "#/$defs/event" } },
+        "head": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["seq", "hash"],
+              "properties": {
+                "seq": { "type": "integer", "minimum": 1 },
+                "hash": { "$ref": "#/$defs/hash" }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "ref": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "version"],
+      "properties": {
+        "id": { "type": "string" },
+        "version": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "event": {
+      "description": "AccessEvent, see ledger.md. The hash covers every field present except hash.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "owner_id", "seq", "ts", "agent_id", "identity_verified", "client", "session_id", "workspace_id", "purpose", "entries", "grant_id", "prev_hash", "hash"],
+      "properties": {
+        "id": { "type": "string" },
+        "owner_id": { "type": "string" },
+        "seq": { "type": "integer", "minimum": 1 },
+        "ts": { "type": "string", "format": "date-time" },
+        "agent_id": { "type": "string" },
+        "identity_verified": { "type": "boolean" },
+        "decision": { "enum": ["delivered", "pending", "denied"] },
+        "key_id": { "type": "string" },
+        "kind": { "enum": ["check", "export", "forget", "import"] },
+        "outcome": { "enum": ["pass", "fail"] },
+        "error_count": { "type": "integer", "minimum": 0 },
+        "import_head": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["owner_id", "seq", "hash"],
+          "properties": {
+            "owner_id": { "type": "string" },
+            "seq": { "type": "integer", "minimum": 1 },
+            "hash": { "$ref": "#/$defs/hash" }
+          }
+        },
+        "client": { "type": "string" },
+        "session_id": { "type": "string" },
+        "workspace_id": { "type": "string" },
+        "purpose": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "entries": { "type": "array", "items": { "$ref": "#/$defs/ref" } },
+        "grant_id": { "type": ["string", "null"] },
+        "prev_hash": { "$ref": "#/$defs/hash" },
+        "hash": { "$ref": "#/$defs/hash" }
+      }
+    }
+  }
+}
