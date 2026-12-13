@@ -2,7 +2,7 @@
 
 Normative source: [ADR-0011](../docs/adr/ADR-0011-proposals.md);
 approval rules and undo: [ADR-0019](../docs/adr/ADR-0019-approval-rules.md).
-Status: M3; rules M7 (specified).
+Status: M3; rules M7 (applied; undo specified).
 
 ## Proposal record
 

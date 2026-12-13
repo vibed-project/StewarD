@@ -154,6 +154,31 @@ func (s *Store) inTx(ctx context.Context, fn func(*tx) error) error {
 // reader runs reads outside a write transaction.
 func (s *Store) reader() *tx { return &tx{q: s.db, now: s.now} }
 
+// Savepoint on the Store is a transaction of its own.
+func (s *Store) Savepoint(ctx context.Context, fn func(store.Tx) error) error { return s.InTx(ctx, fn) }
+
+// Savepoint runs fn inside a SQL savepoint of the write transaction.
+func (t *tx) Savepoint(ctx context.Context, fn func(store.Tx) error) error {
+	t.savepoints++
+	name := fmt.Sprintf("sp%d", t.savepoints)
+	if _, err := t.q.ExecContext(ctx, "SAVEPOINT "+name); err != nil {
+		return fmt.Errorf("sqlite: savepoint: %w", err)
+	}
+	if err := fn(t); err != nil {
+		if _, rbErr := t.q.ExecContext(ctx, "ROLLBACK TO SAVEPOINT "+name); rbErr != nil {
+			return errors.Join(err, fmt.Errorf("sqlite: rollback to savepoint: %w", rbErr))
+		}
+		if _, rlErr := t.q.ExecContext(ctx, "RELEASE SAVEPOINT "+name); rlErr != nil {
+			return errors.Join(err, fmt.Errorf("sqlite: release savepoint: %w", rlErr))
+		}
+		return err
+	}
+	if _, err := t.q.ExecContext(ctx, "RELEASE SAVEPOINT "+name); err != nil {
+		return fmt.Errorf("sqlite: release savepoint: %w", err)
+	}
+	return nil
+}
+
 // migrate applies migrations/NNNN_*.sql in order. Check and apply run under
 // the write lock, so two processes opening a fresh file cannot both apply
 // the same migration.
@@ -246,8 +271,9 @@ type querier interface {
 
 // tx implements store.Tx on a querier.
 type tx struct {
-	q   querier
-	now func() time.Time
+	q          querier
+	now        func() time.Time
+	savepoints int // savepoints taken, for unique names
 }
 
 // Timestamps are stored as fixed-width UTC text with millisecond precision,

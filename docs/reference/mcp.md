@@ -192,6 +192,20 @@ update, so a suggestion never lowers a restricted entry by leaving it out.
 }
 ```
 
+If one of your [approval rules](cli.md#rules) covers the suggestion, it
+is approved at once. The output then says `approved` and names the
+written entry and its version:
+
+```json
+{
+  "proposal_id": "01M9RH68AN9SG9VV38SH44B201",
+  "status": "approved",
+  "entry_id": "01M9RH68AN9SG9VV38SJM99W1S",
+  "version": 1,
+  "message": "Approved by the user's rule: entry 01M9RH68AN9SG9VV38SJM99W1S is now at version 1. Call resolve again to see the profile."
+}
+```
+
 Refusals are tool errors (`isError: true`) with a reason, for example
 when the agent has no grant, the entry is not visible to it, the draft
 is invalid, or 20 of its suggestions are already waiting. A new

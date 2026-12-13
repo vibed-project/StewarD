@@ -136,6 +136,13 @@ type Tx interface {
 	RuleWriter
 	UserReader
 	UserWriter
+	// Savepoint runs fn so that a failure undoes only what fn wrote:
+	// inside a transaction it is a SQL savepoint, and the transaction
+	// stays usable after fn fails; on a Store it is a transaction of its
+	// own. It returns fn's error. Used where a failed write must fall
+	// back instead of failing the caller (spec/proposals.md, Applying a
+	// rule).
+	Savepoint(ctx context.Context, fn func(Tx) error) error
 }
 
 // Store is a StewarD repository. Its own methods each run in their own

@@ -21,17 +21,28 @@ import (
 var ctx = context.Background()
 
 type fixture struct {
-	st  *sqlite.Store
+	st  store.Store
 	svc *Service
 }
 
-func setup(t *testing.T) fixture {
+// opener opens an empty store for one test.
+type opener func(t *testing.T) store.Store
+
+func openSQLite(t *testing.T) store.Store {
 	t.Helper()
 	st, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "steward.db"), sqlite.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
+	return st
+}
+
+func setup(t *testing.T) fixture { return setupOn(t, openSQLite) }
+
+func setupOn(t *testing.T, open opener) fixture {
+	t.Helper()
+	st := open(t)
 	return fixture{st: st, svc: New(st, "local")}
 }
 

@@ -64,8 +64,10 @@ approval rules for agent suggestions and undo, decided in ADR-0019 and
 specified in [spec/proposals.md](spec/proposals.md#approval-rules).
 Rules are stored (`internal/rules`, store `RuleReader`/`RuleWriter`,
 migrations SQLite 0008 and Postgres 0009, `stewardd rules`,
-`/v1/rules`) and proposals record `decided_by`; applying rules at
-propose time, undo and the UI are not implemented yet. M5:
+`/v1/rules`) and applied when an agent proposes
+(`proposals.Service.Propose`, in the propose transaction; the write
+runs in a `store.Tx.Savepoint` so a failed write leaves the proposal
+pending). Undo and the UI are not implemented yet. M5:
 export, import, forget and erase are decided in ADR-0017 and specified
 in [spec/export.md](spec/export.md). Export (`internal/export`,
 `stewardd export`, `POST /v1/export`), offline verification

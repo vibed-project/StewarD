@@ -72,6 +72,17 @@ suggestion for an entry that has been deleted since can only be
 rejected. The steps are in
 [Review suggestions](../guides/review-suggestions.md).
 
+### Suggestions approved by a rule
+
+You can approve an agent's small suggestions in advance with an
+approval rule ([`stewardd rules`](../reference/cli.md#rules)). A rule
+names one agent and covers only new or changed `style`, `preference`,
+`context` or `expectation` entries that are not restricted, in the
+scopes you choose, up to a daily number. A suggestion it covers is
+written at once, still with source `agent_proposal:<agent>`, and the
+agent is told it was approved. Boundaries, deletes, restricted entries
+and anything beyond the daily number wait for you.
+
 ## Outcome checks
 
 A typed expectation, such as a checklist or a numeric limit, gives
