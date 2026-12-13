@@ -206,6 +206,8 @@ make test-pg     # the Postgres driver against a throwaway Postgres in podman
 make test-e2e    # builds stewardd, drives it with real MCP clients (local, then shared on Postgres)
 make web         # rebuild the embedded UI (needs Node), then commit internal/webui/dist
 make image       # the container image (podman)
+make dist        # release archives for linux and darwin (amd64, arm64) and SHA256SUMS
+make image-release  # the image for linux/amd64 and linux/arm64
 make kind-smoke  # the Helm chart in a throwaway kind cluster with Postgres and Dex
 ```
 
