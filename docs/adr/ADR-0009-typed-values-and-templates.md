@@ -23,7 +23,7 @@ custom schemas (decision D11).
   - `numeric_limit` (expectation or boundary).
 
   Their data schemas, check rules and comparators are normative in
-  [spec/templates.md](../../spec/templates.md). Templates are versioned
+  [spec/templates.md](https://github.com/vibed-project/StewarD/blob/main/spec/templates.md). Templates are versioned
   with the spec; a change to a template is a spec change.
 - **Custom schemas:**
   - For an expectation, `S` is the result contract (no `data`).

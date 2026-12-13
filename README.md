@@ -26,6 +26,10 @@ what, when, and for what purpose.
 
 StewarD works on its own with any MCP client.
 
+**Documentation:** [docs/](docs/intro.md) (quickstart, entries and
+suggestions, connecting clients, the ledger, the security model, shared
+mode).
+
 ## Quickstart
 
 ```sh
