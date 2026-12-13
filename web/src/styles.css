@@ -155,3 +155,7 @@ textarea.code, .typed-summary pre { font-family: ui-monospace, SFMono-Regular, M
 a.button { display: inline-block; text-decoration: none; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: var(--accent-text); padding: 5px 12px; }
 .users tr.disabled td { color: var(--muted); }
 .who { font-size: 0.85rem; font-weight: 500; color: var(--muted); margin-left: 8px; white-space: nowrap; }
+
+.space-import {
+  margin-bottom: 1rem;
+}

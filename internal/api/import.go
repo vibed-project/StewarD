@@ -17,25 +17,48 @@ import (
 // importOwn imports an export into the caller's own, empty profile
 // (spec/export.md, Import). The body is the export file itself.
 func (h *Handler) importOwn(w http.ResponseWriter, r *http.Request) {
+	raw, ok := readExport(w, r)
+	if !ok {
+		return
+	}
+	res, err := importer.Import(r.Context(), h.store, raw, importer.Options{OwnerID: h.owner(r), Client: ledger.ClientREST, Now: time.Now()})
+	writeImport(w, res, err)
+}
+
+// importSpace imports the org or team entries of an export into an empty
+// space; space() has checked that the caller administers it.
+func (h *Handler) importSpace(w http.ResponseWriter, r *http.Request, s spaceRef) {
+	raw, ok := readExport(w, r)
+	if !ok {
+		return
+	}
+	res, err := importer.ImportSpace(r.Context(), h.store, raw, s.owner)
+	writeImport(w, res, err)
+}
+
+func readExport(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 	if ct := r.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
 		writeError(w, http.StatusUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json")
-		return
+		return nil, false
 	}
 	raw, err := io.ReadAll(io.LimitReader(r.Body, export.MaxBytes+1))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid", "could not read the body")
-		return
+		return nil, false
 	}
 	if len(raw) > export.MaxBytes {
 		writeError(w, http.StatusRequestEntityTooLarge, "too_large", fmt.Sprintf("an export is at most %d MiB", export.MaxBytes>>20))
-		return
+		return nil, false
 	}
-	res, err := importer.Import(r.Context(), h.store, raw, importer.Options{OwnerID: h.owner(r), Client: ledger.ClientREST, Now: time.Now()})
+	return raw, true
+}
+
+func writeImport(w http.ResponseWriter, res importer.Result, err error) {
 	switch {
 	case errors.Is(err, importer.ErrInvalid):
 		writeError(w, http.StatusBadRequest, "invalid", err.Error())
 	case errors.Is(err, importer.ErrNotEmpty):
-		writeError(w, http.StatusConflict, "conflict", "import needs an empty profile: this one has entries or an earlier import")
+		writeError(w, http.StatusConflict, "conflict", "import needs an empty profile or space: this one has entries or an earlier import")
 	case errors.Is(err, store.ErrConflict), errors.Is(err, store.ErrDuplicateKey):
 		writeError(w, http.StatusConflict, "conflict", err.Error())
 	case err != nil:

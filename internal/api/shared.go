@@ -59,6 +59,8 @@ func NewShared(st store.Store, cfg Shared) (*Handler, error) {
 	h.mux.HandleFunc("DELETE /v1/teams/{team}/entries/{id}", h.space(h.teamSpace, h.deleteSpace))
 	h.mux.HandleFunc("POST /v1/org/export", h.space(orgSpace, h.exportSpace))
 	h.mux.HandleFunc("POST /v1/teams/{team}/export", h.space(h.teamSpace, h.exportSpace))
+	h.mux.HandleFunc("POST /v1/org/import", h.space(orgSpace, h.importSpace))
+	h.mux.HandleFunc("POST /v1/teams/{team}/import", h.space(h.teamSpace, h.importSpace))
 	h.mux.HandleFunc("POST /v1/agents/hived", h.bindHived)
 	h.mux.HandleFunc("GET /v1/users", h.orgAdmin(h.listUsers))
 	h.mux.HandleFunc("POST /v1/users/{owner_id}/disable", h.orgAdmin(h.setDisabled(true)))

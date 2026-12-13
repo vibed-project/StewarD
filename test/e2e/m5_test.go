@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"testing"
 
 	"github.com/vibed-project/StewarD/internal/oidcfake"
@@ -179,7 +182,60 @@ func TestM5ExportEraseImport(t *testing.T) {
 
 func exportFile(t *testing.T, s sharedServer, session string) []byte {
 	t.Helper()
-	req, _ := http.NewRequest("POST", s.base+"/v1/export", nil)
+	return exportFileAt(t, s, "/v1/export", session)
+}
+
+// M5: the move from local to shared mode with the real binaries: a local
+// profile exported by `stewardd export` goes into a shared user's empty
+// profile on Postgres; an org admin fills the empty org space from
+// another server's org export.
+func TestM5MoveToShared(t *testing.T) {
+	dir := t.TempDir()
+	db := filepath.Join(dir, "steward.db")
+	local, stop := startServe(t, db)
+	create(t, local, map[string]any{"scope": "user", "category": "style", "key": "tone", "value": map[string]any{"text": "Terse."}})
+	create(t, local, map[string]any{"scope": "agent:codex", "category": "preference", "value": map[string]any{"text": "Tabs."}})
+	stop()
+	file := filepath.Join(dir, "export.json")
+	if out, err := exec.Command(bin, "export", "--db", db, "--out", file).CombinedOutput(); err != nil {
+		t.Fatalf("export: %v %s", err, out)
+	}
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	old := startShared(t)
+	root := old.signIn(t, oidcfake.Identity{Subject: "root", Name: "Root", Groups: []string{"steward-admins"}})
+	old.mustCreate(t, "/v1/org/entries", root, map[string]any{"scope": "org", "category": "boundary", "value": map[string]any{"text": "No PII."}})
+	orgFile := exportFileAt(t, old, "/v1/org/export", root)
+
+	s := startShared(t)
+	eve := s.signIn(t, oidcfake.Identity{Subject: "eve", Name: "Eve", Groups: []string{"team-data"}})
+	var res struct{ Entries, Versions, Ledgers int }
+	if code := s.call(t, "POST", "/v1/import", eve, json.RawMessage(raw), &res); code != 200 || res.Entries != 2 || res.Ledgers != 1 {
+		t.Fatalf("import: %d %+v", code, res)
+	}
+	var r struct{ OK bool }
+	if s.call(t, "GET", "/v1/ledger/verify", eve, nil, &r); !r.OK {
+		t.Error("eve's ledger after import")
+	}
+	admin := s.signIn(t, oidcfake.Identity{Subject: "adm", Name: "Adm", Groups: []string{"steward-admins"}})
+	if code := s.call(t, "POST", "/v1/org/import", eve, json.RawMessage(orgFile), nil); code != 403 {
+		t.Errorf("a member imports org entries: %d", code)
+	}
+	if code := s.call(t, "POST", "/v1/org/import", admin, json.RawMessage(orgFile), &res); code != 200 || res.Entries != 1 {
+		t.Fatalf("org import: %d %+v", code, res)
+	}
+	var list struct{ Entries []any }
+	if s.call(t, "GET", "/v1/org/entries", eve, nil, &list); len(list.Entries) != 1 {
+		t.Errorf("org entries eve sees: %d", len(list.Entries))
+	}
+}
+
+func exportFileAt(t *testing.T, s sharedServer, path, session string) []byte {
+	t.Helper()
+	req, _ := http.NewRequest("POST", s.base+path, nil)
 	req.AddCookie(&http.Cookie{Name: "steward_session", Value: session})
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -188,7 +244,7 @@ func exportFile(t *testing.T, s sharedServer, session string) []byte {
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode != 200 {
-		t.Fatalf("export: %d %s", resp.StatusCode, b)
+		t.Fatalf("export %s: %d %s", path, resp.StatusCode, b)
 	}
 	return b
 }

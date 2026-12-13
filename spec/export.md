@@ -2,9 +2,8 @@
 
 Normative source: [ADR-0017](../docs/adr/ADR-0017-data-portability.md).
 JSON Schema: [export.schema.json](export.schema.json). Status: M5.
-Export, offline verification, forget, erase and import into a personal
-profile are implemented; import into org and team spaces is specified,
-not implemented yet.
+Export, offline verification, import, forget and erase are
+implemented.
 
 ## Export document
 
@@ -131,6 +130,12 @@ Into a space (org admin into `org`, team admin into their team), any
   import (400 `invalid`).
 - The space has no entries yet (409 `conflict` otherwise).
 - No chain is stored and no event is appended.
+- The other versions are listed in `skipped`. The answer has no
+  `ledgers`, `import_head` or `event`.
+- Routes: `POST /v1/org/import` and `POST /v1/teams/{team}/import`, with
+  the permissions of writing that space (403 otherwise). Team scopes
+  carry no team id, so a local file's `team` entries go into whichever
+  team its admin imports them into.
 
 ## Forget (hard delete of one entry)
 

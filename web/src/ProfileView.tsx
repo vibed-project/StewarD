@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, errorMessage } from "./api";
 import { ExportButton } from "./ExportButton";
+import { ImportButton } from "./ImportButton";
 import { formatTime } from "./format";
 import { draftFrom, emptyDraft, EntryForm, formLabel, toInput, TypedSummary } from "./EntryForm";
 import type { Draft } from "./EntryForm";
@@ -98,6 +99,15 @@ export function ProfileView({
             label={space.kind === "org" ? "Export the org entries" : "Export the team entries"}
           />
           <span className="muted small">Every version of every entry here, as JSON. Space exports have no ledger.</span>
+        </div>
+      )}
+      {!own && canWrite && entries !== null && entries.length === 0 && (
+        <div className="space-import">
+          <p className="muted small">
+            This space is empty. Import its entries from an export, for example of your local StewarD: only{" "}
+            {space.kind === "org" ? "org" : "team"} entries are taken, and restricted ones are refused.
+          </p>
+          <ImportButton space={space} onDone={() => void load()} />
         </div>
       )}
       {own && (

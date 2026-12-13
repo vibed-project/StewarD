@@ -13,7 +13,7 @@ commit.
 | [templates.md](templates.md) | Typed entries: templates, custom schemas, checks, comparators | M3 |
 | [proposals.md](proposals.md) | Agent proposals and their approval | M3 |
 | [ledger.md](ledger.md) | `AccessEvent`, hash chain, verification, owner events | M3; owner events `export`, `forget` M5 |
-| [export.md](export.md), [export.schema.json](export.schema.json) | Export document, offline verification, import, forget, erase | M5: export, verification, forget, erase and personal import implemented; space import specified |
+| [export.md](export.md), [export.schema.json](export.schema.json) | Export document, offline verification, import, forget, erase | M5: export, verification, import, forget and erase implemented |
 | [mcp.md](mcp.md) | MCP resources and tools | M4 |
 | [resolved-view.schema.json](resolved-view.schema.json) | Resolve output (MCP, REST) | M3 |
 | [hcp-mapping.md](hcp-mapping.md) | Human Context Protocol alignment | Stub |

@@ -541,6 +541,31 @@ paths:
         "200": { description: A steward-export/1 document with space team, content: { application/json: { schema: { $ref: "export.schema.json" } } } }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+  /v1/org/import:
+    post:
+      summary: Import the org entries of any export into the empty org space (shared mode, org admin; export.md, Import); no ledger, no event
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "export.schema.json" } } }
+      responses:
+        "200": { description: "As POST /v1/import, without ledgers, import_head and event" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /v1/teams/{team}/import:
+    parameters:
+      - { name: team, in: path, required: true, schema: { type: string } }
+    post:
+      summary: Import the team entries of any export into an empty team space (shared mode, that team's admin); no ledger, no event
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "export.schema.json" } } }
+      responses:
+        "200": { description: "As POST /v1/import, without ledgers, import_head and event" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
   /v1/agents:
     get:
       summary: Agents, most recently seen first

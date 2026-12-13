@@ -152,7 +152,8 @@ export const api = {
   login: (token: string) => request<void>("POST", "/v1/session", { token }),
   logout: () => request<void>("DELETE", "/v1/session"),
   /** Imports an export file into the empty own profile; the file is sent as it is, so its hashes still verify. */
-  importFile: (text: string) => request<ImportResult>("POST", "/v1/import", undefined, text),
+  importFile: (text: string, s: Space = OWN) =>
+    request<ImportResult>("POST", exportPath(s).replace(/export$/, "import"), undefined, text),
   importedLedgers: () => request<{ ledgers: ImportedLedger[] }>("GET", "/v1/ledger/imported").then((r) => r.ledgers),
   /** Shared mode: erases the signed-in user's account (spec/export.md, Erase). */
   eraseMe: (ownerId: string) => request<void>("POST", "/v1/me/erase", { confirm: ownerId }),

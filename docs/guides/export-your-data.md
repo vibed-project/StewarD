@@ -118,6 +118,12 @@ tab, and team admins **Export the team entries** on their team's tab
 files hold every version of the space's entries and no ledger, because
 org and team entries have none. They add no ledger record.
 
+While a space is empty, its admins can import the matching entries of
+any export there (**Import an export…** on the tab, or
+`POST /v1/org/import` and `POST /v1/teams/{team}/import`): only `org`
+or `team` entries are taken, and a restricted one refuses the file. See
+[Move from local to shared mode](move-to-shared.md).
+
 An export does not remove anything from StewarD.
 
 ## Import an export
@@ -144,7 +150,8 @@ agents get new keys here, and you approve them again.
 
 In a shared StewarD your profile holds only your own entries, so org
 and team entries in the file are skipped and listed in the result.
-Their admins import them separately. In local mode, everything is
+Their admins import them separately: see
+[Move from local to shared mode](move-to-shared.md). In local mode, everything is
 kept.
 
 Before anything is written, every ledger in the file must verify and

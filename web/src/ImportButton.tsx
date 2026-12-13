@@ -1,9 +1,10 @@
 import { useRef, useState } from "react";
 import { api, errorMessage } from "./api";
-import type { ImportResult } from "./types";
+import { OWN } from "./types";
+import type { ImportResult, Space } from "./types";
 
-/** Imports an export file into the user's own, empty profile (spec/export.md, Import). */
-export function ImportButton({ onDone }: { onDone: () => void }) {
+/** Imports an export file into an empty profile or space (spec/export.md, Import). */
+export function ImportButton({ onDone, space = OWN }: { onDone: () => void; space?: Space }) {
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -14,7 +15,7 @@ export function ImportButton({ onDone }: { onDone: () => void }) {
     setError("");
     setResult(null);
     try {
-      setResult(await api.importFile(await file.text()));
+      setResult(await api.importFile(await file.text(), space));
       onDone();
     } catch (e) {
       setError(errorMessage(e));
@@ -50,8 +51,9 @@ export function ImportButton({ onDone }: { onDone: () => void }) {
         <p className="small" role="status">
           Imported {result.entries} {result.entries === 1 ? "entry" : "entries"} ({result.versions}{" "}
           {result.versions === 1 ? "version" : "versions"}) from {result.from}
-          {result.skipped.length > 0 && `, skipped ${result.skipped.length} org and team versions`}. Connect and approve your
-          agents again: keys and grants are not imported.
+          {space.kind === "own"
+            ? `${result.skipped.length > 0 ? `, skipped ${result.skipped.length} org and team versions` : ""}. Connect and approve your agents again: keys and grants are not imported.`
+            : `${result.skipped.length > 0 ? `; ${result.skipped.length} versions of other scopes were left out` : ""}.`}
         </p>
       )}
     </div>

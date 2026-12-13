@@ -136,6 +136,10 @@ Over the API, with a signed-in session cookie, org entries are under
 with the same body as `/v1/entries` and scope `org` or `team`. See the
 [HTTP API reference](../reference/http-api.md).
 
+Coming from local mode? Users import their own profile, and admins the
+org and team entries of the same export: see
+[Move from local to shared mode](move-to-shared.md).
+
 ## 6. Connect agents
 
 In shared mode keys are not created on first connect. Each person

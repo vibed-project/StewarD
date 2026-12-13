@@ -34,6 +34,11 @@ docs/guides/export-your-data.md.
   team entries in the file are skipped. Exports now include imported
   ledgers. Migrations: SQLite 0007, Postgres 0008 (`import_head`
   column, `imported_ledgers` table; erasing an account removes them).
+- **Move from local to shared mode.** Org and team admins import the
+  `org` or `team` entries of any export into their empty space
+  (**Import an export…** on the tab, `POST /v1/org/import`,
+  `POST /v1/teams/{team}/import`); restricted ones refuse the file,
+  and nothing is recorded. New guide: *Move from local to shared mode*.
 - **Erase an account (shared mode).** **Erase my account…** in the
   web UI or `POST /v1/me/erase` removes everything of the signed-in
   user, ledger included, and signs them out. Org admins erase a

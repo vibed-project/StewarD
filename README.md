@@ -187,10 +187,9 @@ UI and REST API (`admin.token`) sits next to it; client keys are in
 - **Shared mode** serves one organization per deployment and one team
   per user, and its operator can read every profile (no encryption at
   rest). There is no published image yet: `make image` builds it.
-- **Not yet:** moving from local to shared mode, automatic approval
-  rules. They come in later milestones. Exporting and importing your
-  data, forgetting single entries and (in shared mode) erasing an
-  account work.
+- **Not yet:** automatic approval rules. Exporting and importing your
+  data (also from local to shared mode), forgetting single entries and
+  (in shared mode) erasing an account work.
 
 ## Development
 

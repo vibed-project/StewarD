@@ -93,4 +93,24 @@ func TestImportShared(t *testing.T) {
 	if es := f.json(t, "GET", "/v1/entries", bo, "", 200)["entries"].([]any); len(es) != 1 {
 		t.Errorf("bo's entries = %v", es)
 	}
+
+	// The org's entries go in through an org admin; members and team
+	// admins may not.
+	lead := f.signIn(t, "ada", "team-platform", "team-platform-leads")
+	root := f.signIn(t, "root", "steward-admins")
+	f.json(t, "POST", "/v1/org/import", bo, string(file), 403)
+	f.json(t, "POST", "/v1/org/import", lead, string(file), 403)
+	if m := f.json(t, "POST", "/v1/org/import", root, string(file), 200); m["entries"].(float64) != 1 || m["event"] != nil {
+		t.Errorf("org import = %v", m)
+	}
+	if es := f.json(t, "GET", "/v1/org/entries", bo, "", 200)["entries"].([]any); len(es) != 1 {
+		t.Errorf("org entries = %v", es)
+	}
+	f.json(t, "POST", "/v1/org/import", root, string(file), 409)
+	// The file has no team entries: the team stays empty, and a member
+	// cannot import into it.
+	f.json(t, "POST", "/v1/teams/platform/import", root, string(file), 403)
+	if m := f.json(t, "POST", "/v1/teams/platform/import", lead, string(file), 200); m["entries"].(float64) != 0 {
+		t.Errorf("team import = %v", m)
+	}
 }

@@ -187,6 +187,8 @@ comes from the path). They cannot be `restricted`.
 | `GET`, `POST /v1/teams/{team}/entries` and `.../{id}`, `.../{id}/versions/{version}` | read: the team's members and org admins; write: the team's admins | Team entries; `DELETE ...?forget=true` forgets one |
 | `POST /v1/org/export` | org admins | Every version of the org entries, as an export file without a ledger |
 | `POST /v1/teams/{team}/export` | the team's admins | The same for a team |
+| `POST /v1/org/import` | org admins | Import the `org` entries of an export (the body) into the empty org space. No ledger record |
+| `POST /v1/teams/{team}/import` | the team's admins | The same for a team's `team` entries |
 | `POST /v1/agents/hived` | any user | Bind a hiveD agent; see [Bind hiveD agents](../guides/hived-agents.md) |
 | `GET /v1/users` | org admins | All users |
 | `POST /v1/users/{owner_id}/disable`, `/enable` | org admins | Disable or enable a user (not yourself) |

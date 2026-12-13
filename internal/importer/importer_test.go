@@ -187,3 +187,49 @@ func TestImportRefusesBadFiles(t *testing.T) {
 		})
 	}
 }
+
+// The local → shared move: the user imports their own entries, an org
+// admin the org's, a team admin the team's, from the same file.
+func TestImportSpaces(t *testing.T) {
+	src, file := source(t)
+	src.CreateEntry(ctx, "local", entry(profile.TeamScope(), profile.CategoryStyle, "Go, not Python"))
+	file = exportOf(t, src, "local")
+
+	dst := open(t)
+	if _, err := Import(ctx, dst, file, opts("user:b")); err != nil {
+		t.Fatal(err)
+	}
+	org, err := ImportSpace(ctx, dst, file, "org")
+	if err != nil || org.Entries != 1 || org.Versions != 1 || len(org.Skipped) != 5 || org.Event != nil {
+		t.Fatalf("org: %+v, %v", org, err)
+	}
+	team, err := ImportSpace(ctx, dst, file, "team:platform")
+	if err != nil || team.Entries != 1 {
+		t.Fatalf("team: %+v, %v", team, err)
+	}
+	es, _ := dst.ListEntries(ctx, "team:platform", store.ListOptions{})
+	if len(es) != 1 || es[0].Value.Text != "Go, not Python" || es[0].OwnerID != "team:platform" {
+		t.Errorf("team entries = %+v", es)
+	}
+	// Spaces have no ledger: nothing is recorded anywhere for them.
+	for _, owner := range []string{"org", "team:platform"} {
+		if evs, _ := dst.ListEvents(ctx, owner, store.LedgerFilter{}); len(evs) != 0 {
+			t.Errorf("%s has %d records", owner, len(evs))
+		}
+	}
+	if _, err := ImportSpace(ctx, dst, file, "org"); !errors.Is(err, ErrNotEmpty) {
+		t.Errorf("second org import: %v", err)
+	}
+	if _, err := ImportSpace(ctx, dst, file, "user:b"); err == nil {
+		t.Error("ImportSpace into a user")
+	}
+
+	// A restricted org entry refuses the whole file.
+	r := open(t)
+	e := entry(profile.OrgScope(), profile.CategoryContext, "salary bands")
+	e.Sensitivity = profile.SensitivityRestricted
+	r.CreateEntry(ctx, "local", e)
+	if _, err := ImportSpace(ctx, open(t), exportOf(t, r, "local"), "org"); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "restricted") {
+		t.Errorf("restricted: %v", err)
+	}
+}
