@@ -92,9 +92,11 @@ other files outside `docs/` with full GitHub URLs. Document only what
   shared-mode `serve` smoke test against a throwaway Postgres in podman;
   run it after any store or shared-mode change.
 - `make test-e2e` builds `stewardd` and drives it with real stdio and
-  HTTP MCP clients (the M1, M2 and M3 done criteria); run it before calling
-  a change done. It sets XDG_CONFIG_HOME so key files never touch the
-  real user's configuration.
+  HTTP MCP clients: the M1, M2 and M3 done criteria in local mode
+  (`test-e2e-local`), then the M4 criteria in shared mode against a
+  throwaway Postgres in podman with the fake OIDC issuer
+  (`test-e2e-shared`). Run it before calling a change done. It sets
+  XDG_CONFIG_HOME so key files never touch the real user's configuration.
 - `make check` includes `make helm-lint`. After changing the chart, the
   `Containerfile` or startup, run `make kind-smoke` (image, kind cluster
   with Postgres and Dex, sign-in and an MCP resolve; `KEEP=1` keeps the

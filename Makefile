@@ -50,10 +50,17 @@ web-check:
 test-pg:
 	./scripts/test-pg.sh -v
 
-# End-to-end: builds stewardd and drives it with real stdio MCP subprocesses.
-.PHONY: test-e2e
-test-e2e:
+# End-to-end: builds stewardd and drives it with real stdio and HTTP MCP
+# clients. Local mode (M1–M3) runs first; shared mode (M4) then runs
+# against a throwaway Postgres in podman.
+.PHONY: test-e2e test-e2e-local test-e2e-shared
+test-e2e: test-e2e-local test-e2e-shared
+
+test-e2e-local:
 	$(GO) test -tags e2e -count=1 -v ./test/e2e/
+
+test-e2e-shared:
+	STEWARD_TEST_PKGS=./test/e2e/ ./scripts/test-pg.sh -tags e2e -run TestM4 -v
 
 # Container image (podman) and the Helm chart (ADR-0016, deploy/helm/steward).
 IMAGE ?= localhost/stewardd:$(VERSION)

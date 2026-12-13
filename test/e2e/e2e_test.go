@@ -7,7 +7,9 @@
 // user approves it, and revoking stops the next resolve. M3: an agent
 // proposal appears as a diff and approval creates a versioned entry with
 // provenance; check_outcome is recorded; comparators work through
-// resolve. Run with `make test-e2e`.
+// resolve. M4 (shared_test.go): two OIDC users on Postgres, org and team
+// entries, isolated ledgers, keys that open no /v1 route. Run with
+// `make test-e2e`; the M4 test skips without Postgres.
 package e2e
 
 import (
