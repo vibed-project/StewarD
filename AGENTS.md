@@ -100,8 +100,8 @@ other files outside `docs/` with full GitHub URLs. Document only what
   XDG_CONFIG_HOME so key files never touch the real user's configuration.
 - `make check` includes `make helm-lint`. After changing the chart, the
   `Containerfile` or startup, run `make kind-smoke` (image, kind cluster
-  with Postgres and Dex, sign-in and an MCP resolve; `KEEP=1` keeps the
-  cluster). It needs the local ports 8443 and 5556.
+  with Postgres and Dex, sign-in, an MCP resolve and a NetworkPolicy
+  probe; `KEEP=1` keeps the cluster). It needs the local ports 8443 and 5556.
 - Every API change (MCP, REST, schema) updates `/spec` in the same commit.
 - Self-reported agent names are displayed, never used for authorization;
   authorization uses the client key (or a bound hiveD run token) and the

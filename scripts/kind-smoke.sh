@@ -234,4 +234,42 @@ events="$(c "${S}/v1/ledger")"
 [[ "${events}" == *'"purpose":"kind smoke"'* ]] || fail "ledger: ${events}"
 echo "ok  the read is in ada's ledger"
 
+log "network policy"
+# A probe pod with stewardd's labels, so the chart's NetworkPolicy selects
+# it. It never becomes ready, so the Service sends it nothing. It waits
+# first: the policy engine starts filtering a new pod about a second
+# after it starts, and connections opened before are not filtered.
+K apply -f - >/dev/null <<EOF
+apiVersion: v1
+kind: Pod
+metadata:
+  name: netpol-probe
+  labels: {app.kubernetes.io/name: steward, app.kubernetes.io/instance: steward}
+spec:
+  restartPolicy: Never
+  containers:
+    - name: probe
+      image: ${PG_IMAGE}
+      imagePullPolicy: Never
+      readinessProbe:
+        exec: {command: ["false"]}
+      command:
+        - sh
+        - -c
+        - |
+          sleep 5
+          try() { if nc -z -w 3 "\$1" "\$2"; then echo "\$3 open"; else echo "\$3 closed"; fi; }
+          try postgres.${NS}.svc 5432 postgres
+          try dex.${NS}.svc 5556 dex
+          try kubernetes.default.svc 443 kube-api
+EOF
+K wait --for=jsonpath='{.status.phase}'=Succeeded pod/netpol-probe --timeout 90s >/dev/null ||
+	{ K logs netpol-probe || true; fail "network policy probe did not finish"; }
+probe="$(K logs netpol-probe)"
+for want in "postgres open" "dex open" "kube-api closed"; do
+	grep -qx "${want}" <<<"${probe}" || fail "network policy: want '${want}', got: ${probe//$'\n'/; }"
+	echo "ok  ${want}"
+done
+K delete pod netpol-probe --wait=false >/dev/null
+
 log "kind smoke passed"
