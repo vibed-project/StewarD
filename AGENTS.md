@@ -60,9 +60,10 @@ M1, M2, M3 and M4 (shared service) are complete. M5 is in progress:
 export, import, forget and erase are decided in ADR-0017 and specified
 in [spec/export.md](spec/export.md). Export (`internal/export`,
 `stewardd export`, `POST /v1/export`), offline verification
-(`ledger verify --file`) and forgetting an entry (`internal/erase`,
-`stewardd forget`, `DELETE ...?forget=true`) are implemented; import
-and erase are not yet. The mindD profile lane follows. M4 added, per ADR-0013..0016 and
+(`ledger verify --file`), forgetting an entry (`internal/erase`,
+`stewardd forget`, `DELETE ...?forget=true`) and erasing an account in
+shared mode (`erase.EraseAccount`, Postgres `steward_erase_owner`,
+migration 0007, Postgres only) are implemented; import is not yet. The mindD profile lane follows. M4 added, per ADR-0013..0016 and
 [spec/shared-mode.md](spec/shared-mode.md): a Postgres driver behind
 `internal/store`, OIDC sign-in with server-side sessions, org and team
 entries edited by admins and read by members, keys issued per user,

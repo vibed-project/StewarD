@@ -148,6 +148,10 @@ export const api = {
 
   login: (token: string) => request<void>("POST", "/v1/session", { token }),
   logout: () => request<void>("DELETE", "/v1/session"),
+  /** Shared mode: erases the signed-in user's account (spec/export.md, Erase). */
+  eraseMe: (ownerId: string) => request<void>("POST", "/v1/me/erase", { confirm: ownerId }),
+  /** Org admins: erases a disabled user's account. */
+  eraseUser: (ownerId: string) => request<void>("POST", `/v1/users/${enc(ownerId)}/erase`, { confirm: ownerId }),
 
   issueKey: (agentId: string) =>
     request<{ key: string; client_key: ClientKey }>("POST", "/v1/agents", { agent_id: agentId }),

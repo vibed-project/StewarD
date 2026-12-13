@@ -12,15 +12,19 @@ title: Data, backups and upgrades
 | Entries | Every version. A deleted entry is marked deleted and its history stays, so the ledger can always show what a record delivered. A forgotten entry is removed with all versions. |
 | Agents, keys, grants | Keys as SHA-256 hashes only. Revoked keys and old grants stay, marked revoked. |
 | Requests and suggestions | With their status and decision time. |
-| Ledger | Append-only. The database refuses updates and deletes. |
+| Ledger | Append-only. The database refuses updates and deletes; in shared mode, erasing an account is the one exception, for that account only. |
 | Shared mode: users, sessions, login states | Sessions and login states as hashes; expired ones are deleted every 10 minutes. |
 
 Entries are not encrypted at rest. In local mode everything is in one
 SQLite file readable only by you; in shared mode, in Postgres. Each user can
 [export their data](../guides/export-your-data.md) as one JSON file
 and [forget single entries](../guides/export-your-data.md#forget-an-entry)
-for good. Backups made before a forget still hold the entry; erasing a
-whole account is not available yet.
+for good. In shared mode, users can
+[erase their account](../guides/export-your-data.md#erase-your-account-shared-mode),
+and org admins can erase a disabled user's. Each erasure leaves a row
+in the `erasures` table (owner id, time, who asked; no content).
+Backups made before a forget or an erasure still hold the data, and
+Postgres keeps deleted rows until its next VACUUM.
 
 ## Back up local mode
 

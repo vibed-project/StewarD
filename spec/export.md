@@ -2,8 +2,8 @@
 
 Normative source: [ADR-0017](../docs/adr/ADR-0017-data-portability.md).
 JSON Schema: [export.schema.json](export.schema.json). Status: M5.
-Export, offline verification and forget are implemented; import and
-erase are specified, not implemented yet.
+Export, offline verification, forget and erase are implemented; import
+is specified, not implemented yet.
 
 ## Export document
 
@@ -155,13 +155,26 @@ entry.
 - `POST /v1/me/erase` removes the caller's own owner. It requires the
   request body `{"confirm": "<the user's owner id>"}`. The users row is
   removed too: signing in again starts an empty account.
+  The session cookie is cleared.
 - `POST /v1/users/{owner_id}/erase` (org admin) removes a user who is
-  disabled (409 `conflict` otherwise). The users row stays, disabled
-  and with an empty name.
-- Both remove, in one transaction, every row with that `owner_id`:
-  entries, entry versions, keys and hiveD bindings, grants, access
-  requests, proposals, sessions, the ledger and imported chains.
+  disabled (409 `conflict` otherwise). It requires the same body,
+  naming the user being erased. The users row stays, disabled and with
+  an empty name, so signing in is still refused; issuer, subject, team
+  and roles stay with it. Enabling the user afterwards lets them start
+  an empty account.
+- Both answer `204`. A body that does not name the account is 400
+  `invalid`; an owner that is not a user (`org`, `team:<id>`) is 404; a
+  store that cannot erase (SQLite) is 501 `unsupported`.
+- Both remove, in one transaction holding the owner's lock, every row
+  with that `owner_id`: entries, entry versions, keys and hiveD
+  bindings, grants, access requests, proposals, sessions, the ledger
+  and (from commit 5 on) imported chains. Org and team entries stay.
 - An `erasures` row records `owner_id`, `erased_at` and `erased_by`
-  (an owner id). It holds no content.
+  (an owner id). It holds no content. There is no API to read it: it
+  is for the operator.
 - Ledger and grant rows are deleted only by the Postgres function
-  `steward_erase_owner(owner_id)`. The triggers reject any other delete.
+  `steward_erase_owner(owner_id)` (migration 0007). It sets the
+  transaction-local setting `steward.erase_owner`; the delete triggers
+  on `access_events` and `grants` let a row through only when its
+  `owner_id` equals that setting, and reject any other delete. The
+  function refuses owners that are not `user:`.

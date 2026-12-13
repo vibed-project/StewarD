@@ -162,6 +162,17 @@ An org admin opens **Users** and disables the user. Their sessions end
 at once, sign-in is refused, and their agents get nothing. Over the API:
 `POST /v1/users/{owner_id}/disable`, and `/enable` to undo it.
 
+To remove their data as well, choose **Erase** next to the disabled
+user. Their entries with every version, agents, keys, grants,
+requests, suggestions and ledger are deleted for good. They stay in the
+list as a disabled user named "erased", so they cannot sign in again;
+enabling them would let them start an empty account. Over the API:
+`POST /v1/users/{owner_id}/erase` with the body
+`{"confirm": "<owner_id>"}`. Org and team entries they wrote stay.
+
+Users can also erase their own account: see
+[Erase your account](export-your-data.md#erase-your-account-shared-mode).
+
 ## Housekeeping
 
 Expired sessions and login states are deleted every 10 minutes. Shared

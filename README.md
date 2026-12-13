@@ -187,10 +187,9 @@ UI and REST API (`admin.token`) sits next to it; client keys are in
 - **Shared mode** serves one organization per deployment and one team
   per user, and its operator can read every profile (no encryption at
   rest). There is no published image yet: `make image` builds it.
-- **Not yet:** erasing an account, moving from local to shared mode,
-  automatic approval rules. They come in later milestones. Exporting
-  your data and forgetting single entries work (`stewardd export`,
-  `stewardd forget`, or the web UI).
+- **Not yet:** moving from local to shared mode, automatic approval
+  rules. They come in later milestones. Exporting your data, forgetting
+  single entries and (in shared mode) erasing an account work.
 
 ## Development
 

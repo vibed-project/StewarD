@@ -67,7 +67,8 @@ owner without re-hashing it.
     and then start empty.
   - An org admin can erase a *disabled* user (offboarding). That user's
     row stays, disabled and with an empty name, so the account cannot
-    come back by signing in.
+    come back by signing in. (Implemented: enabling the user again lets
+    them start an empty account.)
   - Each erasure adds a line to an `erasures` table with the owner id
     (already a hash of issuer and subject), the time, and who erased it.
     It holds no content.

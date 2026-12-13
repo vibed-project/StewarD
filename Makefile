@@ -60,7 +60,7 @@ test-e2e-local:
 	$(GO) test -tags e2e -count=1 -v ./test/e2e/
 
 test-e2e-shared:
-	STEWARD_TEST_PKGS=./test/e2e/ ./scripts/test-pg.sh -tags e2e -run TestM4 -v
+	STEWARD_TEST_PKGS=./test/e2e/ ./scripts/test-pg.sh -tags e2e -run 'TestM4|TestM5' -v
 
 # Container image (podman) and the Helm chart (ADR-0016, deploy/helm/steward).
 IMAGE ?= localhost/stewardd:$(VERSION)

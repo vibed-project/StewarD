@@ -63,6 +63,8 @@ func NewShared(st store.Store, cfg Shared) (*Handler, error) {
 	h.mux.HandleFunc("GET /v1/users", h.orgAdmin(h.listUsers))
 	h.mux.HandleFunc("POST /v1/users/{owner_id}/disable", h.orgAdmin(h.setDisabled(true)))
 	h.mux.HandleFunc("POST /v1/users/{owner_id}/enable", h.orgAdmin(h.setDisabled(false)))
+	h.mux.HandleFunc("POST /v1/me/erase", h.eraseAccount(false))
+	h.mux.HandleFunc("POST /v1/users/{owner_id}/erase", h.orgAdmin(h.eraseAccount(true)))
 	h.routes()
 	h.handler = h.requireSession(h.mux)
 	return h, nil
@@ -253,6 +255,50 @@ func (h *Handler) setDisabled(disabled bool) http.HandlerFunc {
 			return
 		}
 		writeJSON(w, http.StatusOK, viewUser(u))
+	}
+}
+
+// eraseAccount removes a whole account (spec/export.md, Erase). The body
+// must name the owner id being erased, so a stray request erases nothing.
+// byAdmin: an org admin offboards a disabled user; otherwise the
+// signed-in user erases themself and is signed out.
+func (h *Handler) eraseAccount(byAdmin bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		me := userOf(r).OwnerID
+		target := me
+		if byAdmin {
+			target = r.PathValue("owner_id")
+		}
+		var body struct {
+			Confirm string `json:"confirm"`
+		}
+		if err := decode(r, &body); err != nil {
+			writeErr(w, err)
+			return
+		}
+		if body.Confirm != target {
+			writeError(w, http.StatusBadRequest, "invalid", `confirm must be the owner id of the account to erase`)
+			return
+		}
+		err := erase.EraseAccount(r.Context(), h.store, erase.Account{OwnerID: target, By: me})
+		switch {
+		case errors.Is(err, erase.ErrNotDisabled):
+			writeError(w, http.StatusConflict, "conflict", err.Error())
+			return
+		case errors.Is(err, erase.ErrNotUser):
+			writeError(w, http.StatusNotFound, "not_found", err.Error())
+			return
+		case errors.Is(err, erase.ErrUnsupported):
+			writeError(w, http.StatusNotImplemented, "unsupported", err.Error())
+			return
+		case err != nil:
+			writeErr(w, err)
+			return
+		}
+		if !byAdmin || target == me {
+			http.SetCookie(w, sessionCookie("", -1))
+		}
+		w.WriteHeader(http.StatusNoContent)
 	}
 }
 

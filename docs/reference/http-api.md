@@ -188,6 +188,8 @@ comes from the path). They cannot be `restricted`.
 | `POST /v1/agents/hived` | any user | Bind a hiveD agent; see [Bind hiveD agents](../guides/hived-agents.md) |
 | `GET /v1/users` | org admins | All users |
 | `POST /v1/users/{owner_id}/disable`, `/enable` | org admins | Disable or enable a user (not yourself) |
+| `POST /v1/users/{owner_id}/erase` | org admins | Erase a disabled user's account. Body `{"confirm": "<owner_id>"}`; `204`, `409` if the user is not disabled |
+| `POST /v1/me/erase` | any user | Erase your own account and sign out. Body `{"confirm": "<your owner_id>"}`; `204`. See [Erase your account](../guides/export-your-data.md#erase-your-account-shared-mode) |
 
 ## Health
 

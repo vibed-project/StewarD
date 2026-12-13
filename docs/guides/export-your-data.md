@@ -1,13 +1,13 @@
 ---
 sidebar_position: 6
-title: Export your data and forget entries
+title: Export, forget and erase your data
 ---
 
-# Export your data and forget entries
+# Export, forget and erase your data
 
 How to take everything StewarD holds about you with you, as one JSON
-file, how to check that file without a server, and how to remove an
-entry for good.
+file, how to check that file without a server, how to remove an entry
+for good, and how to erase your whole account in shared mode.
 
 ## What the export contains
 
@@ -168,5 +168,25 @@ log is emptied at its next checkpoint instead; the API then answers
 its next VACUUM, and both keep them in backups made before. Copies
 you exported earlier are yours to delete.
 
-Moving your data into another StewarD and erasing a whole account are
-planned for M5 and not available yet.
+## Erase your account (shared mode)
+
+On a shared StewarD you can remove your whole account: on **Who read
+what**, under **Your data**, choose **Erase my account…**, type
+`erase` and confirm. Your entries with every version, your agents and
+their keys, grants, requests, suggestions and your ledger are deleted
+in one go, and you are signed out. Org and team entries stay. If you
+sign in again, you start with an empty account.
+
+[Export](#in-the-web-ui) first if you want a copy. Over the
+API: `POST /v1/me/erase` with the body `{"confirm": "<your owner_id>"}`
+(`GET /v1/me` shows your `owner_id`).
+
+The server keeps a line saying that your account was erased, when and
+by whom, without content. As for forgetting, Postgres keeps deleted
+rows until its next VACUUM, and backups until they expire.
+
+In local mode there is no account to erase: stop `stewardd` and delete
+its database folder (see [Data, backups and upgrades](../operations/data.md)).
+
+Moving your data into another StewarD is planned for M5 and not
+available yet.

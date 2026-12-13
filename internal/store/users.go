@@ -68,3 +68,16 @@ type UserWriter interface {
 	// DeleteLoginStates removes states created before before.
 	DeleteLoginStates(ctx context.Context, before time.Time) (int, error)
 }
+
+// AccountEraser is implemented by the transactions of drivers that can
+// erase an account: Postgres, where shared mode runs (ADR-0016,
+// ADR-0017). Local mode erases by deleting the database.
+type AccountEraser interface {
+	// EraseOwner removes every row of the user owner ownerID: entries and
+	// their versions, keys (hiveD bindings included), grants, access
+	// requests, proposals, sessions and the ledger. It records an erasure
+	// naming erasedBy. With keepUser the users row stays, disabled and with
+	// an empty name; otherwise it is removed too. ErrNotFound if ownerID
+	// is not a user.
+	EraseOwner(ctx context.Context, ownerID, erasedBy string, keepUser bool) error
+}

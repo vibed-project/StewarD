@@ -23,6 +23,14 @@ docs/guides/export-your-data.md.
   `forget` record. SQLite now runs with `secure_delete` and empties its
   write-ahead log afterwards. Org and team admins forget space entries
   the same way, without a ledger record.
+- **Erase an account (shared mode).** **Erase my account…** in the
+  web UI or `POST /v1/me/erase` removes everything of the signed-in
+  user, ledger included, and signs them out. Org admins erase a
+  disabled user on **Users** or with `POST /v1/users/{owner_id}/erase`;
+  that user stays disabled, named "erased". Both need the owner id in
+  the body. Postgres migration 0007 adds the `erasures` table and
+  `steward_erase_owner`, the only path the ledger and grant triggers
+  let a delete through.
 - **Migration 0006** (both drivers) allows the new record kinds; on
   SQLite it rebuilds the ledger table with its rows, hashes and
   append-only triggers.

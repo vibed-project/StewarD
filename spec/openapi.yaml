@@ -247,6 +247,29 @@ paths:
         "200": { description: Enabled, content: { application/json: { schema: { $ref: "#/components/schemas/User" } } } }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+  /v1/users/{owner_id}/erase:
+    parameters:
+      - { name: owner_id, in: path, required: true, schema: { type: string } }
+    post:
+      summary: Erase a disabled user's account (org admin; export.md, Erase)
+      description: Removes every row of the user's owner, ledger included. The users row stays, disabled and with an empty name.
+      requestBody: { $ref: "#/components/requestBodies/EraseConfirm" }
+      responses:
+        "204": { description: Erased }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "501": { $ref: "#/components/responses/Error" }
+  /v1/me/erase:
+    post:
+      summary: Erase your own account (shared mode only; export.md, Erase)
+      description: Removes every row of the signed-in user's owner, the users row and ledger included, and clears the session cookie.
+      requestBody: { $ref: "#/components/requestBodies/EraseConfirm" }
+      responses:
+        "204": { description: Erased }
+        "400": { $ref: "#/components/responses/Error" }
+        "501": { $ref: "#/components/responses/Error" }
   /v1/agents/hived:
     post:
       summary: Bind a hiveD agent to the signed-in user (shared mode only, ADR-0015)
@@ -926,6 +949,15 @@ components:
               enum: [invalid, not_found, version_conflict, duplicate_key, scope_not_editable, invalid_state, stale, unsupported_media_type, unauthorized, forbidden, forbidden_host, conflict, internal]
             message: { type: string }
   requestBodies:
+    EraseConfirm:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [confirm]
+            properties:
+              confirm: { type: string, description: "The owner id of the account being erased" }
     EntryCreate:
       required: true
       content:

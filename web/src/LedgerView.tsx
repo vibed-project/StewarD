@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, errorMessage } from "./api";
+import { EraseAccount } from "./EraseAccount";
 import { ExportButton } from "./ExportButton";
 import { formatTime, shortHash } from "./format";
 import { readableSpaces, useSession } from "./session";
@@ -56,6 +57,7 @@ export function LedgerView({ entryFilter, onClearEntryFilter }: { entryFilter: s
           with its hashes. Restricted entries are in it in plain text, so keep it as carefully as the database. The export
           itself is recorded here. <code>stewardd ledger verify --file</code> checks the file without a server.
         </p>
+        <EraseAccount />
       </section>
 
       <section className="agents">

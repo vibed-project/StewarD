@@ -1,5 +1,6 @@
 // Package erase removes a user's data for good (ADR-0017,
-// spec/export.md): one entry with every version (forget).
+// spec/export.md): one entry with every version (forget), or a whole
+// account in shared mode (erase).
 package erase
 
 import (

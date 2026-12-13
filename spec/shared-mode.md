@@ -126,6 +126,8 @@ kind (400 `invalid`). `org` and `team` entries must not be `restricted`.
   other id is 404 `not_found`.
 - An org admin cannot disable themself (409 `conflict`). Disabling a
   user ends their sessions at once.
+- Erasing an account (a user's own, or a disabled user's by an org
+  admin) is specified in [export.md](export.md#erase-shared-mode-only).
 
 ## Web UI
 
@@ -140,7 +142,9 @@ between the admin-token login (local) and "Sign in" through
 - Organization: org entries, editable by org admins.
 - Team: the user's team, editable by its admins; org admins choose any
   team to read.
-- Users (org admins): the user list, disable and enable.
+- Users (org admins): the user list, disable and enable, and erase for
+  disabled users (shown as "erased" afterwards).
+- Who read what: "Erase my account", with a typed confirmation.
 
 
 
