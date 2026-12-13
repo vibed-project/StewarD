@@ -17,6 +17,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/vibed-project/StewarD/internal/auth"
 	"github.com/vibed-project/StewarD/internal/identity"
 	"github.com/vibed-project/StewarD/internal/profile"
 )
@@ -75,6 +76,8 @@ type OIDC struct {
 	ClientSecretFile string   `yaml:"client_secret_file"`
 	GroupsClaim      string   `yaml:"groups_claim"`
 	AllowedGroups    []string `yaml:"allowed_groups"`
+	// ExtraScopes are requested besides openid and profile.
+	ExtraScopes []string `yaml:"extra_scopes"`
 }
 
 // Roles maps groups to the org admin role and to teams.
@@ -171,6 +174,9 @@ func (c Config) validateShared() error {
 	}
 	if err := c.RoleConfig().Validate(); err != nil {
 		errs = append(errs, fmt.Errorf("roles: %w", err))
+	}
+	if err := auth.CheckScopes(c.OIDC.ExtraScopes); err != nil {
+		errs = append(errs, fmt.Errorf("oidc.extra_scopes: %w", err))
 	}
 	hives := map[string]bool{}
 	for i, ti := range c.TrustedIssuers {

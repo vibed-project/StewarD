@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
@@ -152,6 +153,9 @@ type Config struct {
 	// GroupsClaim names the ID token claim with the user's groups;
 	// default "groups".
 	GroupsClaim string
+	// ExtraScopes are requested besides openid and profile, e.g.
+	// "groups" for providers that send groups only when asked.
+	ExtraScopes []string
 	Roles       identity.RoleConfig
 	// HTTPClient talks to the issuer; default http.DefaultClient.
 	HTTPClient *http.Client
@@ -176,6 +180,15 @@ func NewLogin(ctx context.Context, cfg Config, st store.Store, now func() time.T
 	if err := cfg.Roles.Validate(); err != nil {
 		return nil, err
 	}
+	if err := CheckScopes(cfg.ExtraScopes); err != nil {
+		return nil, err
+	}
+	scopes := []string{oidc.ScopeOpenID, "profile"}
+	for _, sc := range cfg.ExtraScopes {
+		if !slices.Contains(scopes, sc) {
+			scopes = append(scopes, sc)
+		}
+	}
 	if cfg.GroupsClaim == "" {
 		cfg.GroupsClaim = "groups"
 	}
@@ -197,13 +210,33 @@ func NewLogin(ctx context.Context, cfg Config, st store.Store, now func() time.T
 		cfg: cfg,
 		oauth: oauth2.Config{
 			ClientID: cfg.ClientID, ClientSecret: cfg.ClientSecret, RedirectURL: cfg.RedirectURL,
-			Endpoint: provider.Endpoint(), Scopes: []string{oidc.ScopeOpenID, "profile"},
+			Endpoint: provider.Endpoint(), Scopes: scopes,
 		},
 		verifier: provider.Verifier(&oidc.Config{ClientID: cfg.ClientID, Now: now}),
 		store:    st,
 		sessions: Sessions{Store: st, Now: now},
 		client:   client,
 	}, nil
+}
+
+// CheckScopes accepts extra scopes that are OAuth scope tokens
+// (RFC 6749 section 3.3: printable ASCII without space, '"' and '\'),
+// each at most 128 bytes and named once.
+func CheckScopes(scopes []string) error {
+	seen := map[string]bool{}
+	for _, sc := range scopes {
+		ok := sc != "" && len(sc) <= 128 && !seen[sc]
+		for _, c := range []byte(sc) {
+			if c < 0x21 || c > 0x7e || c == '"' || c == '\\' {
+				ok = false
+			}
+		}
+		if !ok {
+			return fmt.Errorf("auth: extra scope %q: must be a scope token (no spaces or quotes), named once", sc)
+		}
+		seen[sc] = true
+	}
+	return nil
 }
 
 // Sessions returns the session handling that Login uses.

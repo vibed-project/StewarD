@@ -9,6 +9,7 @@ oidc:
   clientID: steward
   existingSecret: steward-oidc
   allowedGroups: [steward-users]
+  extraScopes: [groups, email]
 roles:
   orgAdmin: [steward-admins]
   teams:

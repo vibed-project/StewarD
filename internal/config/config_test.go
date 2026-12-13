@@ -18,6 +18,7 @@ oidc:
   client_id: steward
   client_secret_file: /run/secrets/oidc
   allowed_groups: [steward-users]
+  extra_scopes: [groups]
 roles:
   org_admin: [steward-admins]
   teams:
@@ -38,7 +39,8 @@ func TestParseShared(t *testing.T) {
 	}
 	rc := c.RoleConfig()
 	if c.Mode != ModeShared || c.OIDC.GroupsClaim != "groups" || len(rc.AllowedGroups) != 1 ||
-		rc.Teams["platform"].Admins[0] != "team-platform-leads" || c.PublicBase() != "https://steward.example.org" {
+		rc.Teams["platform"].Admins[0] != "team-platform-leads" || c.PublicBase() != "https://steward.example.org" ||
+		len(c.OIDC.ExtraScopes) != 1 || c.OIDC.ExtraScopes[0] != "groups" {
 		t.Errorf("config = %+v", c)
 	}
 }
@@ -81,6 +83,7 @@ func TestParseRefusals(t *testing.T) {
 		{"group in two teams", "admins: [team-platform-leads]", "roles"},
 		{"bad key", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "64 hex"},
 		{"bad mode", "mode: shared", "use local or shared"},
+		{"bad extra scope", "extra_scopes: [groups]", "oidc.extra_scopes"},
 	}
 	repl := map[string]string{
 		"unknown key":             "mode: shared\ncolour: blue\n",
@@ -92,6 +95,7 @@ func TestParseRefusals(t *testing.T) {
 		"no database":             "",
 		"no client secret":        "",
 		"http issuer":             "http://idp.example.org/realms/acme",
+		"bad extra scope":         "extra_scopes: [\"two words\"]",
 		"group in two teams":      "admins: [team-platform-leads]\n    data:\n      members: [team-platform]",
 		"bad key":                 "abcd",
 		"bad mode":                "mode: cluster",

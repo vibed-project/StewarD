@@ -29,6 +29,7 @@ oidc:
   client_secret_file: /run/secrets/oidc-client-secret
   groups_claim: groups            # default "groups"
   allowed_groups: [steward-users] # optional; empty means any user of the issuer
+  extra_scopes: [groups]          # optional; requested besides openid and profile
 roles:
   org_admin: [steward-admins]     # groups whose members are org admins
   teams:                          # team id → groups

@@ -18,10 +18,11 @@ that every member's agents receive. Local mode does not change.
 - PostgreSQL (the tests run against Postgres 17).
 - An OIDC provider. Register StewarD as a confidential client with the
   redirect URI `<public_url>/v1/auth/callback`. StewarD asks for the
-  `openid` and `profile` scopes, so configure the provider to put the
-  users' groups in the ID token (claim `groups` by default). Providers
-  that only send groups for a `groups` scope, such as Dex, sign users
-  in but give them no roles.
+  `openid` and `profile` scopes and puts the users' groups from the ID
+  token (claim `groups` by default) into roles. If your provider sends
+  groups only when asked for a `groups` scope, as Dex and Okta do, set
+  `extra_scopes: [groups]`; without it, users get no roles, and with
+  `allowed_groups` set nobody can sign in.
 - A public HTTPS URL. Terminate TLS in StewarD (`tls`) or at an ingress
   in front of it.
 
@@ -47,6 +48,7 @@ oidc:
   client_secret_file: /run/secrets/oidc-client-secret
   groups_claim: groups            # default "groups"
   allowed_groups: [steward-users] # optional; empty means any user of the issuer
+  extra_scopes: [groups]          # optional; requested besides openid and profile
 roles:
   org_admin: [steward-admins]     # groups whose members are org admins
   teams:                          # team id → groups

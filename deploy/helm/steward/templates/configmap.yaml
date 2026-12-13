@@ -8,7 +8,8 @@
     "client_id" (required "oidc.clientID is required" .Values.oidc.clientID)
     "client_secret_file" "/etc/steward/oidc/client-secret"
     "groups_claim" .Values.oidc.groupsClaim
-    "allowed_groups" .Values.oidc.allowedGroups)
+    "allowed_groups" .Values.oidc.allowedGroups
+    "extra_scopes" .Values.oidc.extraScopes)
   "roles" (dict "org_admin" .Values.roles.orgAdmin "teams" .Values.roles.teams)
 -}}
 {{- if .Values.tls.existingSecret }}

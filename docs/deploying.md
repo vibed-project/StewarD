@@ -29,11 +29,10 @@ writable path. The web UI is built in.
 1. **Postgres.** A database and a user that may create tables in it.
    StewarD applies its migrations at startup.
 2. **OIDC client.** Register a confidential client with the redirect
-   URI `<publicURL>/v1/auth/callback`. StewarD asks for the `openid` and
-   `profile` scopes, so the provider must put the user's groups in the ID
-   token without a `groups` scope (claim `groups` by default). Providers
-   that only send groups for a `groups` scope, such as Dex, sign users in
-   but give them no roles.
+   URI `<publicURL>/v1/auth/callback`. StewarD reads the user's groups
+   from the ID token (claim `groups` by default). If the provider sends
+   them only for a `groups` scope, as Dex and Okta do, set
+   `oidc.extraScopes: [groups]`.
 3. **Secrets.** Create them in the release's namespace; the chart only
    references them:
 
@@ -85,7 +84,7 @@ All values, with comments:
 |---|---|
 | `publicURL` | The URL people and agents use. Requests for another host are refused, and the ingress uses its host. |
 | `database.existingSecret`, `database.key` | Secret and key holding the Postgres URL. |
-| `oidc.*` | Issuer, client id, the client secret's Secret, groups claim, allowed groups. |
+| `oidc.*` | Issuer, client id, the client secret's Secret, groups claim, allowed groups, extra scopes. |
 | `roles.orgAdmin`, `roles.teams` | Groups that make org admins and team members or admins. |
 | `trustedIssuers` | hiveD Keepers whose run tokens are accepted: `hive` and `keys` (`kid`, `publicKeyHex`). |
 | `ingress.*` | An Ingress for `publicURL`'s host, with an optional TLS Secret. |

@@ -241,7 +241,7 @@ func serveShared(ctx context.Context, cfg config.Config, log *slog.Logger) error
 	defer st.Close()
 	roles := cfg.RoleConfig()
 	login, err := auth.NewLogin(ctx, auth.Config{Issuer: cfg.OIDC.Issuer, ClientID: cfg.OIDC.ClientID, ClientSecret: secret,
-		RedirectURL: cfg.PublicBase() + "/v1/auth/callback", GroupsClaim: cfg.OIDC.GroupsClaim, Roles: roles}, st, time.Now)
+		RedirectURL: cfg.PublicBase() + "/v1/auth/callback", GroupsClaim: cfg.OIDC.GroupsClaim, ExtraScopes: cfg.OIDC.ExtraScopes, Roles: roles}, st, time.Now)
 	if err != nil {
 		return err
 	}

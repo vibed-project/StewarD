@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -44,7 +45,10 @@ type fixture struct {
 	clock *clock
 }
 
-func setup(t *testing.T) fixture {
+func setup(t *testing.T) fixture { return setupScopes(t, nil) }
+
+// setupScopes requests the extra scopes at login.
+func setupScopes(t *testing.T, extra []string) fixture {
 	t.Helper()
 	idp := oidcfake.New("steward", "s3cret")
 	t.Cleanup(idp.Close)
@@ -56,7 +60,8 @@ func setup(t *testing.T) fixture {
 	// The fake provider signs with the real time; the clock starts there.
 	c := &clock{t: time.Now().UTC()}
 	l, err := NewLogin(ctx, Config{Issuer: idp.URL, ClientID: "steward", ClientSecret: "s3cret",
-		RedirectURL: "https://steward.example.org/v1/auth/callback", Roles: roles, HTTPClient: idp.Client()}, st, c.Now)
+		RedirectURL: "https://steward.example.org/v1/auth/callback", Roles: roles, HTTPClient: idp.Client(),
+		ExtraScopes: extra}, st, c.Now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -284,6 +289,44 @@ func TestCleanup(t *testing.T) {
 	}
 }
 
+// A provider that sends groups only for the "groups" scope (Dex, Okta)
+// needs it in ExtraScopes; without it, nobody gets past allowed_groups.
+func TestLoginExtraScopes(t *testing.T) {
+	ada := oidcfake.Identity{Subject: "ada", Name: "Ada", Groups: []string{"steward-users", "steward-admins", "team-data"}}
+
+	without := setup(t)
+	without.idp.SetFaults(oidcfake.Faults{GroupsNeedScope: true})
+	if _, _, err := without.signIn(t, ada); !errors.Is(err, identity.ErrNotAllowed) {
+		t.Errorf("without the groups scope: %v", err)
+	}
+
+	with := setupScopes(t, []string{"groups", "openid", "email"})
+	with.idp.SetFaults(oidcfake.Faults{GroupsNeedScope: true})
+	to, err := with.login.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, _ := url.Parse(to)
+	if got := u.Query().Get("scope"); got != "openid profile groups email" {
+		t.Errorf("scope = %q", got)
+	}
+	_, user, err := with.signIn(t, ada)
+	if err != nil || user.TeamID != "data" || !slices.Equal(user.Roles, []string{"org_admin"}) {
+		t.Errorf("with the groups scope = %+v, %v", user, err)
+	}
+}
+
+func TestCheckScopes(t *testing.T) {
+	if err := CheckScopes([]string{"groups", "offline_access", "api://x/.default"}); err != nil {
+		t.Error(err)
+	}
+	for _, bad := range [][]string{{""}, {"a b"}, {`a"b`}, {`a\b`}, {"grüße"}, {"groups", "groups"}, {strings.Repeat("a", 129)}} {
+		if err := CheckScopes(bad); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}
+
 func TestNewLoginChecksConfig(t *testing.T) {
 	idp := oidcfake.New("steward", "x")
 	defer idp.Close()
@@ -296,6 +339,7 @@ func TestNewLoginChecksConfig(t *testing.T) {
 		"no redirect":     {Issuer: idp.URL, ClientID: "steward"},
 		"bad roles":       {Issuer: idp.URL, ClientID: "steward", RedirectURL: "https://x/cb", Roles: bad, HTTPClient: idp.Client()},
 		"issuer mismatch": {Issuer: idp.URL + "/other", ClientID: "steward", RedirectURL: "https://x/cb", HTTPClient: idp.Client()},
+		"bad scope":       {Issuer: idp.URL, ClientID: "steward", RedirectURL: "https://x/cb", HTTPClient: idp.Client(), ExtraScopes: []string{"a b"}},
 	} {
 		if _, err := NewLogin(ctx, cfg, st, nil); err == nil {
 			t.Errorf("%s accepted", name)

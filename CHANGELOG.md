@@ -13,8 +13,9 @@ spec/shared-mode.md, docs/shared-mode.md, docs/deploying.md.
   `/healthz` and `/readyz` in both modes.
 - **Sign-in and roles.** Authorization code flow with PKCE and
   server-side sessions. Org admin, team member and team admin come from
-  the provider's groups; one team per user. Org admins can disable and
-  enable users.
+  the provider's groups; one team per user. `oidc.extra_scopes` asks
+  for more scopes, such as `groups` for Dex and Okta. Org admins can
+  disable and enable users.
 - **Org and team entries.** Edited by their admins under
   `/v1/org/entries` and `/v1/teams/{id}/entries`; every member's agents
   receive the org's and their team's entries with their own, merged as

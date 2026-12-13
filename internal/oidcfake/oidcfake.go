@@ -13,6 +13,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -36,6 +38,9 @@ type Faults struct {
 	WrongAudience bool // ID token is for another client
 	Expired       bool // ID token expired an hour ago
 	SkipPKCECheck bool // accept any code verifier
+	// GroupsNeedScope sends groups only when the login asked for the
+	// "groups" scope, as Dex and Okta do.
+	GroupsNeedScope bool
 }
 
 // Server is a running fake provider. Its URL is the issuer.
@@ -58,6 +63,7 @@ type grant struct {
 	nonce       string
 	challenge   string
 	redirectURI string
+	scopes      []string
 }
 
 const kid = "oidcfake-1"
@@ -125,7 +131,8 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 	}
 	code := random()
 	s.mu.Lock()
-	s.codes[code] = grant{user: s.user, nonce: q.Get("nonce"), challenge: q.Get("code_challenge"), redirectURI: q.Get("redirect_uri")}
+	s.codes[code] = grant{user: s.user, nonce: q.Get("nonce"), challenge: q.Get("code_challenge"), redirectURI: q.Get("redirect_uri"),
+		scopes: strings.Fields(q.Get("scope"))}
 	s.mu.Unlock()
 	to, err := url.Parse(q.Get("redirect_uri"))
 	if err != nil {
@@ -174,7 +181,7 @@ func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 	if g.user.Name != "" {
 		claims["name"] = g.user.Name
 	}
-	if g.user.Groups != nil {
+	if g.user.Groups != nil && (!faults.GroupsNeedScope || slices.Contains(g.scopes, "groups")) {
 		claims["groups"] = g.user.Groups
 	}
 	for k, v := range g.user.Claims {

@@ -11,6 +11,7 @@ oidc:
   issuer: https://dex.steward.svc:5556/dex
   clientID: steward
   existingSecret: steward-oidc
+  extraScopes: [groups]   # Dex sends groups only for this scope
 roles:
   orgAdmin: [steward-admins]
   teams:

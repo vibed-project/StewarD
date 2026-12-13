@@ -30,6 +30,9 @@ oidc:
   groupsClaim: groups
   # Only members of these groups may sign in; empty allows any user.
   allowedGroups: []
+  # Scopes besides openid and profile, e.g. [groups] for providers that
+  # send groups only when asked (Dex, Okta).
+  extraScopes: []
 
 roles:
   # Groups whose members are org admins.
