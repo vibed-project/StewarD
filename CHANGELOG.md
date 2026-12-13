@@ -14,6 +14,9 @@
   (spec/export.md, step 3, which was not implemented). A ledger swapped
   for another valid chain, removed or added now breaks verification.
   `--json` gains an `imported` list.
+- **An older stewardd refuses a newer database.** Both drivers stop
+  with an error naming the schema versions when the database was
+  migrated further than the binary knows, instead of opening it.
 
 ## Unreleased — M5 (your data)
 

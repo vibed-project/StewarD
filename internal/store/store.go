@@ -6,6 +6,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/vibed-project/StewarD/internal/ledger"
@@ -21,7 +22,18 @@ var (
 	// ErrDuplicateKey: a live entry with the same owner, scope, category
 	// and key already exists (spec/merge-rules.md).
 	ErrDuplicateKey = errors.New("duplicate merge key at this scope")
+	// ErrNewerSchema: a newer StewarD migrated the database further than
+	// this one knows. Migrations only go forward, so it refuses to open
+	// it (ADR-0018).
+	ErrNewerSchema = errors.New("the database was upgraded by a newer stewardd")
 )
+
+// NewerSchema returns ErrNewerSchema for a database at schema version
+// current when the binary knows up to latest.
+func NewerSchema(current, latest int) error {
+	return fmt.Errorf("%w (schema version %d, this stewardd knows up to %d): run the newer stewardd, or restore the backup taken before the upgrade",
+		ErrNewerSchema, current, latest)
+}
 
 // ListOptions filters ListEntries.
 type ListOptions struct {

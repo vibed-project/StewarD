@@ -79,7 +79,13 @@ There are no releases yet; you upgrade by building a newer commit.
 
 Database migrations run automatically when `stewardd` opens the
 database. They only go forward, so keep the backup if you may want to
-go back to the older binary.
+go back to the older binary: an older `stewardd` refuses a database
+that a newer one has upgraded, instead of writing to a schema it does
+not know:
+
+```
+stewardd: the database was upgraded by a newer stewardd (schema version 8, this stewardd knows up to 7): run the newer stewardd, or restore the backup taken before the upgrade
+```
 
 **Shared mode:** back up Postgres, then roll out the new image, for
 example with `helm upgrade`
