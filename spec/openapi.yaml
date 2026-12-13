@@ -445,7 +445,7 @@ paths:
         "400": { $ref: "#/components/responses/Error" }
   /v1/ledger/verify:
     get:
-      summary: Verify the hash chain (see ledger.md)
+      summary: Verify the hash chain (see ledger.md); import events must name an imported chain (export.md, step 3)
       parameters:
         - { name: head_seq, in: query, schema: { type: integer, minimum: 1 }, description: Recorded head seq; give with head_hash }
         - { name: head_hash, in: query, schema: { type: string, pattern: "^[0-9a-f]{64}$" } }
@@ -525,7 +525,7 @@ paths:
                         imported_at: { type: string, format: date-time }
                         count: { type: integer }
                         head: { type: [object, "null"], properties: { seq: { type: integer }, hash: { type: string } } }
-                        verify: { type: object, description: "As GET /v1/ledger/verify answers: ok, count, head, broken_seq, reason" }
+                        verify: { type: object, description: "As GET /v1/ledger/verify answers: ok, count, head, broken_seq, reason. Includes the link check: exactly one import event names this chain's head (export.md, step 3)" }
   /v1/org/export:
     post:
       summary: Export the org space (shared mode, org admin); no ledger, no event

@@ -6,6 +6,14 @@
   the committed copy is current), `make test-pg` and `make test-e2e` on
   every pull request and push to `main`. `make check` now also checks
   gofmt in `test/`.
+- **Imported ledgers are verified with yours.** `stewardd ledger verify`
+  on the database now checks every imported ledger too, and all
+  verification (database, `--file`, `GET /v1/ledger/verify`, the
+  imported ledgers table) checks that each import record names exactly
+  one imported ledger and each imported ledger is named once
+  (spec/export.md, step 3, which was not implemented). A ledger swapped
+  for another valid chain, removed or added now breaks verification.
+  `--json` gains an `imported` list.
 
 ## Unreleased — M5 (your data)
 

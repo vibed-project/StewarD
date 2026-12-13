@@ -79,14 +79,14 @@ type importedChain struct {
 }
 
 func (h *Handler) listImported(w http.ResponseWriter, r *http.Request) {
-	ls, err := h.store.ListImportedLedgers(r.Context(), h.owner(r))
+	s, err := export.VerifyStored(r.Context(), h.store, h.owner(r), nil)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	out := make([]importedChain, 0, len(ls))
-	for _, l := range ls {
-		c := importedChain{OwnerID: l.SourceOwnerID, ImportedAt: l.ImportedAt, Count: len(l.Events), Verify: ledger.Verify(l.Events, nil)}
+	out := make([]importedChain, 0, len(s.Imported))
+	for i, l := range s.Imported {
+		c := importedChain{OwnerID: l.SourceOwnerID, ImportedAt: l.ImportedAt, Count: len(l.Events), Verify: s.Results[i]}
 		if n := len(l.Events); n > 0 {
 			c.Head = &ledger.Head{Seq: l.Events[n-1].Seq, Hash: l.Events[n-1].Hash}
 		}
