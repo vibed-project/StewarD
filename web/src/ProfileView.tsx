@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, errorMessage } from "./api";
+import { ExportButton } from "./ExportButton";
 import { formatTime } from "./format";
 import { draftFrom, emptyDraft, EntryForm, formLabel, toInput, TypedSummary } from "./EntryForm";
 import type { Draft } from "./EntryForm";
@@ -89,6 +90,15 @@ export function ProfileView({
   return (
     <div className="profile">
       {intro && <p className="muted">{intro}</p>}
+      {!own && canWrite && (
+        <div className="toolbar">
+          <ExportButton
+            space={space}
+            label={space.kind === "org" ? "Export the org entries" : "Export the team entries"}
+          />
+          <span className="muted small">Every version of every entry here, as JSON. Space exports have no ledger.</span>
+        </div>
+      )}
       {own && (
         <div className="toolbar">
           <label>

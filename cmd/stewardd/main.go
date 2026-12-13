@@ -26,6 +26,7 @@ import (
 	"github.com/vibed-project/StewarD/internal/api"
 	"github.com/vibed-project/StewarD/internal/auth"
 	"github.com/vibed-project/StewarD/internal/config"
+	"github.com/vibed-project/StewarD/internal/export"
 	"github.com/vibed-project/StewarD/internal/identity"
 	"github.com/vibed-project/StewarD/internal/ledger"
 	"github.com/vibed-project/StewarD/internal/mcpremote"
@@ -62,8 +63,12 @@ Usage:
   stewardd agents list | approve AGENT | add AGENT | revoke AGENT [--key FP]
       See and decide which agents may read your profile. approve and add
       ask you to confirm at a terminal.
-  stewardd ledger verify [--db PATH] [--head-seq N --head-hash HEX] [--json]
-      Recompute the ledger hash chain. Exit status 1 if it is broken.
+  stewardd ledger verify [--db PATH | --file EXPORT] [--head-seq N --head-hash HEX] [--json]
+      Recompute the ledger hash chain, or every chain in an export file,
+      offline. Exit status 1 if one is broken.
+  stewardd export [--db PATH] [--out FILE]
+      Write all your data (every entry version, agents, grants, suggestions
+      and the ledger) as one JSON file, to stdout or a new FILE.
   stewardd version
 
 The default database is %s.
@@ -108,6 +113,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		err = cmdUI(args[1:], stdout, stderr)
 	case "agents":
 		err = cmdAgents(ctx, args[1:], stdout, stderr)
+	case "export":
+		err = cmdExport(ctx, args[1:], stdout, stderr)
 	case "ledger":
 		if len(args) < 2 || args[1] != "verify" {
 			err = usageError{"usage: stewardd ledger verify [flags]"}
@@ -487,8 +494,12 @@ func cmdLedgerVerify(ctx context.Context, args []string, stdout, stderr io.Write
 	headSeq := fs.Int64("head-seq", 0, "seq of a previously recorded head (with --head-hash)")
 	headHash := fs.String("head-hash", "", "hash of a previously recorded head (with --head-seq)")
 	asJSON := fs.Bool("json", false, "print the result as JSON")
+	file := fs.String("file", "", "verify the chains in this export file instead of the database")
 	if err := parse(fs, args); err != nil {
 		return false, err
+	}
+	if *file != "" && setFlags(fs)["db"] {
+		return false, usageError{"--db and --file: give one"}
 	}
 	var expected *ledger.Head
 	if *headSeq != 0 || *headHash != "" {
@@ -496,6 +507,9 @@ func cmdLedgerVerify(ctx context.Context, args []string, stdout, stderr io.Write
 			return false, usageError{"--head-seq (>= 1) and --head-hash (64 hex characters) must be given together"}
 		}
 		expected = &ledger.Head{Seq: *headSeq, Hash: strings.ToLower(*headHash)}
+	}
+	if *file != "" {
+		return verifyExportFile(*file, expected, *asJSON, stdout)
 	}
 	if _, err := os.Stat(*dbPath); err != nil {
 		return false, fmt.Errorf("database %s: %w", *dbPath, err)
@@ -526,6 +540,92 @@ func cmdLedgerVerify(ctx context.Context, args []string, stdout, stderr io.Write
 		fmt.Fprintln(stdout, "Keep the head somewhere else; passing it back with --head-seq/--head-hash detects removal of newer records.")
 	}
 	return !r.OK, nil
+}
+
+func verifyExportFile(path string, expected *ledger.Head, asJSON bool, stdout io.Writer) (broken bool, err error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	rep, err := export.Verify(f, expected)
+	if err != nil {
+		return false, fmt.Errorf("%s: %w", path, err)
+	}
+	if asJSON {
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(rep)
+		return !rep.OK, nil
+	}
+	if len(rep.Chains) == 0 {
+		fmt.Fprintf(stdout, "OK: a %s export of %s; it holds no ledger.\n", rep.Space, rep.OwnerID)
+		return false, nil
+	}
+	for _, c := range rep.Chains {
+		name := "ledger of " + c.OwnerID
+		if c.Imported {
+			name = "imported ledger of " + c.OwnerID
+		}
+		switch {
+		case !c.OK:
+			fmt.Fprintf(stdout, "BROKEN %s at seq %d: %s\n%d records verified before the break.\n", name, c.Broken, c.Reason, c.Count)
+		case c.Head == nil:
+			fmt.Fprintf(stdout, "OK: %s is empty.\n", name)
+		default:
+			fmt.Fprintf(stdout, "OK: %s, %d records verified.\nhead seq %d\nhead hash %s\n", name, c.Count, c.Head.Seq, c.Head.Hash)
+		}
+	}
+	return !rep.OK, nil
+}
+
+// ---- export
+
+func cmdExport(ctx context.Context, args []string, stdout, stderr io.Writer) (err error) {
+	fs, dbPath := newFlags("export", stderr)
+	out := fs.String("out", "", "write to this new file (mode 0600) instead of stdout")
+	if err := parse(fs, args); err != nil {
+		return err
+	}
+	if _, err := os.Stat(*dbPath); err != nil {
+		return fmt.Errorf("database %s: %w", *dbPath, err)
+	}
+	// The file is created before the export is recorded, so an existing
+	// file does not leave an export event for nothing.
+	w := stdout
+	if *out != "" {
+		f, err := os.OpenFile(*out, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err != nil {
+			return err
+		}
+		defer func() {
+			if cerr := f.Close(); err == nil {
+				err = cerr
+			}
+			if err != nil {
+				os.Remove(*out)
+			}
+		}()
+		w = f
+	}
+	st, err := sqlite.Open(ctx, *dbPath, sqlite.Options{})
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	d, err := export.Build(ctx, st, export.Options{Mode: "local", Space: export.SpaceUser, OwnerID: ownerID,
+		Client: ledger.ClientCLI, ServerVersion: version.Version, Now: time.Now()})
+	if err != nil {
+		return err
+	}
+	if err := export.Write(w, d); err != nil {
+		return err
+	}
+	if *out != "" {
+		fmt.Fprintf(stderr, "stewardd: wrote %s (entry versions: %d, ledger records: %d). It holds restricted entries in plain text; keep it like the database.\n",
+			*out, len(d.EntryVersions), len(d.Ledger.Events))
+	}
+	return nil
 }
 
 // ---- database location

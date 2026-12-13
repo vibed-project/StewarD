@@ -1,8 +1,9 @@
 # Export, import, forget and erase
 
 Normative source: [ADR-0017](../docs/adr/ADR-0017-data-portability.md).
-JSON Schema: [export.schema.json](export.schema.json). Status: M5
-(specified; not implemented yet).
+JSON Schema: [export.schema.json](export.schema.json). Status: M5.
+Export and offline verification are implemented; import, forget and
+erase are specified, not implemented yet.
 
 ## Export document
 
@@ -45,9 +46,22 @@ header fields): spaces have no keys, grants or ledger (ADR-0013).
 | An org admin | `org`, `space = org` | none |
 | A team admin | their team, `space = team` | none |
 
-The `export` event is appended before the data is read, so the file's
-`ledger.head` is that event. Nobody exports another user's owner
-through StewarD.
+The `export` event is appended before the data is read, in the same
+transaction, so the file's `ledger.head` is that event. Nobody exports
+another user's owner through StewarD.
+
+| Interface | Exports |
+|---|---|
+| `POST /v1/export` (admin token or session) | the caller's own owner; event `client: rest` |
+| `POST /v1/org/export` (org admin) | `org` |
+| `POST /v1/teams/{team}/export` (that team's admin) | `team:<team>` |
+| `stewardd export [--db PATH] [--out FILE]` | `local`; event `client: cli`. `--out` is created with mode 0600 and must not exist; it is created before the event is appended |
+
+The routes are `POST` because an export appends to the ledger, and the
+cross-origin protection covers only non-safe methods. Responses carry
+`Content-Disposition: attachment; filename="steward-export-<space>-<UTC
+time>.json"` and `Cache-Control: no-store`. A file is read back with at
+most 256 MiB.
 
 ## Offline verification
 
@@ -59,7 +73,11 @@ database. For each Chain in `ledger` and `imported_ledgers` it:
 2. checks that `head` equals the last event (or is null when there are
    none);
 3. for each `import` event in a chain, checks that its `import_head`
-   equals the head of exactly one chain in `imported_ledgers`.
+   equals the head of exactly one chain in `imported_ledgers` (with
+   import, not implemented yet);
+4. refuses a record whose fields, without `hash`, do not canonicalize
+   to what this version writes (an unknown field would otherwise go
+   unchecked).
 
 It reports the first failure with the chain's owner and `seq`. A
 recorded head (`--head-seq`, `--head-hash`) is checked against

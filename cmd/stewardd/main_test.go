@@ -392,3 +392,63 @@ func TestStdioKeyFirstRunAndStates(t *testing.T) {
 		t.Errorf("reruns registered %d keys", len(keys))
 	}
 }
+
+func TestExportAndVerifyFile(t *testing.T) {
+	db := seed(t)
+	out := filepath.Join(t.TempDir(), "export.json")
+	code, stdout, stderr := runCmd(t, "export", "--db", db, "--out", out)
+	if code != 0 || stdout != "" || !strings.Contains(stderr, "ledger records: 3)") {
+		t.Fatalf("export: %d %q %q", code, stdout, stderr)
+	}
+	fi, err := os.Stat(out)
+	if err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("export file: %v %v", fi, err)
+	}
+	// The export is recorded, so the database chain now has 3 records too.
+	if code, out, _ := runCmd(t, "ledger", "verify", "--db", db); code != 0 || !strings.Contains(out, "OK: 3 records verified.") {
+		t.Errorf("verify db after export: %d %q", code, out)
+	}
+	code, vout, _ := runCmd(t, "ledger", "verify", "--file", out)
+	if code != 0 || !strings.Contains(vout, "OK: ledger of local, 3 records verified.") {
+		t.Fatalf("verify file: %d %q", code, vout)
+	}
+	m := headHashRe.FindStringSubmatch(vout)
+	if m == nil {
+		t.Fatalf("no head hash in %q", vout)
+	}
+	if code, o, _ := runCmd(t, "ledger", "verify", "--file", out, "--head-seq", "4", "--head-hash", m[1]); code != 1 || !strings.Contains(o, "BROKEN") {
+		t.Errorf("verify file against a later head: %d %q", code, o)
+	}
+
+	// A second export to the same file is refused before anything is recorded.
+	if code, _, stderr := runCmd(t, "export", "--db", db, "--out", out); code != 1 || !strings.Contains(stderr, "exists") {
+		t.Errorf("export over a file: %d %q", code, stderr)
+	}
+	if code, o, _ := runCmd(t, "ledger", "verify", "--db", db); code != 0 || !strings.Contains(o, "OK: 3 records verified.") {
+		t.Errorf("a refused export was recorded: %q", o)
+	}
+
+	// To stdout.
+	code, stdout, _ = runCmd(t, "export", "--db", db)
+	if code != 0 || !strings.Contains(stdout, `"format": "steward-export/1"`) {
+		t.Errorf("export to stdout: %d %.80q", code, stdout)
+	}
+
+	// Tampering is reported with exit status 1.
+	b, _ := os.ReadFile(out)
+	bad := filepath.Join(t.TempDir(), "bad.json")
+	os.WriteFile(bad, bytes.Replace(b, []byte(`"purpose": "`), []byte(`"purpose": "x`), 1), 0o600)
+	if code, o, _ := runCmd(t, "ledger", "verify", "--file", bad); code != 1 || !strings.Contains(o, "BROKEN ledger of local at seq 1") {
+		t.Errorf("verify tampered file: %d %q", code, o)
+	}
+	os.WriteFile(bad, []byte(`{"format":"other"}`), 0o600)
+	if code, _, e := runCmd(t, "ledger", "verify", "--file", bad); code != 1 || !strings.Contains(e, "not a StewarD export") {
+		t.Errorf("verify a non-export: %d %q", code, e)
+	}
+	if code, _, e := runCmd(t, "ledger", "verify", "--file", out, "--db", db); code != 2 || !strings.Contains(e, "give one") {
+		t.Errorf("--file with --db: %d %q", code, e)
+	}
+	if code, _, e := runCmd(t, "export", "--db", filepath.Join(t.TempDir(), "missing.db")); code != 1 || !strings.Contains(e, "database") {
+		t.Errorf("export of a missing database: %d %q", code, e)
+	}
+}

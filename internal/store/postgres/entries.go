@@ -31,6 +31,10 @@ func (s *Store) GetEntryVersion(ctx context.Context, ownerID, id string, version
 	return s.reader().GetEntryVersion(ctx, ownerID, id, version)
 }
 
+func (s *Store) ListEntryVersions(ctx context.Context, ownerID string) ([]profile.Entry, error) {
+	return s.reader().ListEntryVersions(ctx, ownerID)
+}
+
 func (s *Store) CreateEntry(ctx context.Context, ownerID string, e profile.Entry) (out profile.Entry, err error) {
 	err = s.inTx(ctx, func(t *tx) error { out, err = t.CreateEntry(ctx, ownerID, e); return err })
 	return out, err
@@ -97,6 +101,28 @@ func (t *tx) GetEntryVersion(ctx context.Context, ownerID, id string, version in
 		return profile.Entry{}, store.ErrNotFound
 	}
 	return e, err
+}
+
+func (t *tx) ListEntryVersions(ctx context.Context, ownerID string) ([]profile.Entry, error) {
+	if err := t.lock(ctx, ownerID, false); err != nil {
+		return nil, err
+	}
+	rows, err := t.q.QueryContext(ctx,
+		`SELECT entry_id, owner_id, scope, category, key, value, schema, sensitivity, source, version, created_at, updated_at, deleted_at
+		   FROM entry_versions WHERE owner_id = ? ORDER BY entry_id, version`, ownerID)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: list entry versions: %w", err)
+	}
+	defer rows.Close()
+	out := []profile.Entry{}
+	for rows.Next() {
+		e, err := scanEntry(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
 }
 
 func (t *tx) CreateEntry(ctx context.Context, ownerID string, in profile.Entry) (profile.Entry, error) {

@@ -37,6 +37,10 @@ type EntryReader interface {
 	GetEntry(ctx context.Context, ownerID, id string) (profile.Entry, error)
 	// GetEntryVersion returns the entry as it was at the given version.
 	GetEntryVersion(ctx context.Context, ownerID, id string, version int) (profile.Entry, error)
+	// ListEntryVersions returns every stored version of every entry of the
+	// owner, deleted entries included, ordered by id, then version
+	// (spec/export.md).
+	ListEntryVersions(ctx context.Context, ownerID string) ([]profile.Entry, error)
 }
 
 // EntryWriter changes profile entries. Every change increments the version

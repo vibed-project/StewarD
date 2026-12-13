@@ -346,6 +346,9 @@ func (s *Service) Agents(ctx context.Context) ([]Agent, error) {
 		}
 	}
 	for _, e := range evs {
+		if e.Kind.OwnerEvent() {
+			continue // the owner's own actions, not an agent
+		}
 		a := get(e.AgentID)
 		seen(a, e.TS)
 		switch {

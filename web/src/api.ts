@@ -73,6 +73,38 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   return data as T;
 }
 
+function exportPath(s: Space): string {
+  switch (s.kind) {
+    case "own":
+      return "/v1/export";
+    case "org":
+      return "/v1/org/export";
+    case "team":
+      return `/v1/teams/${enc(s.team)}/export`;
+  }
+}
+
+/**
+ * Exports a space (spec/export.md) and returns the file as the server
+ * wrote it, so its hashes still verify.
+ */
+async function exportFile(s: Space): Promise<{ blob: Blob; filename: string }> {
+  const res = await fetch(exportPath(s), { method: "POST" });
+  if (res.status === 401) window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
+  if (!res.ok) {
+    const text = await res.text();
+    let err: { code?: string; message?: string } | undefined;
+    try {
+      err = (JSON.parse(text) as { error?: { code?: string; message?: string } }).error;
+    } catch {
+      // Non-JSON bodies fall through.
+    }
+    throw new ApiError(res.status, err?.code ?? "http_" + res.status, err?.message ?? (text || "export failed"));
+  }
+  const m = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") ?? "");
+  return { blob: await res.blob(), filename: m?.[1] ?? "steward-export.json" };
+}
+
 export const api = {
   me: () => request<Me>("GET", "/v1/me"),
   listEntries: (s: Space = OWN) => request<{ entries: Entry[] }>("GET", entriesBase(s)).then((r) => r.entries),
@@ -96,7 +128,7 @@ export const api = {
   users: () => request<{ users: User[] }>("GET", "/v1/users").then((r) => r.users),
   setUserDisabled: (ownerId: string, disabled: boolean) =>
     request<User>("POST", `/v1/users/${enc(ownerId)}/${disabled ? "disable" : "enable"}`),
-  ledger: (f: { agent?: string; entry?: string; kind?: "read" | "check" }) => {
+  ledger: (f: { agent?: string; entry?: string; kind?: "read" | "check" | "export" }) => {
     const q = new URLSearchParams();
     if (f.agent) q.set("agent", f.agent);
     if (f.entry) q.set("entry", f.entry);
@@ -105,6 +137,7 @@ export const api = {
     return request<{ events: AccessEvent[] }>("GET", "/v1/ledger" + (qs ? "?" + qs : "")).then((r) => r.events);
   },
   verify: () => request<VerifyResult>("GET", "/v1/ledger/verify"),
+  exportFile,
   agents: () => request<{ agents: Agent[] }>("GET", "/v1/agents").then((r) => r.agents),
 
   login: (token: string) => request<void>("POST", "/v1/session", { token }),

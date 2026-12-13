@@ -47,8 +47,11 @@ export interface AccessEvent {
   /** Absent on M1 records, which were all deliveries, and on checks. */
   decision?: Decision;
   key_id?: string;
-  /** "check" for check_outcome records; absent on reads (ADR-0012). */
-  kind?: "check";
+  /**
+   * "check" for check_outcome records (ADR-0012); "export" for the owner's
+   * own exports (ADR-0017), whose agent_id is OWNER_AGENT. Absent on reads.
+   */
+  kind?: "check" | "export";
   outcome?: "pass" | "fail";
   error_count?: number;
   client: string;
@@ -60,6 +63,9 @@ export interface AccessEvent {
   prev_hash: string;
   hash: string;
 }
+
+/** agent_id of the owner's own records (exports). */
+export const OWNER_AGENT = "@owner";
 
 export interface VerifyResult {
   ok: boolean;

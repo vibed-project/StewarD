@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, errorMessage } from "./api";
+import { ExportButton } from "./ExportButton";
 import { formatTime, shortHash } from "./format";
 import { readableSpaces, useSession } from "./session";
-import { CATEGORY_LABEL } from "./types";
+import { CATEGORY_LABEL, OWN, OWNER_AGENT } from "./types";
 import type { AccessEvent, Agent, Entry, VerifyResult } from "./types";
 
 export function LedgerView({ entryFilter, onClearEntryFilter }: { entryFilter: string; onClearEntryFilter: () => void }) {
@@ -10,7 +11,7 @@ export function LedgerView({ entryFilter, onClearEntryFilter }: { entryFilter: s
   const [agents, setAgents] = useState<Agent[]>([]);
   const [verify, setVerify] = useState<VerifyResult | null>(null);
   const [agentFilter, setAgentFilter] = useState("");
-  const [kind, setKind] = useState<"" | "read" | "check">("");
+  const [kind, setKind] = useState<"" | "read" | "check" | "export">("");
   const [error, setError] = useState("");
   const [open, setOpen] = useState<string | null>(null);
 
@@ -42,6 +43,18 @@ export function LedgerView({ entryFilter, onClearEntryFilter }: { entryFilter: s
           {error}
         </div>
       )}
+
+      <section className="your-data">
+        <div className="category-head">
+          <h2>Your data</h2>
+          <ExportButton space={OWN} label="Export all my data" />
+        </div>
+        <p className="muted small">
+          One JSON file with every version of your entries, your agents, grants, requests and suggestions, and this ledger
+          with its hashes. Restricted entries are in it in plain text, so keep it as carefully as the database. The export
+          itself is recorded here. <code>stewardd ledger verify --file</code> checks the file without a server.
+        </p>
+      </section>
 
       <section className="agents">
         <h2>Agents</h2>
@@ -90,12 +103,17 @@ export function LedgerView({ entryFilter, onClearEntryFilter }: { entryFilter: s
 
       <section>
         <div className="category-head">
-          <h2>Reads and checks</h2>
+          <h2>Records</h2>
           <div className="form-row">
-            <select aria-label="Record kind" value={kind} onChange={(e) => setKind(e.target.value as "" | "read" | "check")}>
+            <select
+              aria-label="Record kind"
+              value={kind}
+              onChange={(e) => setKind(e.target.value as "" | "read" | "check" | "export")}
+            >
               <option value="">All records</option>
               <option value="read">Reads only</option>
               <option value="check">Checks only</option>
+              <option value="export">Your exports</option>
             </select>
             <button className="secondary" onClick={() => void load()}>
               Refresh
@@ -157,7 +175,14 @@ function VerifyBanner({ result }: { result: VerifyResult | null }) {
   );
 }
 
+/** Owner records name where the owner acted; agent records the client it reported. */
+function clientLabel(ev: AccessEvent): string {
+  if (ev.agent_id !== OWNER_AGENT) return ev.client;
+  return ev.client === "cli" ? "the command line" : "the web UI or API";
+}
+
 function DecisionChip({ ev }: { ev: AccessEvent }) {
+  if (ev.kind === "export") return <span className="chip">export</span>;
   if (ev.kind === "check") {
     return (
       <span className={"chip outcome-" + ev.outcome}>
@@ -173,6 +198,7 @@ function DecisionChip({ ev }: { ev: AccessEvent }) {
 function EventRow({ ev, open, onToggle }: { ev: AccessEvent; open: boolean; onToggle: () => void }) {
   const [delivered, setDelivered] = useState<(Entry | { id: string; version: number; missing: true })[] | null>(null);
   const spaces = readableSpaces(useSession());
+  const ownerEvent = ev.agent_id === OWNER_AGENT;
 
   useEffect(() => {
     if (!open || delivered) return;
@@ -188,19 +214,25 @@ function EventRow({ ev, open, onToggle }: { ev: AccessEvent; open: boolean; onTo
       <button className="event-head" onClick={onToggle} aria-expanded={open}>
         <span className="seq">#{ev.seq}</span>
         <span className="when small">{formatTime(ev.ts)}</span>
-        <strong>{ev.agent_id}</strong>
+        <strong>{ownerEvent ? "You" : ev.agent_id}</strong>
         <DecisionChip ev={ev} />
-        {ev.client && <span className="muted small">via {ev.client}</span>}
-        {ev.kind !== "check" && <span className="purpose">“{ev.purpose}”</span>}
-        <span className="muted small">
-          {ev.kind === "check" ? "1 expectation" : `${ev.entries.length} ${ev.entries.length === 1 ? "entry" : "entries"}`}
-        </span>
+        {ev.client && <span className="muted small">via {clientLabel(ev)}</span>}
+        {!ev.kind && <span className="purpose">“{ev.purpose}”</span>}
+        {!ownerEvent && (
+          <span className="muted small">
+            {ev.kind === "check" ? "1 expectation" : `${ev.entries.length} ${ev.entries.length === 1 ? "entry" : "entries"}`}
+          </span>
+        )}
       </button>
       {open && (
         <div className="event-body">
           <dl className="small">
-            <dt>Identity</dt>
-            <dd>{ev.identity_verified ? "verified (approved client key)" : "not verified"}</dd>
+            {!ownerEvent && (
+              <>
+                <dt>Identity</dt>
+                <dd>{ev.identity_verified ? "verified (approved client key)" : "not verified"}</dd>
+              </>
+            )}
             {ev.key_id && (
               <>
                 <dt>Client key</dt>
@@ -223,16 +255,24 @@ function EventRow({ ev, open, onToggle }: { ev: AccessEvent; open: boolean; onTo
                 <dd>{ev.workspace_id}</dd>
               </>
             )}
-            <dt>Session</dt>
-            <dd>
-              <code>{ev.session_id || "—"}</code>
-            </dd>
+            {!ownerEvent && (
+              <>
+                <dt>Session</dt>
+                <dd>
+                  <code>{ev.session_id || "—"}</code>
+                </dd>
+              </>
+            )}
             <dt>Record hash</dt>
             <dd>
               <code title={ev.hash}>{shortHash(ev.hash)}</code>
             </dd>
           </dl>
-          <h3>{ev.kind === "check" ? "Checked against" : "Delivered"}</h3>
+          {ownerEvent ? (
+            <p className="muted small">You exported all your data. Nothing was delivered to an agent.</p>
+          ) : (
+            <h3>{ev.kind === "check" ? "Checked against" : "Delivered"}</h3>
+          )}
           {ev.kind === "check" && (
             <p className="muted small">
               The agent's result {ev.outcome === "pass" ? "met" : "did not meet"} this expectation
@@ -240,7 +280,7 @@ function EventRow({ ev, open, onToggle }: { ev: AccessEvent; open: boolean; onTo
               itself is not stored.
             </p>
           )}
-          {ev.entries.length === 0 ? (
+          {ownerEvent ? null : ev.entries.length === 0 ? (
             <p className="muted small">
               Nothing was delivered{ev.decision === "pending" ? ": the client was waiting for approval" : ev.decision === "denied" ? ": access was refused" : ""}.
             </p>

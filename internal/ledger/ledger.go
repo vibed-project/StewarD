@@ -55,6 +55,24 @@ type Kind string
 // KindCheck marks a check_outcome record.
 const KindCheck Kind = "check"
 
+// KindExport marks an owner event: the owner exported their data
+// (ADR-0017, spec/export.md).
+const KindExport Kind = "export"
+
+// OwnerAgent is the agent_id of owner events. No agent id can take this
+// value: profile.ValidID has no "@".
+const OwnerAgent = "@owner"
+
+// Owner client names: the REST API (and the web UI), or the CLI on the
+// database.
+const (
+	ClientREST = "rest"
+	ClientCLI  = "cli"
+)
+
+// OwnerEvent reports whether k is a kind the owner causes, not an agent.
+func (k Kind) OwnerEvent() bool { return k == KindExport }
+
 // Outcome of a check record.
 type Outcome string
 
@@ -103,7 +121,25 @@ func (d Draft) Validate() error {
 	} else if n := utf8.RuneCountInString(d.Purpose); n > MaxPurposeLen {
 		p = append(p, fmt.Sprintf("purpose is %d characters, maximum is %d", n, MaxPurposeLen))
 	}
+	if d.Kind.OwnerEvent() != (d.AgentID == OwnerAgent) {
+		p = append(p, fmt.Sprintf("agent_id %q is only for owner events", OwnerAgent))
+	}
 	switch d.Kind {
+	case KindExport:
+		switch {
+		case d.Decision != "" || d.KeyID != "" || d.GrantID != nil || d.IdentityVerified:
+			p = append(p, "an owner event has no decision, key, grant or verified identity")
+		case d.Outcome != "" || d.ErrorCount != nil:
+			p = append(p, "only a check record has an outcome or error count")
+		case len(d.Entries) != 0:
+			p = append(p, "an export record lists no entries")
+		case d.Purpose != string(d.Kind):
+			p = append(p, fmt.Sprintf("an owner event's purpose is its kind, %q", d.Kind))
+		case d.Client != ClientREST && d.Client != ClientCLI:
+			p = append(p, fmt.Sprintf("an owner event's client is %q or %q", ClientREST, ClientCLI))
+		case d.SessionID != "" || d.WorkspaceID != "":
+			p = append(p, "an owner event has no session or workspace")
+		}
 	case "":
 		if !d.Decision.Valid() {
 			p = append(p, fmt.Sprintf("decision %q is not delivered, pending or denied", d.Decision))

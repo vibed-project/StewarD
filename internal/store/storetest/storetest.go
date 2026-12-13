@@ -45,11 +45,13 @@ func Run(t *testing.T, h Harness) {
 		{"UpdateIntoDuplicateKey", testUpdateIntoDuplicateKey},
 		{"Delete", testDelete},
 		{"VersionHistory", testVersionHistory},
+		{"ListEntryVersions", testListEntryVersions},
 		{"InTxRollsBack", testInTxRollsBack},
 		{"TypedEntryRoundTrip", testTypedEntryRoundTrip},
 		{"UpdateSetsSourceFromWriter", testUpdateSetsSourceFromWriter},
 		{"AppendAndVerifyRoundTrip", testAppendAndVerifyRoundTrip},
 		{"AppendRejectsInvalidDraft", testAppendRejectsInvalidDraft},
+		{"OwnerEvents", testOwnerEvents},
 		{"ChainsArePerOwner", testChainsArePerOwner},
 		{"AppendRollsBackWithTx", testAppendRollsBackWithTx},
 		{"ConcurrentAppendersKeepOneChain", testConcurrentAppendersKeepOneChain},
@@ -295,6 +297,45 @@ func testVersionHistory(t *testing.T, h Harness) {
 	}
 }
 
+func testListEntryVersions(t *testing.T, h Harness) {
+	s := h.Open(t)
+	a, _ := s.CreateEntry(ctx, "local", content(profile.UserScope(), profile.CategoryStyle, "tone", "one"))
+	s.UpdateEntry(ctx, "local", a.ID, 1, content(profile.UserScope(), profile.CategoryStyle, "tone", "two"))
+	s.DeleteEntry(ctx, "local", a.ID, 2)
+	b, _ := s.CreateEntry(ctx, "local", content(profile.UserScope(), profile.CategoryContext, "", "b"))
+	s.CreateEntry(ctx, "other", content(profile.UserScope(), profile.CategoryContext, "", "not mine"))
+
+	got, err := s.ListEntryVersions(ctx, "local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	type idv struct {
+		id string
+		v  int
+	}
+	var seq []idv
+	for _, e := range got {
+		if e.OwnerID != "local" {
+			t.Errorf("version of owner %q listed", e.OwnerID)
+		}
+		seq = append(seq, idv{e.ID, e.Version})
+	}
+	want := []idv{{a.ID, 1}, {a.ID, 2}, {a.ID, 3}, {b.ID, 1}}
+	if a.ID > b.ID {
+		want = []idv{{b.ID, 1}, {a.ID, 1}, {a.ID, 2}, {a.ID, 3}}
+	}
+	if fmt.Sprint(seq) != fmt.Sprint(want) {
+		t.Errorf("versions = %v, want %v", seq, want)
+	}
+	if got[len(got)-1].Deleted() != (a.ID > b.ID) {
+		t.Errorf("deleted flag wrong on last version: %+v", got[len(got)-1])
+	}
+	none, err := s.ListEntryVersions(ctx, "nobody")
+	if err != nil || none == nil || len(none) != 0 {
+		t.Errorf("empty owner = %v, %v; want [] and no error", none, err)
+	}
+}
+
 func testInTxRollsBack(t *testing.T, h Harness) {
 	s := h.Open(t)
 	boom := errors.New("boom")
@@ -398,6 +439,29 @@ func testAppendRejectsInvalidDraft(t *testing.T, h Harness) {
 	}
 	if h, _ := s.HeadEvent(ctx, "local"); h != nil {
 		t.Error("invalid draft was stored")
+	}
+}
+
+func testOwnerEvents(t *testing.T, h Harness) {
+	s := h.Open(t)
+	if _, err := s.AppendEvent(ctx, ev("claude-code", "p")); err != nil {
+		t.Fatal(err)
+	}
+	exp, err := s.AppendEvent(ctx, ledger.Draft{OwnerID: "local", AgentID: ledger.OwnerAgent, Client: ledger.ClientREST,
+		Purpose: "export", Kind: ledger.KindExport})
+	if err != nil {
+		t.Fatalf("export event: %v", err)
+	}
+	evs, err := s.ListEvents(ctx, "local", store.LedgerFilter{})
+	if err != nil || len(evs) != 2 {
+		t.Fatalf("events = %d, %v", len(evs), err)
+	}
+	got := evs[1]
+	if got.Kind != ledger.KindExport || got.AgentID != ledger.OwnerAgent || got.Decision != "" || got.Hash != exp.Hash {
+		t.Errorf("stored export event = %+v", got)
+	}
+	if r := verifyStored(t, s, "local"); !r.OK {
+		t.Errorf("verify: %+v", r)
 	}
 }
 

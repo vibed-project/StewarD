@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased — M5 (in progress: your data)
+
+Take your data with you. ADR-0017, spec/export.md,
+docs/guides/export-your-data.md.
+
+- **Export.** `stewardd export [--out FILE]`, `POST /v1/export` and
+  **Export all my data** in the web UI write one `steward-export/1`
+  JSON file: every entry version, keys without hashes, grants,
+  requests, suggestions and the ledger. Org and team admins export
+  their spaces (`POST /v1/org/export`, `POST /v1/teams/{team}/export`).
+- **Offline verification.** `stewardd ledger verify --file` checks every
+  chain in an export without a server or database.
+- **Owner records in the ledger.** An export appends a record with
+  `agent_id: "@owner"` and `kind: "export"`. `GET /v1/ledger?kind=export`
+  lists them; `kind=check` now lists only checks. The agent list leaves
+  them out. Earlier records keep their hashes.
+- **Migration 0006** (both drivers) allows the new record kinds; on
+  SQLite it rebuilds the ledger table with its rows, hashes and
+  append-only triggers.
+
 ## Unreleased — M4 (shared service)
 
 One StewarD serves an organization: people sign in through OIDC, each

@@ -370,3 +370,64 @@ func TestCheckRecords(t *testing.T) {
 		t.Errorf("failed check: %v", err)
 	}
 }
+
+func exportDraft() Draft {
+	return Draft{OwnerID: "local", AgentID: OwnerAgent, Client: ClientCLI, Purpose: "export", Kind: KindExport}
+}
+
+func TestExportRecords(t *testing.T) {
+	head, _ := Next(nil, draft("p"), "EV1", t0)
+	e, err := Next(&head, exportDraft(), "EV2", t0.Add(time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, _ := Canonical(e)
+	for _, want := range []string{`"kind":"export"`, `"agent_id":"@owner"`, `"purpose":"export"`, `"entries":[]`, `"grant_id":null`} {
+		if !strings.Contains(string(c), want) {
+			t.Errorf("canonical %s lacks %s", c, want)
+		}
+	}
+	for _, not := range []string{`"decision"`, `"key_id"`, `"outcome"`} {
+		if strings.Contains(string(c), not) {
+			t.Errorf("export record has %s: %s", not, c)
+		}
+	}
+	if r := Verify([]Event{head, e}, nil); !r.OK {
+		t.Errorf("verify: %+v", r)
+	}
+	if !KindExport.OwnerEvent() || KindCheck.OwnerEvent() || Kind("").OwnerEvent() {
+		t.Error("OwnerEvent")
+	}
+	if err := exportDraft().Validate(); err != nil {
+		t.Errorf("valid export: %v", err)
+	}
+	rest := exportDraft()
+	rest.Client = ClientREST
+	if err := rest.Validate(); err != nil {
+		t.Errorf("rest export: %v", err)
+	}
+
+	grant := "G1"
+	for name, mut := range map[string]func(*Draft){
+		"agent id":       func(d *Draft) { d.AgentID = "claude-code" },
+		"decision":       func(d *Draft) { d.Decision = DecisionDelivered },
+		"key":            func(d *Draft) { d.KeyID = "K1" },
+		"grant":          func(d *Draft) { d.GrantID = &grant },
+		"verified":       func(d *Draft) { d.IdentityVerified = true },
+		"entries":        func(d *Draft) { d.Entries = []EntryRef{{ID: "E1", Version: 1}} },
+		"purpose":        func(d *Draft) { d.Purpose = "backup" },
+		"client":         func(d *Draft) { d.Client = "claude-code" },
+		"session":        func(d *Draft) { d.SessionID = "s1" },
+		"workspace":      func(d *Draft) { d.WorkspaceID = "w1" },
+		"outcome":        func(d *Draft) { d.Outcome = OutcomePass },
+		"read as @owner": func(d *Draft) { d.Kind, d.Decision, d.Client = "", DecisionDelivered, "x" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := exportDraft()
+			mut(&d)
+			if err := d.Validate(); err == nil {
+				t.Error("accepted")
+			}
+		})
+	}
+}

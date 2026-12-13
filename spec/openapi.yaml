@@ -405,7 +405,7 @@ paths:
         - { name: entry, in: query, schema: { type: string }, description: Only events that delivered this entry (any version) }
         - { name: from, in: query, schema: { type: string, format: date-time }, description: Inclusive }
         - { name: to, in: query, schema: { type: string, format: date-time }, description: Exclusive }
-        - { name: kind, in: query, schema: { enum: [read, check] }, description: "Only reads (no kind) or only check records (ADR-0012)" }
+        - { name: kind, in: query, schema: { enum: [read, check, export] }, description: "Only reads (no kind), only check records (ADR-0012) or only the owner's exports (ADR-0017)" }
       responses:
         "200":
           description: Events
@@ -442,6 +442,30 @@ paths:
                   broken_seq: { type: integer }
                   reason: { type: string, description: Human-readable, not normative }
         "400": { $ref: "#/components/responses/Error" }
+  /v1/export:
+    post:
+      summary: Export the caller's own data (export.md); appends an export event first
+      responses:
+        "200":
+          description: A steward-export/1 document, as an attachment
+          headers:
+            Content-Disposition: { schema: { type: string }, description: 'attachment; filename="steward-export-user-<UTC time>.json"' }
+          content: { application/json: { schema: { $ref: "export.schema.json" } } }
+  /v1/org/export:
+    post:
+      summary: Export the org space (shared mode, org admin); no ledger, no event
+      responses:
+        "200": { description: A steward-export/1 document with space org, content: { application/json: { schema: { $ref: "export.schema.json" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+  /v1/teams/{team}/export:
+    parameters:
+      - { name: team, in: path, required: true, schema: { type: string } }
+    post:
+      summary: Export a team space (shared mode, that team's admin); no ledger, no event
+      responses:
+        "200": { description: A steward-export/1 document with space team, content: { application/json: { schema: { $ref: "export.schema.json" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
   /v1/agents:
     get:
       summary: Agents, most recently seen first
@@ -842,7 +866,7 @@ components:
         identity_verified: { type: boolean }
         decision: { enum: [delivered, pending, denied] }
         key_id: { type: string }
-        kind: { enum: [check, export, forget, import], description: "Absent on reads. check: ADR-0012; export, forget, import: owner events (ADR-0017, M5, not implemented yet)" }
+        kind: { enum: [check, export, forget, import], description: "Absent on reads. check: ADR-0012; export, forget, import: owner events with agent_id @owner (ADR-0017; forget and import not implemented yet)" }
         outcome: { enum: [pass, fail], description: Checks only }
         error_count: { type: integer, description: Checks only }
         import_head:

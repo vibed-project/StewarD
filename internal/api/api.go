@@ -66,6 +66,7 @@ func (h *Handler) routes() {
 	h.mux.HandleFunc("DELETE /v1/entries/{id}", h.deleteEntry)
 	h.mux.HandleFunc("GET /v1/ledger", h.listLedger)
 	h.mux.HandleFunc("GET /v1/ledger/verify", h.verifyLedger)
+	h.mux.HandleFunc("POST /v1/export", h.exportOwn)
 	h.mux.HandleFunc("GET /v1/agents", h.listAgents)
 	h.mux.HandleFunc("POST /v1/agents", h.issueKey)
 	h.mux.HandleFunc("POST /v1/agents/{agent_id}/revoke", h.revokeAgent)
@@ -302,8 +303,10 @@ func (h *Handler) listLedger(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	kind := r.URL.Query().Get("kind")
-	if kind != "" && kind != "read" && kind != string(ledger.KindCheck) {
-		writeError(w, http.StatusBadRequest, "invalid", "kind must be read or check")
+	switch ledger.Kind(kind) {
+	case "", "read", ledger.KindCheck, ledger.KindExport:
+	default:
+		writeError(w, http.StatusBadRequest, "invalid", "kind must be read, check or export")
 		return
 	}
 	evs, err := h.store.ListEvents(r.Context(), h.owner(r), f)
@@ -314,7 +317,7 @@ func (h *Handler) listLedger(w http.ResponseWriter, r *http.Request) {
 	if kind != "" {
 		out := evs[:0]
 		for _, e := range evs {
-			if (kind == "read") == (e.Kind == "") {
+			if e.Kind == ledger.Kind(kind) || kind == "read" && e.Kind == "" {
 				out = append(out, e)
 			}
 		}

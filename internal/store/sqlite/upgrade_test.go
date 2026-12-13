@@ -1,9 +1,11 @@
 package sqlite
 
 import (
+	"encoding/json"
 	"path/filepath"
 	"testing"
 
+	"github.com/vibed-project/StewarD/internal/ledger"
 	"github.com/vibed-project/StewarD/internal/store"
 )
 
@@ -62,4 +64,64 @@ func hex(c byte, n int) string {
 		b[i] = c
 	}
 	return string(b)
+}
+
+// Migration 0006 rebuilds access_events; every record, its hash and the
+// append-only triggers must survive.
+func TestUpgradeRebuildsLedger(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "steward.db")
+	old, err := Open(ctx, path, Options{migrateTo: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := "G1"
+	n := 0
+	for _, d := range []ledger.Draft{
+		{OwnerID: "local", AgentID: "claude-code", Client: "claude-code", SessionID: "s1", Purpose: "code", Decision: ledger.DecisionDelivered,
+			Entries: []ledger.EntryRef{{ID: "E1", Version: 1}}, GrantID: &g, KeyID: "K1", IdentityVerified: true},
+		{OwnerID: "local", AgentID: "claude-code", Client: "claude-code", Purpose: "check_outcome", Kind: ledger.KindCheck,
+			Outcome: ledger.OutcomeFail, ErrorCount: &[]int{2}[0], Entries: []ledger.EntryRef{{ID: "E1", Version: 1}}, GrantID: &g, KeyID: "K1"},
+		{OwnerID: "local", AgentID: "x", Client: "x", Purpose: "p", Decision: ledger.DecisionDenied},
+	} {
+		if _, err := old.AppendEvent(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+		n++
+	}
+	before, _ := old.ListEvents(ctx, "local", store.LedgerFilter{})
+	old.Close()
+
+	s, err := Open(ctx, path, Options{})
+	if err != nil {
+		t.Fatalf("upgrade: %v", err)
+	}
+	defer s.Close()
+	after, err := s.ListEvents(ctx, "local", store.LedgerFilter{})
+	if err != nil || len(after) != n {
+		t.Fatalf("events after upgrade = %d, %v", len(after), err)
+	}
+	for i := range before {
+		b, _ := json.Marshal(before[i])
+		a, _ := json.Marshal(after[i])
+		if string(a) != string(b) {
+			t.Errorf("event %d changed:\n%s\n%s", i, b, a)
+		}
+	}
+	if r := ledger.Verify(after, nil); !r.OK {
+		t.Errorf("verify after upgrade: %+v", r)
+	}
+	if _, err := s.AppendEvent(ctx, ledger.Draft{OwnerID: "local", AgentID: ledger.OwnerAgent, Client: ledger.ClientCLI,
+		Purpose: "export", Kind: ledger.KindExport}); err != nil {
+		t.Errorf("export event after upgrade: %v", err)
+	}
+	for _, q := range []string{`UPDATE access_events SET purpose = 'x'`, `DELETE FROM access_events`} {
+		if _, err := s.DB().ExecContext(ctx, q); err == nil {
+			t.Errorf("%s: allowed after upgrade", q)
+		}
+	}
+	if _, err := s.DB().ExecContext(ctx, `INSERT INTO access_events (id, owner_id, seq, ts, agent_id, identity_verified, client,
+		session_id, workspace_id, purpose, entries, prev_hash, hash, kind)
+		VALUES ('z', 'local', 99, 't', 'a', 0, 'c', '', '', 'p', '[]', 'h', 'h', 'write')`); err == nil {
+		t.Error("unknown kind accepted after upgrade")
+	}
 }
