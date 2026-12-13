@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/img/steward.png" alt="StewarD logo" width="160"></p>
+
 # StewarD
 
 StewarD is an open, user-owned profile and consent layer for AI agents.
