@@ -97,3 +97,26 @@ Read the
 [CHANGELOG](https://github.com/vibed-project/StewarD/blob/main/CHANGELOG.md)
 before upgrading: StewarD is pre-alpha, and configuration or APIs may
 change.
+
+### What an upgrade keeps
+
+Versions are numbered `MAJOR.MINOR.PATCH`. While the major version is
+0, every later version keeps these working:
+
+- **Your database.** It opens with any later version, which migrates it
+  on start; you never need to export and import to upgrade.
+- **Your ledger.** Records written by an earlier version still verify.
+- **Your exports.** A `steward-export/1` file can be imported and
+  verified by every later version.
+- **Your agents' setup.** The MCP tools (`resolve`, `request_access`,
+  `propose_update`, `check_outcome`) keep their names and inputs; the
+  resolved view may gain fields but not lose them.
+
+A minor version (0.**2**.0) may change the REST API, `steward.yaml`
+keys, Helm values, the CLI's text output and the web UI; the CHANGELOG
+says what changed. Exit codes and `--json` fields only gain additions.
+A patch version (0.1.**1**) only fixes bugs. Only the newest version
+gets fixes.
+
+The rules are recorded in
+[ADR-0018](https://github.com/vibed-project/StewarD/blob/main/docs/adr/ADR-0018-releases-and-compatibility.md).
