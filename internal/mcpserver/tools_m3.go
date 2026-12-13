@@ -58,7 +58,8 @@ var entryDraftSchema = &jsonschema.Schema{
 		},
 		"schema": {Types: []string{"null", "object"},
 			Description: `null for free text, {"template": "checklist" | "forbidden_actions" | "numeric_limit"} or {"json_schema": {...}}.`},
-		"sensitivity": {Type: "string", Enum: []any{"public", "normal", "restricted"}},
+		"sensitivity": {Type: "string", Enum: []any{"public", "normal", "restricted"},
+			Description: "Optional. Defaults to \"normal\" for a new entry and to the entry's current sensitivity for an update."},
 	},
 }
 

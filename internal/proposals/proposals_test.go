@@ -167,6 +167,48 @@ func TestTargetsMustBeVisible(t *testing.T) {
 	}
 }
 
+// An omitted sensitivity defaults like a REST write for a new entry and
+// keeps the target's own for an update, so it never lowers it.
+func TestOmittedSensitivity(t *testing.T) {
+	f := setup(t)
+	c := f.agent(t, "claude-code", &grants.Input{Categories: []string{"style"}, Scopes: []string{"user", "agent"}, IncludeRestricted: true})
+	bare := func(key, text string) *store.EntryDraft {
+		return &store.EntryDraft{Scope: profile.UserScope(), Category: profile.CategoryStyle, Key: key, Value: profile.Value{Text: text}}
+	}
+
+	d := bare("tone", "Brief.")
+	p, err := f.svc.Propose(ctx, c, create(d))
+	if err != nil {
+		t.Fatalf("create without sensitivity: %v", err)
+	}
+	if p.Draft.Sensitivity != profile.SensitivityNormal {
+		t.Errorf("create: sensitivity = %q, want normal", p.Draft.Sensitivity)
+	}
+	if d.Sensitivity != "" {
+		t.Errorf("the caller's draft was changed: %q", d.Sensitivity)
+	}
+
+	secret := f.entry(t, profile.UserScope(), profile.CategoryStyle, "secret", "x", profile.SensitivityRestricted)
+	p, err = f.svc.Propose(ctx, c, update(secret, bare("secret", "y")))
+	if err != nil {
+		t.Fatalf("update without sensitivity: %v", err)
+	}
+	if p.Draft.Sensitivity != profile.SensitivityRestricted {
+		t.Errorf("update: sensitivity = %q, want the target's restricted", p.Draft.Sensitivity)
+	}
+
+	pub := bare("lang", "German")
+	pub.Sensitivity = profile.SensitivityPublic
+	if p, err = f.svc.Propose(ctx, c, create(pub)); err != nil || p.Draft.Sensitivity != profile.SensitivityPublic {
+		t.Errorf("explicit sensitivity: %+v %v", p.Draft, err)
+	}
+	bad := bare("x", "y")
+	bad.Sensitivity = "secret"
+	if _, err := f.svc.Propose(ctx, c, create(bad)); !errors.Is(err, ErrInvalid) {
+		t.Errorf("unknown sensitivity: %v", err)
+	}
+}
+
 func TestInvalidInput(t *testing.T) {
 	f := setup(t)
 	c := f.agent(t, "a", nil)

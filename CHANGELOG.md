@@ -37,6 +37,13 @@ spec/shared-mode.md, docs/guides/shared-mode.md, docs/guides/deploy-kubernetes.m
   Helm chart `deploy/helm/steward`, with a NetworkPolicy and a
   hardened pod; `make kind-smoke` runs it in kind with Postgres and Dex.
 
+### Fixed
+
+- **`propose_update` without `sensitivity`.** A suggestion that left out
+  `sensitivity` was refused as "unknown sensitivity", although the tool's
+  schema marks it optional. It now defaults to `normal` for a new entry
+  and to the entry's current sensitivity for an update.
+
 ## Unreleased — M3 (proposals and typed contracts)
 
 An agent proposal appears as a diff, and approval creates a versioned
