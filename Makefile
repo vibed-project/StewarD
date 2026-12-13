@@ -30,7 +30,7 @@ vet:
 	$(GO) vet ./...
 
 fmt-check:
-	./scripts/go-in-podman.sh sh -c 'test -z "$$(gofmt -l cmd internal)" || { gofmt -l cmd internal; exit 1; }'
+	./scripts/go-in-podman.sh sh -c 'test -z "$$(gofmt -l cmd internal test)" || { gofmt -l cmd internal test; exit 1; }'
 
 check: fmt-check vet test helm-lint
 

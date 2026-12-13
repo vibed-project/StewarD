@@ -2,6 +2,8 @@
 
 # StewarD
 
+[![ci](https://github.com/vibed-project/StewarD/actions/workflows/ci.yml/badge.svg)](https://github.com/vibed-project/StewarD/actions/workflows/ci.yml)
+
 StewarD is an open, user-owned profile and consent layer for AI agents.
 You tell StewarD once how agents should talk to you, what you like, what
 outcomes you expect and what agents must never do. Every agent that wants
@@ -15,7 +17,9 @@ what, when, and for what purpose.
 > expectations and boundaries, and agents that suggest changes you
 > approve. M4 adds [shared mode](docs/guides/shared-mode.md): one StewarD for an
 > organization, with Postgres, OIDC sign-in, org and team entries, hiveD
-> agents and a Helm chart. See [Limits](#limits).
+> agents and a Helm chart. M5 lets you
+> [export, import and erase your data](docs/guides/export-your-data.md).
+> See [Limits](#limits).
 
 ## What it is, and what it is not
 
@@ -197,7 +201,7 @@ UI and REST API (`admin.token`) sits next to it; client keys are in
 ## Development
 
 ```sh
-make check       # gofmt, go vet, go test (podman golang:1.26), helm lint
+make check       # gofmt (cmd, internal, test), go vet, go test (podman golang:1.26), helm lint
 make test-pg     # the Postgres driver against a throwaway Postgres in podman
 make test-e2e    # builds stewardd, drives it with real MCP clients (local, then shared on Postgres)
 make web         # rebuild the embedded UI (needs Node), then commit internal/webui/dist
@@ -205,7 +209,9 @@ make image       # the container image (podman)
 make kind-smoke  # the Helm chart in a throwaway kind cluster with Postgres and Dex
 ```
 
-Read [AGENTS.md](AGENTS.md) before contributing. Decisions are in
+CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs `make check`,
+the web UI build, `make test-pg` and `make test-e2e` on every pull request
+and push to `main`. Read [AGENTS.md](AGENTS.md) before contributing. Decisions are in
 [docs/adr/](docs/adr/), interfaces in [spec/](spec/).
 
 ## License

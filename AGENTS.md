@@ -111,6 +111,11 @@ docs change is needed, say why in the PR description.
 ## Rules
 
 - Builds and tests run via `make` (podman golang:1.26, `GOWORK=off`).
+- CI (`.github/workflows/ci.yml`) runs the same targets on every PR and
+  push to `main`: `make check`, `make web` with a check that the
+  committed `internal/webui/dist` is current, `make test-pg` and
+  `make test-e2e`. Keep it green; a new make target that guards
+  correctness goes into it.
 - UI: sources in `web/`, built with `make web` into `internal/webui/dist`,
   which is committed and embedded. After changing `web/`, run `make web`
   and commit the new `dist` in the same commit. Type-check with

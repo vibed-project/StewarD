@@ -1,0 +1,74 @@
+# CI runs the same make targets as a local checkout (ADR-0016's podman
+# toolchain): Go, Postgres and helm run in containers, so the runner needs
+# only podman and Node.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: check (gofmt, vet, tests, helm, web)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache@v4
+        with:
+          path: |
+            .gomodcache
+            .gocache
+          key: go-check-${{ hashFiles('go.sum') }}
+          restore-keys: go-
+      - run: make check
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: web UI builds and the committed copy is current
+        run: |
+          make web
+          git diff --exit-code --stat -- internal/webui/dist || {
+            echo "::error::internal/webui/dist is out of date: run make web and commit it"
+            exit 1
+          }
+
+  postgres:
+    name: Postgres driver
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache@v4
+        with:
+          path: |
+            .gomodcache
+            .gocache
+          key: go-pg-${{ hashFiles('go.sum') }}
+          restore-keys: go-
+      - run: make test-pg
+
+  e2e:
+    name: end to end (local, then shared on Postgres)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache@v4
+        with:
+          path: |
+            .gomodcache
+            .gocache
+          key: go-e2e-${{ hashFiles('go.sum') }}
+          restore-keys: go-
+      - run: make test-e2e

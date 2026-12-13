@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased — M6 (in progress: CI and a first release)
+
+- **CI.** GitHub Actions runs `make check`, the web UI build (and that
+  the committed copy is current), `make test-pg` and `make test-e2e` on
+  every pull request and push to `main`. `make check` now also checks
+  gofmt in `test/`.
+
 ## Unreleased — M5 (your data)
 
 Take your data with you, or remove it for good. ADR-0017, spec/export.md,
