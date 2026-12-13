@@ -5,11 +5,45 @@ title: Install
 
 # Install
 
-StewarD is one binary, `stewardd`, with the web UI built in. There are
-no published binaries or images yet, so you build it from the
-repository. It runs on Linux and macOS.
+StewarD is one binary, `stewardd`, with the web UI built in. It runs on
+Linux and macOS, on amd64 and arm64.
 
-## Build the binary
+## Download a release
+
+Each [release](https://github.com/vibed-project/StewarD/releases) has an
+archive per platform and a `SHA256SUMS` file. Download yours, check it
+and put `stewardd` on your `PATH`:
+
+```sh
+VERSION=0.1.0
+OS=$(uname -s | tr A-Z a-z)                              # linux or darwin
+ARCH=$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/') # amd64 or arm64
+NAME=stewardd_${VERSION}_${OS}_${ARCH}
+BASE=https://github.com/vibed-project/StewarD/releases/download/v${VERSION}
+
+curl -fLO "${BASE}/${NAME}.tar.gz"
+curl -fLO "${BASE}/SHA256SUMS"
+grep " ${NAME}.tar.gz\$" SHA256SUMS | sha256sum -c -     # macOS: shasum -a 256 -c -
+
+tar -xzf "${NAME}.tar.gz"
+mkdir -p ~/.local/bin
+cp "${NAME}/stewardd" ~/.local/bin/
+stewardd version
+```
+
+```
+stewardd_0.1.0_linux_amd64.tar.gz: OK
+stewardd v0.1.0 (commit …, built …)
+```
+
+If you download the archive with a browser on macOS, Gatekeeper blocks
+the unsigned binary; allow it with
+`xattr -d com.apple.quarantine ~/.local/bin/stewardd`.
+
+To upgrade, download the newer release the same way, after a backup
+(see [Data, backups and upgrades](operations/data.md#upgrade)).
+
+## Build from source
 
 With [podman](https://podman.io/) (no Go toolchain needed on your
 machine; the build runs in a `golang:1.26` container):
@@ -26,21 +60,12 @@ With Go 1.26 installed on your machine instead:
 go build -o bin/stewardd ./cmd/stewardd
 ```
 
-Both write `bin/stewardd`. `make build` also stamps the version and
-commit into it; a plain `go build` reports `dev`. The web UI is
-prebuilt and committed, so neither needs Node.
+Both write `bin/stewardd`; copy it to `~/.local/bin/` as above.
+`make build` also stamps the version and commit into it; a plain
+`go build` reports `dev`. The web UI is prebuilt and committed, so
+neither needs Node.
 
-## Put it on your PATH
-
-```sh
-mkdir -p ~/.local/bin
-cp bin/stewardd ~/.local/bin/
-stewardd version
-```
-
-```
-stewardd dcf4981 (commit dcf498173eeddda527b30aea9e0e145897b448a5, built 2026-12-13T13:05:08Z)
-```
+## Your PATH
 
 MCP clients start `stewardd` themselves, so it must be on the `PATH`
 they see. Desktop apps often do not inherit your shell's `PATH`; give
@@ -63,9 +88,20 @@ command takes `--db PATH` to use another database. See
 
 ## Container image
 
-For [shared mode](guides/shared-mode.md) on Kubernetes, build the
-container image with `make image`; see
-[Deploy on Kubernetes](guides/deploy-kubernetes.md).
+For [shared mode](guides/shared-mode.md), each release publishes
+`ghcr.io/vibed-project/stewardd:<version>` for linux/amd64 and
+linux/arm64, signed with [cosign](https://docs.sigstore.dev/) by the
+release workflow. To check the signature:
+
+```sh
+cosign verify ghcr.io/vibed-project/stewardd:0.1.0 \
+  --certificate-identity-regexp '^https://github.com/vibed-project/StewarD/.github/workflows/release.yml@refs/tags/v' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+The Helm chart uses this image by default; see
+[Deploy on Kubernetes](guides/deploy-kubernetes.md). `make image`
+builds it from source.
 
 ## Next
 
