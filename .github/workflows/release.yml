@@ -1,7 +1,9 @@
-# Release (ADR-0018). A pushed tag vMAJOR.MINOR.PATCH builds and publishes:
-# the stewardd archives with SHA256SUMS and an SBOM on the GitHub release,
-# and the image on ghcr.io/vibed-project/stewardd, signed with cosign
-# keyless. A maintainer pushes the tag; nothing publishes on merge.
+# Release (ADR-0018). A pushed tag vMAJOR.MINOR.PATCH, signed by a key in
+# .github/release-signers.asc, builds and publishes: the stewardd archives
+# with SHA256SUMS and an SBOM on the GitHub release, SHA256SUMS and the SBOM
+# signed with cosign keyless (sigstore bundles), and the image on
+# ghcr.io/vibed-project/stewardd, signed the same way. A maintainer pushes
+# the tag; nothing publishes on merge.
 #
 # Pull requests that change the release files, and manual runs, build
 # everything and publish nothing.
@@ -16,6 +18,7 @@ on:
       - Containerfile
       - Makefile
       - scripts/release-check.sh
+      - .github/release-signers.asc
   workflow_dispatch:
 
 permissions:
@@ -122,6 +125,13 @@ jobs:
           cosign attest --yes --type spdxjson \
             --predicate "dist/stewardd_${{ steps.v.outputs.version }}.spdx.json" "${ref}"
 
+      - name: sign SHA256SUMS and the SBOM
+        if: env.PUBLISH == 'true'
+        run: |
+          for f in dist/SHA256SUMS "dist/stewardd_${{ steps.v.outputs.version }}.spdx.json"; do
+            cosign sign-blob --yes --bundle "${f}.sigstore.json" "${f}"
+          done
+
       - name: GitHub release
         if: env.PUBLISH == 'true'
         env:
@@ -137,13 +147,22 @@ jobs:
             echo "${IMAGE_REPO}@${{ steps.push.outputs.digest }}"
             echo '```'
             echo
-            echo "Verify the signature:"
+            echo "## Verify"
+            echo
+            echo "The checksums (they cover the archives) and the image are signed by this repository's release workflow:"
             echo
             echo '```sh'
+            echo "cosign verify-blob SHA256SUMS --bundle SHA256SUMS.sigstore.json \\"
+            echo "  --certificate-identity-regexp '^https://github.com/vibed-project/StewarD/.github/workflows/release.yml@refs/tags/v' \\"
+            echo "  --certificate-oidc-issuer https://token.actions.githubusercontent.com"
+            echo "sha256sum --ignore-missing -c SHA256SUMS"
+            echo
             echo "cosign verify ${IMAGE_REPO}:${{ steps.v.outputs.version }} \\"
             echo "  --certificate-identity-regexp '^https://github.com/vibed-project/StewarD/.github/workflows/release.yml@refs/tags/v' \\"
             echo "  --certificate-oidc-issuer https://token.actions.githubusercontent.com"
             echo '```'
+            echo
+            echo "The tag is signed by a key in [.github/release-signers.asc](https://github.com/vibed-project/StewarD/blob/${GITHUB_REF_NAME}/.github/release-signers.asc)."
           } > release-notes.md
-          gh release create "${GITHUB_REF_NAME}" dist/*.tar.gz dist/SHA256SUMS dist/*.spdx.json \
+          gh release create "${GITHUB_REF_NAME}" dist/*.tar.gz dist/SHA256SUMS dist/*.spdx.json dist/*.sigstore.json \
             --verify-tag --title "StewarD ${{ steps.v.outputs.version }}" --notes-file release-notes.md

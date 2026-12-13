@@ -122,8 +122,13 @@ docs change is needed, say why in the PR description.
   SHA256SUMS and SBOM on a GitHub release and the cosign-signed image on
   ghcr.io. `scripts/release-check.sh` must pass first: a CHANGELOG
   section `## X.Y.Z`, chart `appVersion` X.Y.Z, image repository
-  `ghcr.io/vibed-project/stewardd`, the tag on main. Never push a tag
-  without the maintainer's explicit go.
+  `ghcr.io/vibed-project/stewardd`, the tag on main, and the tag signed
+  (`git tag -s`) by a key in `.github/release-signers.asc`. The workflow
+  signs the image, `SHA256SUMS` and the SBOM with cosign keyless. Never
+  push a tag without the maintainer's explicit go.
+- Everything is signed: commits with `git commit -S -s` (GPG signature
+  and DCO sign-off), tags with `git tag -s`. If signing fails, stop;
+  never fall back to unsigned.
 - UI: sources in `web/`, built with `make web` into `internal/webui/dist`,
   which is committed and embedded. After changing `web/`, run `make web`
   and commit the new `dist` in the same commit. Type-check with
