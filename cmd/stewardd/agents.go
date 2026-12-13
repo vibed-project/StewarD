@@ -231,7 +231,7 @@ func agentsRevoke(ctx context.Context, svc *consent.Service, st *sqlite.Store, a
 			}
 			return err
 		}
-		fmt.Fprintf(stdout, "Revoked all keys and the grant of %q. Its next resolve gets nothing.\n", agent)
+		fmt.Fprintf(stdout, "Revoked all keys, the grant and any approval rule of %q. Its next resolve gets nothing.\n", agent)
 		return nil
 	}
 	keys, err := st.ListKeys(ctx, ownerID, agent)

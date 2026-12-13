@@ -26,7 +26,13 @@ const (
 	ProposalRejected   ProposalStatus = "rejected"
 	ProposalSuperseded ProposalStatus = "superseded"
 	ProposalStale      ProposalStatus = "stale"
+	// ProposalUndone: approved by a rule, then undone (ADR-0019).
+	ProposalUndone ProposalStatus = "undone"
 )
+
+// DecidedByUser is a proposal's decided_by when the user decided it; a
+// rule's approvals carry rule:<id> (rules.Rule.DecidedBy).
+const DecidedByUser = "user"
 
 // EntryDraft is the entry content a proposal carries; it has the shape of
 // a REST entry write.
@@ -61,6 +67,9 @@ type Proposal struct {
 	DecidedAt     *time.Time     `json:"decided_at,omitempty"`
 	ResultEntryID string         `json:"result_entry_id,omitempty"`
 	ResultVersion int            `json:"result_version,omitempty"`
+	// DecidedBy is user or rule:<id>; empty while undecided and on
+	// proposals decided before M7.
+	DecidedBy string `json:"decided_by,omitempty"`
 }
 
 // ProposalFilter narrows ListProposals. Zero fields do not filter.
@@ -86,6 +95,7 @@ type ProposalWriter interface {
 	CreateProposal(ctx context.Context, ownerID string, p Proposal) (Proposal, error)
 	// SetProposalStatus moves a proposal from one of the from states to
 	// to; for approved it records the resulting entry id and version.
-	// Other states give ErrInvalidState.
-	SetProposalStatus(ctx context.Context, ownerID, id string, to ProposalStatus, resultID string, resultVersion int, from ...ProposalStatus) (Proposal, error)
+	// Other states give ErrInvalidState. A non-empty decidedBy is stored
+	// as decided_by; empty keeps the one there.
+	SetProposalStatus(ctx context.Context, ownerID, id string, to ProposalStatus, decidedBy, resultID string, resultVersion int, from ...ProposalStatus) (Proposal, error)
 }

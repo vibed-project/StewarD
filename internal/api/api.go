@@ -26,6 +26,7 @@ import (
 	"github.com/vibed-project/StewarD/internal/ledger"
 	"github.com/vibed-project/StewarD/internal/profile"
 	"github.com/vibed-project/StewarD/internal/proposals"
+	"github.com/vibed-project/StewarD/internal/rules"
 	"github.com/vibed-project/StewarD/internal/store"
 )
 
@@ -86,6 +87,9 @@ func (h *Handler) routes() {
 	h.mux.HandleFunc("GET /v1/proposals/{id}", h.getProposal)
 	h.mux.HandleFunc("POST /v1/proposals/{id}/approve", h.approveProposal)
 	h.mux.HandleFunc("POST /v1/proposals/{id}/reject", h.rejectProposal)
+	h.mux.HandleFunc("GET /v1/rules", h.listRules)
+	h.mux.HandleFunc("POST /v1/rules", h.createRule)
+	h.mux.HandleFunc("DELETE /v1/rules/{id}", h.revokeRule)
 	h.mux.HandleFunc("/v1/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
 	})
@@ -446,7 +450,7 @@ func writeErr(w http.ResponseWriter, err error) {
 	switch {
 	case errors.As(err, &ae):
 		writeError(w, ae.status, ae.code, ae.message)
-	case errors.Is(err, profile.ErrInvalid), errors.Is(err, grants.ErrInvalid):
+	case errors.Is(err, profile.ErrInvalid), errors.Is(err, grants.ErrInvalid), errors.Is(err, rules.ErrInvalid):
 		writeError(w, http.StatusBadRequest, "invalid", err.Error())
 	case errors.Is(err, store.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found", err.Error())

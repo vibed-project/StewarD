@@ -80,6 +80,10 @@ A rule lets the user approve an agent's future proposals in advance.
 - **Who.** Only the owner creates, lists and revokes their rules: the
   admin token in local mode, the user's session in shared mode. There
   are no rules for `org` or `team:<id>` owners.
+- **Revoking the agent** (`POST /v1/agents/{agent_id}/revoke`, which
+  revokes its keys and grant) revokes its rule in the same transaction.
+  A rule can only be created for an agent with a key that is pending or
+  approved.
 
 ### Applying a rule
 
@@ -98,7 +102,7 @@ be stored as `pending`, in the same transaction:
      rule the same way, its sensitivity is `normal`, and its current
      version equals `target_version`;
    - fewer than `daily_cap` proposals were approved by this rule with
-     `decided_at` in the 24 hours before now.
+     `decided_at` in the 24 hours before now, undone ones included.
 3. If it matches, the proposal is approved as in Deciding, without an
    edited draft and without rebase, with `decided_by = rule:<id>`.
 4. If the write would fail (for example a duplicate merge key, or a
@@ -117,7 +121,8 @@ A rule that does not apply is invisible to the agent: the result is
 - `update`: a new version of the entry with the content of
   `result_version - 1`, `source = user`;
 - `create`: the entry is deleted (soft), as a user delete;
-- the proposal becomes `undone`.
+- the proposal becomes `undone`; `decided_by`, `decided_at` and the
+  result entry stay, so it still counts toward the rule's daily cap.
 
 A proposal the user approved cannot be undone this way (409
 `invalid_state`); the user edits the entry instead.

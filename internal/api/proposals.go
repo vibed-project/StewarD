@@ -14,9 +14,9 @@ func (h *Handler) listProposals(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	st := store.ProposalStatus(q.Get("status"))
 	switch st {
-	case "", store.ProposalPending, store.ProposalApproved, store.ProposalRejected, store.ProposalSuperseded, store.ProposalStale:
+	case "", store.ProposalPending, store.ProposalApproved, store.ProposalRejected, store.ProposalSuperseded, store.ProposalStale, store.ProposalUndone:
 	default:
-		writeError(w, http.StatusBadRequest, "invalid", "status must be pending, approved, rejected, superseded or stale")
+		writeError(w, http.StatusBadRequest, "invalid", "status must be pending, approved, rejected, superseded, stale or undone")
 		return
 	}
 	ps, err := h.proposals(r).List(r.Context(), store.ProposalFilter{Status: st, AgentID: q.Get("agent")})

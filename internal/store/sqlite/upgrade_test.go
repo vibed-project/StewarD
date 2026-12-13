@@ -62,6 +62,66 @@ func TestUpgradeRebuildsClientKeys(t *testing.T) {
 	}
 }
 
+// Migration 0008 rebuilds proposals to add decided_by and the undone
+// status; earlier proposals keep every field, have no decided_by (the
+// user decided them, spec/proposals.md), and foreign keys still hold.
+func TestUpgradeRebuildsProposals(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "steward.db")
+	old, err := Open(ctx, path, Options{migrateTo: 7})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`INSERT INTO client_keys (id, owner_id, agent_id, key_hash, fingerprint, status, origin, client, created_at)
+		 VALUES ('k1', 'local', 'claude-code', '` + hex('a', 64) + `', '` + hex('a', 16) + `', 'approved', 'stdio', 'claude-code', '2026-12-13T09:00:00.000Z')`,
+		`INSERT INTO proposals (id, owner_id, agent_id, key_id, kind, draft, reason, status, created_at)
+		 VALUES ('p1', 'local', 'claude-code', 'k1', 'create', '{"scope":"user","category":"style","value":{"text":"t"},"sensitivity":"normal"}', 'r', 'pending', '2026-12-13T10:00:00.000Z')`,
+		`INSERT INTO proposals (id, owner_id, agent_id, key_id, kind, target_entry_id, target_version, reason, status, created_at, decided_at)
+		 VALUES ('p2', 'local', 'claude-code', 'k1', 'delete', 'E1', 2, 'gone', 'rejected', '2026-12-13T10:00:01.000Z', '2026-12-13T11:00:00.000Z')`,
+	} {
+		if _, err := old.DB().ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old.Close()
+
+	s, err := Open(ctx, path, Options{})
+	if err != nil {
+		t.Fatalf("upgrade: %v", err)
+	}
+	defer s.Close()
+	p1, err := s.GetProposal(ctx, "local", "p1")
+	if err != nil || p1.Status != store.ProposalPending || p1.Draft == nil || p1.Draft.Value.Text != "t" || p1.DecidedBy != "" {
+		t.Fatalf("p1 after upgrade = %+v, %v", p1, err)
+	}
+	p2, err := s.GetProposal(ctx, "local", "p2")
+	if err != nil || p2.Status != store.ProposalRejected || p2.TargetEntryID != "E1" || p2.TargetVersion != 2 ||
+		p2.DecidedAt == nil || p2.DecidedBy != "" {
+		t.Fatalf("p2 after upgrade = %+v, %v", p2, err)
+	}
+	if n, _ := s.CountPending(ctx, "local", "claude-code"); n != 1 {
+		t.Errorf("pending = %d", n)
+	}
+	rows, err := s.DB().QueryContext(ctx, `PRAGMA foreign_key_check`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	if rows.Next() {
+		t.Error("foreign key violations after the upgrade")
+	}
+	// The rebuilt table still enforces the shape rules, and knows undone.
+	if _, err := s.DB().ExecContext(ctx, `UPDATE proposals SET draft = NULL WHERE id = 'p1'`); err == nil {
+		t.Error("create without a draft accepted")
+	}
+	if _, err := s.DB().ExecContext(ctx, `UPDATE proposals SET status = 'undone', decided_by = 'rule:R1' WHERE id = 'p1'`); err != nil {
+		t.Errorf("undone: %v", err)
+	}
+	if _, err := s.DB().ExecContext(ctx, `UPDATE proposals SET decided_by = 'rule:' WHERE id = 'p1'`); err == nil {
+		t.Error("decided_by without a rule id accepted")
+	}
+}
+
 func hex(c byte, n int) string {
 	b := make([]byte, n)
 	for i := range b {

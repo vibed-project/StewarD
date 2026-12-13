@@ -127,14 +127,14 @@ does not need to restart.
 |---|---|---|---|
 | Stop reads but keep the key, so you can grant again later | **Revoke grant** | | `POST /v1/grants/{id}/revoke` |
 | Revoke one key, for example one machine | **revoke** next to the key | `stewardd agents revoke <agent> --key <fingerprint>` | `POST /v1/keys/{id}/revoke` |
-| Revoke the agent: all its keys and its grant | **Revoke agent…** | `stewardd agents revoke <agent>` | `POST /v1/agents/{agent}/revoke` |
+| Revoke the agent: all its keys, its grant and its approval rule | **Revoke agent…** | `stewardd agents revoke <agent>` | `POST /v1/agents/{agent}/revoke` |
 
 ```sh
 stewardd agents revoke codex
 ```
 
 ```
-Revoked all keys and the grant of "codex". Its next resolve gets nothing.
+Revoked all keys, the grant and any approval rule of "codex". Its next resolve gets nothing.
 ```
 
 Codex's next `resolve` is denied and recorded:
