@@ -13,7 +13,11 @@ import (
 
 func ownerOf(t *testing.T, s sharedServer, session string) string {
 	t.Helper()
-	var me struct{ User struct{ OwnerID string `json:"owner_id"` } }
+	var me struct {
+		User struct {
+			OwnerID string `json:"owner_id"`
+		}
+	}
 	if code := s.call(t, "GET", "/v1/me", session, nil, &me); code != 200 {
 		t.Fatalf("GET /v1/me: %d", code)
 	}
@@ -145,7 +149,9 @@ func TestM5ExportEraseImport(t *testing.T) {
 	if code := s.call(t, "POST", "/v1/import", dee, json.RawMessage(file), &res); code != 200 || res.Entries != 1 || res.ImportHead.OwnerID != owner || res.ImportHead.Seq != 1 {
 		t.Fatalf("import: %d %+v", code, res)
 	}
-	var list struct{ Entries []struct{ Value struct{ Text string } } }
+	var list struct {
+		Entries []struct{ Value struct{ Text string } }
+	}
 	if s.call(t, "GET", "/v1/entries", dee, nil, &list); len(list.Entries) != 1 || list.Entries[0].Value.Text != "Short." {
 		t.Errorf("entries after import: %+v", list)
 	}
