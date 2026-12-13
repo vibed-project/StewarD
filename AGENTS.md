@@ -154,8 +154,8 @@ docs change is needed, say why in the PR description.
   shared-mode `serve` smoke test against a throwaway Postgres in podman;
   run it after any store or shared-mode change.
 - `make test-e2e` builds `stewardd` and drives it with real stdio and
-  HTTP MCP clients: the M1, M2 and M3 done criteria in local mode
-  (`test-e2e-local`), then the M4 criteria in shared mode against a
+  HTTP MCP clients: the M1, M2, M3 and M7 done criteria in local mode
+  (`test-e2e-local`), then the M4, M5 and M7 criteria in shared mode against a
   throwaway Postgres in podman with the fake OIDC issuer
   (`test-e2e-shared`). Run it before calling a change done. It sets
   XDG_CONFIG_HOME so key files never touch the real user's configuration.

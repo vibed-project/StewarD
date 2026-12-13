@@ -8,8 +8,11 @@
 // proposal appears as a diff and approval creates a versioned entry with
 // provenance; check_outcome is recorded; comparators work through
 // resolve. M4 (shared_test.go): two OIDC users on Postgres, org and team
-// entries, isolated ledgers, keys that open no /v1 route. Run with
-// `make test-e2e`; the M4 test skips without Postgres.
+// entries, isolated ledgers, keys that open no /v1 route. M5
+// (m5_test.go): export, import, erase. M7 (m7_test.go): approval rules
+// approve matching suggestions, never the rest, undo, revocation, and
+// per-user rules in shared mode. Run with `make test-e2e`; the shared-mode
+// tests skip without Postgres.
 package e2e
 
 import (
