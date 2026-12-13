@@ -6,8 +6,8 @@ import { formatTime } from "./format";
 import { draftFrom, emptyDraft, EntryForm, formLabel, toInput, TypedSummary } from "./EntryForm";
 import type { Draft } from "./EntryForm";
 import { readableSpaces, useSession } from "./session";
-import { CATEGORIES, CATEGORY_HINT, CATEGORY_LABEL, isEditableScope, OWN, SOURCE_PREFIX } from "./types";
-import type { Entry, Space } from "./types";
+import { CATEGORIES, CATEGORY_HINT, CATEGORY_LABEL, isEditableScope, OWN, SOURCE_PREFIX, undoable } from "./types";
+import type { Entry, Proposal, Space } from "./types";
 
 const SCOPE_RANK: Record<string, number> = { org: 1, team: 2, user: 3, workspace: 4, agent: 5 };
 const scopeRank = (s: string) => SCOPE_RANK[s.split(":")[0] ?? ""] ?? 9;
@@ -34,6 +34,8 @@ export function ProfileView({
   // What this view writes: the user's scopes in their profile, else the space's one scope.
   const writable = (scope: string) => canWrite && (own ? isEditableScope(scope) : scope === space.kind);
   const [entries, setEntries] = useState<Entry[] | null>(null);
+  // Rule approvals that wrote an entry's current version, by "id@version": they can be undone.
+  const [byRule, setByRule] = useState<Map<string, Proposal>>(new Map());
   const [error, setError] = useState("");
   const [scopeFilter, setScopeFilter] = useState("all");
   const [editing, setEditing] = useState<{ id: string | null; draft: Draft } | null>(null);
@@ -42,12 +44,16 @@ export function ProfileView({
     try {
       const lists = await Promise.all([api.listEntries(space), ...inherited.map((s) => api.listEntries(s))]);
       setEntries(lists.flat());
+      if (own && canWrite) {
+        const approved = await api.proposals("approved");
+        setByRule(new Map(approved.filter(undoable).map((p) => [`${p.result_entry_id}@${p.result_version}`, p])));
+      }
       setError("");
     } catch (e) {
       setError(errorMessage(e));
     }
     // spaceKey stands for space, which callers build anew on each render.
-  }, [spaceKey, inherited]);
+  }, [spaceKey, inherited, own, canWrite]);
 
   useEffect(() => {
     void load();
@@ -81,6 +87,15 @@ export function ProfileView({
     try {
       if (forget) await api.forgetEntry(e.id, e.version, space);
       else await api.deleteEntry(e.id, e.version, space);
+      await load();
+    } catch (err) {
+      setError(errorMessage(err));
+    }
+  };
+
+  const undo = async (p: Proposal) => {
+    try {
+      await api.undoProposal(p.id);
       await load();
     } catch (err) {
       setError(errorMessage(err));
@@ -177,6 +192,8 @@ export function ProfileView({
                     onEdit={() => setEditing({ id: e.id, draft: draftFrom(e) })}
                     onDelete={(forget) => remove(e, forget)}
                     onShowReads={onShowReads && (() => onShowReads(e.id))}
+                    rule={byRule.get(`${e.id}@${e.version}`)}
+                    onUndo={undo}
                   />
                 ),
               )}
@@ -195,8 +212,11 @@ function EntryRow(props: {
   onEdit: () => void;
   onDelete: (forget: boolean) => void;
   onShowReads?: () => void;
+  /** The rule approval that wrote this version, if any. */
+  rule?: Proposal;
+  onUndo: (p: Proposal) => void;
 }) {
-  const { entry: e, editable } = props;
+  const { entry: e, editable, rule } = props;
   const [confirming, setConfirming] = useState<"" | "delete" | "forget">("");
   const setBy = e.scope === "org" ? "your org's admins" : e.scope === "team" ? "your team's admins" : "you";
   return (
@@ -208,8 +228,13 @@ function EntryRow(props: {
         {e.key && <span className="chip">key {e.key}</span>}
         {formLabel(e) && <span className="chip form">{formLabel(e)}</span>}
         {e.source.startsWith(SOURCE_PREFIX) && (
-          <span className="chip" title="You approved this from an agent's proposal">
+          <span className="chip" title={rule ? "An agent proposed this" : "You approved this from an agent's proposal"}>
             proposed by {e.source.slice(SOURCE_PREFIX.length)}
+          </span>
+        )}
+        {rule && (
+          <span className="chip by-rule" title="Saved without asking you by the agent's approval rule (Agents tab)">
+            approved by {rule.agent_id}'s rule
           </span>
         )}
         {e.sensitivity !== "normal" && <span className={`chip sens-${e.sensitivity}`}>{e.sensitivity}</span>}
@@ -250,6 +275,11 @@ function EntryRow(props: {
             </>
           ) : (
             <>
+              {rule && (
+                <button className="link" title="Put the entry back as it was before the rule's change" onClick={() => props.onUndo(rule)}>
+                  Undo
+                </button>
+              )}
               <button className="link" onClick={props.onEdit}>
                 Edit
               </button>

@@ -3,7 +3,7 @@ import { api, ApiError, errorMessage } from "./api";
 import { draftFrom, EntryForm, formLabel, toInput, TypedSummary } from "./EntryForm";
 import type { Draft } from "./EntryForm";
 import { formatTime } from "./format";
-import { CATEGORY_LABEL } from "./types";
+import { byRule, CATEGORY_LABEL, undoable } from "./types";
 import type { Entry, EntryDraft, Proposal, ProposalDetail } from "./types";
 
 // The proposals inbox (spec/proposals.md): agents suggest, the user decides.
@@ -36,12 +36,16 @@ export function ProposalsView({ onChanged }: { onChanged: () => void }) {
   if (all === null && !error) return <p className="muted">Loading…</p>;
   const open = (all ?? []).filter(isOpen);
   const done = (all ?? []).filter((p) => !isOpen(p));
+  // Rule approvals of the last 7 days that can still be undone.
+  const weekAgo = Date.now() - 7 * 24 * 3600 * 1000;
+  const recentByRule = done.filter((p) => undoable(p) && new Date(p.decided_at ?? p.created_at).getTime() > weekAgo);
 
   return (
     <div className="proposals">
       <p className="muted small">
-        Agents can suggest changes to your profile. Nothing changes until you approve; you can edit a suggestion first.
-        Approved entries are marked with the agent that proposed them.
+        Agents can suggest changes to your profile. Nothing changes until you approve, unless you gave the agent an
+        approval rule (Agents tab); you can edit a suggestion first. Approved entries are marked with the agent that
+        proposed them.
       </p>
       {error && (
         <div className="banner error" role="alert">
@@ -55,6 +59,17 @@ export function ProposalsView({ onChanged }: { onChanged: () => void }) {
       ) : (
         open.map((p) => <ProposalCard key={p.id} proposal={p} onDecided={decided} />)
       )}
+      {recentByRule.length > 0 && (
+        <section>
+          <h2>Approved by your rules</h2>
+          <p className="muted small">Saved without asking you in the last 7 days. Undo puts the entry back as it was.</p>
+          <ul className="entries">
+            {recentByRule.map((p) => (
+              <DecidedRow key={p.id} p={p} onUndone={decided} />
+            ))}
+          </ul>
+        </section>
+      )}
       {done.length > 0 && (
         <section>
           <div className="category-head">
@@ -66,26 +81,65 @@ export function ProposalsView({ onChanged }: { onChanged: () => void }) {
           {showDecided && (
             <ul className="entries">
               {done.map((p) => (
-                <li key={p.id} className="entry">
-                  <div className="entry-meta">
-                    <strong>{p.agent_id}</strong> <span className="muted small">{kindVerb(p)}</span>
-                    <span className={"chip proposal-" + p.status}>{p.status}</span>
-                    <span className="muted small">{formatTime(p.decided_at ?? p.created_at)}</span>
-                  </div>
-                  <div className="small">
-                    <span className="muted">Suggested:</span> {p.draft?.value.text ?? <em className="muted">delete the entry</em>}{" "}
-                    <span className="muted">— “{p.reason}”</span>
-                    {p.status === "approved" && p.result_version !== undefined && p.kind !== "delete" && (
-                      <span className="muted"> · saved as v{p.result_version} (with any edit you made)</span>
-                    )}
-                  </div>
-                </li>
+                <DecidedRow key={p.id} p={p} onUndone={decided} />
               ))}
             </ul>
           )}
         </section>
       )}
     </div>
+  );
+}
+
+/** A decided suggestion; one an approval rule approved can be undone here. */
+function DecidedRow({ p, onUndone }: { p: Proposal; onUndone: () => void }) {
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const undo = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      await api.undoProposal(p.id);
+      onUndone();
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <li className="entry">
+      <div className="entry-meta">
+        <strong>{p.agent_id}</strong> <span className="muted small">{kindVerb(p)}</span>
+        <span className={"chip proposal-" + p.status}>{p.status}</span>
+        {byRule(p) && (
+          <span className="chip by-rule" title="Approved without asking you by the agent's approval rule (Agents tab)">
+            by rule
+          </span>
+        )}
+        <span className="muted small">{formatTime(p.decided_at ?? p.created_at)}</span>
+      </div>
+      <div className="small">
+        <span className="muted">Suggested:</span> {p.draft?.value.text ?? <em className="muted">delete the entry</em>}{" "}
+        <span className="muted">— “{p.reason}”</span>
+        {p.status === "approved" && p.result_version !== undefined && p.kind !== "delete" && (
+          <span className="muted">
+            {" "}
+            · saved as v{p.result_version}
+            {byRule(p) ? "" : " (with any edit you made)"}
+          </span>
+        )}
+        {p.status === "undone" && <span className="muted"> · you undid it</span>}
+      </div>
+      {undoable(p) && (
+        <div className="entry-actions">
+          <button className="link" disabled={busy} onClick={() => void undo()}>
+            {p.kind === "create" ? "Undo (delete the entry)" : "Undo (restore the previous version)"}
+          </button>
+          {error && <span className="small error-text">{error}</span>}
+        </div>
+      )}
+    </li>
   );
 }
 

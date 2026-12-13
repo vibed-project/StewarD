@@ -320,3 +320,74 @@ func TestRuleReplacedAndRevocations(t *testing.T) {
 		}
 	}
 }
+
+// 15: undo of an update restores the previous content as a new version;
+// undo of a create deletes the entry; undo after a user edit is stale;
+// undo of a user-approved proposal is invalid_state.
+func TestUndo(t *testing.T) { testUndo(t, openSQLite) }
+
+func TestUndoPostgres(t *testing.T) { testUndo(t, openPostgres) }
+
+func testUndo(t *testing.T, open opener) {
+	f := setupRuleOn(t, open, nil)
+	target := f.entry(t, own, profile.CategoryStyle, "tone", "Brief.", profile.SensitivityNormal)
+
+	pu, err := f.svc.Propose(ctx, f.c, update(target, draft(own, profile.CategoryStyle, "tone", "Very brief.")))
+	if err != nil || pu.Status != store.ProposalApproved {
+		t.Fatalf("update: %+v %v", pu, err)
+	}
+	p, e, err := f.svc.Undo(ctx, pu.ID)
+	if err != nil || p.Status != store.ProposalUndone || p.DecidedBy != f.rule.DecidedBy() || p.DecidedAt == nil ||
+		p.ResultEntryID != target.ID || p.ResultVersion != 2 {
+		t.Fatalf("undo update: %+v %v", p, err)
+	}
+	if e.Version != 3 || e.Value.Text != "Brief." || e.Source != profile.SourceUser || e.Deleted() {
+		t.Errorf("restored entry = %+v", e)
+	}
+	if _, _, err := f.svc.Undo(ctx, pu.ID); !errors.Is(err, store.ErrInvalidState) {
+		t.Errorf("undo twice: %v", err)
+	}
+	// An undone approval still counts toward the cap.
+	if u, err := f.st.RuleUsage(ctx, "local", f.rule.ID, time.Now().Add(-time.Hour)); err != nil || u.Approved != 1 {
+		t.Errorf("usage after undo = %+v %v", u, err)
+	}
+
+	pc, err := f.svc.Propose(ctx, f.c, create(draft(own, profile.CategoryPreference, "pm", "pnpm")))
+	if err != nil || pc.Status != store.ProposalApproved {
+		t.Fatalf("create: %+v %v", pc, err)
+	}
+	if _, e, err := f.svc.Undo(ctx, pc.ID); err != nil || !e.Deleted() || e.ID != pc.ResultEntryID {
+		t.Errorf("undo create: %+v %v", e, err)
+	}
+
+	// After the user changed the entry, nothing is undone.
+	pe, err := f.svc.Propose(ctx, f.c, create(draft(own, profile.CategoryPreference, "lang", "Go")))
+	if err != nil || pe.Status != store.ProposalApproved {
+		t.Fatalf("create: %+v %v", pe, err)
+	}
+	if _, err := f.st.UpdateEntry(ctx, "local", pe.ResultEntryID, 1, profile.Entry{Scope: own, Category: profile.CategoryPreference,
+		Key: "lang", Value: profile.Value{Text: "Go and Rust"}, Sensitivity: profile.SensitivityNormal, Source: profile.SourceUser}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.svc.Undo(ctx, pe.ID); !errors.Is(err, ErrStale) {
+		t.Errorf("undo after a user edit: %v", err)
+	}
+	if got, _ := f.st.GetProposal(ctx, "local", pe.ID); got.Status != store.ProposalApproved {
+		t.Errorf("stale undo changed the proposal: %+v", got)
+	}
+
+	// A proposal the user approved, and a pending one, cannot be undone.
+	pp, err := f.svc.Propose(ctx, f.c, create(draft(profile.UserScope(), profile.CategoryStyle, "", "Tables.")))
+	if err != nil || pp.Status != store.ProposalPending {
+		t.Fatalf("pending: %+v %v", pp, err)
+	}
+	if _, _, err := f.svc.Undo(ctx, pp.ID); !errors.Is(err, store.ErrInvalidState) {
+		t.Errorf("undo pending: %v", err)
+	}
+	if _, _, err := f.svc.Approve(ctx, pp.ID, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.svc.Undo(ctx, pp.ID); !errors.Is(err, store.ErrInvalidState) {
+		t.Errorf("undo a user approval: %v", err)
+	}
+}

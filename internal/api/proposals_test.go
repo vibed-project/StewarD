@@ -202,3 +202,50 @@ func TestLedgerKindFilterAndAgentCounts(t *testing.T) {
 		t.Errorf("agent = %+v", out.Agents)
 	}
 }
+
+// POST /v1/proposals/{id}/undo (spec/proposals.md, Undo).
+func TestUndoEndpoint(t *testing.T) {
+	e := setup(t)
+	c := approvedAgent(t, e, "codex")
+	var r ruleBody
+	if code := e.do("POST", "/v1/rules", map[string]any{"agent_id": "codex", "kinds": []string{"create", "update"},
+		"categories": []string{"style"}, "scopes": []string{"agent"}}, &r); code != http.StatusCreated {
+		t.Fatalf("rule: %d", code)
+	}
+	tone := e.create(entry("agent:codex", "style", "tone", "Brief."))
+	d := &store.EntryDraft{Scope: profile.AgentScope("codex"), Category: profile.CategoryStyle, Key: "tone",
+		Value: profile.Value{Text: "Very brief."}, Sensitivity: profile.SensitivityNormal}
+	byRule := propose(t, e, c, proposals.Input{Kind: store.ProposeUpdate, TargetEntryID: tone.ID, TargetVersion: 1, Draft: d, Reason: "asked twice"})
+	if byRule.Status != store.ProposalApproved || byRule.DecidedBy != "rule:"+r.ID {
+		t.Fatalf("not approved by the rule: %+v", byRule)
+	}
+
+	var un approved
+	if code := e.do("POST", "/v1/proposals/"+byRule.ID+"/undo", nil, &un); code != http.StatusOK ||
+		un.Proposal.Status != store.ProposalUndone || un.Proposal.DecidedBy != "rule:"+r.ID ||
+		un.Entry.Version != 3 || un.Entry.Value.Text != "Brief." || un.Entry.Source != profile.SourceUser {
+		t.Fatalf("undo: %d %+v", code, un)
+	}
+	var eb errBody
+	if code := e.do("POST", "/v1/proposals/"+byRule.ID+"/undo", nil, &eb); code != http.StatusConflict || eb.Error.Code != "invalid_state" {
+		t.Errorf("undo twice: %d %+v", code, eb)
+	}
+	var list struct{ Proposals []store.Proposal }
+	if code := e.do("GET", "/v1/proposals?status=undone", nil, &list); code != http.StatusOK || len(list.Proposals) != 1 {
+		t.Errorf("undone list: %d %+v", code, list)
+	}
+
+	// A user edit after the rule's write makes undo stale.
+	again := propose(t, e, c, proposals.Input{Kind: store.ProposeUpdate, TargetEntryID: tone.ID, TargetVersion: 3, Draft: d, Reason: "asked again"})
+	var cur profile.Entry
+	if code := e.do("PUT", "/v1/entries/"+tone.ID, map[string]any{"scope": "agent:codex", "category": "style", "key": "tone",
+		"value": map[string]any{"text": "Brief, please."}, "version": 4}, &cur); code != http.StatusOK {
+		t.Fatalf("user edit: %d", code)
+	}
+	if code := e.do("POST", "/v1/proposals/"+again.ID+"/undo", nil, &eb); code != http.StatusConflict || eb.Error.Code != "stale" {
+		t.Errorf("stale undo: %d %+v", code, eb)
+	}
+	if code := e.do("POST", "/v1/proposals/01NOPE/undo", nil, &eb); code != http.StatusNotFound {
+		t.Errorf("unknown: %d", code)
+	}
+}

@@ -144,6 +144,10 @@ textarea.code, .typed-summary pre { font-family: ui-monospace, SFMono-Regular, M
 .chip.outcome-pass, .chip.proposal-approved { background: var(--ok-bg); }
 .chip.outcome-fail, .chip.proposal-rejected { background: var(--err-bg); color: var(--danger); }
 .chip.proposal-stale, .chip.proposal-pending { background: var(--warn-bg); color: var(--warn); }
+.chip.proposal-undone { border: 1px solid var(--line); background: transparent; }
+.chip.by-rule { background: var(--ok-bg); border: 1px solid var(--ok-line); }
+.rule-editor input.narrow { width: 5em; }
+.banner.stack { flex-direction: column; align-items: flex-start; }
 .reason { margin: 8px 0; padding: 4px 12px; border-left: 3px solid var(--line); font-style: italic; }
 .diff { width: 100%; border-collapse: collapse; margin: 8px 0; font-size: 0.9rem; }
 .diff th, .diff td { text-align: left; vertical-align: top; padding: 4px 8px; border-top: 1px solid var(--line); }

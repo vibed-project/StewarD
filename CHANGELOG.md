@@ -29,6 +29,15 @@ web UI may change in a minor version.
   `status: "approved"` with `entry_id` and `version`. Suggestions
   beyond the daily cap, or whose write fails (for example a duplicate
   key), wait for the user.
+- **Undo and rules in the web UI (M7).** `POST /v1/proposals/{id}/undo`
+  reverses a change an approval rule made (a new version with the
+  previous content, or the created entry deleted, as the user's own
+  write); the proposal becomes `undone` and still counts toward the
+  daily cap. The Agents tab shows each agent's rule and edits it, with
+  a confirmation before a rule may write `user` entries; Suggestions
+  lists rule approvals of the last 7 days with Undo, and entries a rule
+  wrote say so and offer Undo. The agent-revoke confirmation names the
+  rule. `propose_update` tells the agent the user can still undo.
 - **M6 is done** with 0.1.0. Several users per hiveD agent moved out
   again: it still waits for hiveD's `onBehalfOf` claim.
 

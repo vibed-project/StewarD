@@ -87,6 +87,7 @@ func (h *Handler) routes() {
 	h.mux.HandleFunc("GET /v1/proposals/{id}", h.getProposal)
 	h.mux.HandleFunc("POST /v1/proposals/{id}/approve", h.approveProposal)
 	h.mux.HandleFunc("POST /v1/proposals/{id}/reject", h.rejectProposal)
+	h.mux.HandleFunc("POST /v1/proposals/{id}/undo", h.undoProposal)
 	h.mux.HandleFunc("GET /v1/rules", h.listRules)
 	h.mux.HandleFunc("POST /v1/rules", h.createRule)
 	h.mux.HandleFunc("DELETE /v1/rules/{id}", h.revokeRule)

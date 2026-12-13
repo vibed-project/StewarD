@@ -151,7 +151,7 @@ func addProposeUpdate(s *mcp.Server, props *proposals.Service, callerFn CallerFu
 		if p.Status == store.ProposalApproved {
 			out.EntryID, out.Version = p.ResultEntryID, p.ResultVersion
 			out.Message = fmt.Sprintf("Approved by the user's rule: entry %s is now at version %d. "+
-				"Call resolve again to see the profile.", p.ResultEntryID, p.ResultVersion)
+				"The user can still undo it; call resolve again to see the profile.", p.ResultEntryID, p.ResultVersion)
 		}
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: out.Message + " Proposal id: " + p.ID + "."}}}, out, nil
 	})

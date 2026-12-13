@@ -83,6 +83,15 @@ func (h *Handler) rejectProposal(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, p)
 }
 
+func (h *Handler) undoProposal(w http.ResponseWriter, r *http.Request) {
+	p, e, err := h.proposals(r).Undo(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"proposal": p, "entry": e})
+}
+
 // proposalErr maps proposal service errors; see writeErr.
 func proposalErr(err error) (int, string, bool) {
 	switch {

@@ -3,10 +3,15 @@ import { api, errorMessage } from "./api";
 import { useSession } from "./session";
 import { formatFingerprint, formatTime } from "./format";
 import { GrantEditor, GrantSummary } from "./GrantEditor";
+import { RuleEditor, RuleSummary } from "./RuleEditor";
 import { CATEGORY_LABEL } from "./types";
-import type { AccessRequest, Agent, ClientKey, GrantInput } from "./types";
+import type { AccessRequest, Agent, ClientKey, GrantInput, Rule } from "./types";
 
-type Editing = { kind: "approve"; key: ClientKey } | { kind: "grant"; agent: Agent } | null;
+type Editing =
+  | { kind: "approve"; key: ClientKey }
+  | { kind: "grant"; agent: Agent }
+  | { kind: "rule"; agent: Agent }
+  | null;
 
 const STATUS_LABEL: Record<Agent["status"], string> = {
   approved: "approved",
@@ -19,15 +24,17 @@ export function AgentsView({ onChanged }: { onChanged: () => void }) {
   const shared = useSession().mode === "shared";
   const [agents, setAgents] = useState<Agent[] | null>(null);
   const [requests, setRequests] = useState<AccessRequest[]>([]);
+  const [rules, setRules] = useState<Rule[]>([]);
   const [error, setError] = useState("");
   const [editing, setEditing] = useState<Editing>(null);
   const [confirmRevoke, setConfirmRevoke] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const [as, rs] = await Promise.all([api.agents(), api.requests("open")]);
+      const [as, rs, rl] = await Promise.all([api.agents(), api.requests("open"), api.rules()]);
       setAgents(as);
       setRequests(rs);
+      setRules(rl);
       setError("");
     } catch (e) {
       setError(errorMessage(e));
@@ -153,7 +160,10 @@ export function AgentsView({ onChanged }: { onChanged: () => void }) {
         <h2>Agents</h2>
         {known.length === 0 && <p className="muted empty">No agent has a key yet.</p>}
         <ul className="entries">
-          {known.map((a) => (
+          {known.map((a) => {
+            // The agent's unrevoked rule, which may have expired (newest first).
+            const rule = rules.find((r) => r.agent_id === a.agent_id && !r.revoked_at);
+            return (
             <li key={a.agent_id} className="entry agent">
               <div className="agent-head">
                 <strong>{a.agent_id}</strong> <span className={"chip status-" + a.status}>{STATUS_LABEL[a.status]}</span>
@@ -174,10 +184,29 @@ export function AgentsView({ onChanged }: { onChanged: () => void }) {
                   <span className="muted">No active grant: receives nothing.</span>
                 )}
               </div>
+              {a.status === "approved" && (
+                <div className="small">
+                  {rule ? (
+                    <>
+                      <span className="muted">Approved without asking:</span> <RuleSummary r={rule} />
+                      {!rule.active && <span className="chip status-revoked">expired</span>}
+                    </>
+                  ) : (
+                    <span className="muted">No approval rule: every suggestion waits for you.</span>
+                  )}
+                </div>
+              )}
               {a.status === "pending" && (
                 <p className="muted small">Approve its key above before granting access.</p>
               )}
-              {editing?.kind === "grant" && editing.agent.agent_id === a.agent_id ? (
+              {editing?.kind === "rule" && editing.agent.agent_id === a.agent_id ? (
+                <RuleEditor
+                  agentId={a.agent_id}
+                  initial={rule}
+                  onSave={(r) => act(() => api.createRule(r))}
+                  onCancel={() => setEditing(null)}
+                />
+              ) : editing?.kind === "grant" && editing.agent.agent_id === a.agent_id ? (
                 <GrantEditor
                   agentId={a.agent_id}
                   initial={a.active_grant}
@@ -196,9 +225,19 @@ export function AgentsView({ onChanged }: { onChanged: () => void }) {
                         Revoke grant
                       </button>
                     )}
+                    <button className="link" onClick={() => setEditing({ kind: "rule", agent: a })}>
+                      {rule ? "Change approval rule" : "Approve suggestions without asking…"}
+                    </button>
+                    {rule && (
+                      <button className="link danger" onClick={() => void act(() => api.revokeRule(rule.id))}>
+                        Revoke rule
+                      </button>
+                    )}
                     {confirmRevoke === a.agent_id ? (
                       <>
-                        <span className="small">Revoke all keys and the grant of {a.agent_id}?</span>
+                        <span className="small">
+                          Revoke all keys, the grant{rule ? " and the approval rule" : ""} of {a.agent_id}?
+                        </span>
                         <button className="link danger" onClick={() => void act(() => api.revokeAgent(a.agent_id))}>
                           Revoke agent
                         </button>
@@ -243,7 +282,8 @@ export function AgentsView({ onChanged }: { onChanged: () => void }) {
                 </table>
               </details>
             </li>
-          ))}
+            );
+          })}
         </ul>
         {ledgerOnly.length > 0 && (
           <p className="muted small">

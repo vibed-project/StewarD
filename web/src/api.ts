@@ -12,6 +12,8 @@ import type {
   Proposal,
   ProposalDetail,
   ProposalStatus,
+  Rule,
+  RuleInput,
   Space,
   Me,
   User,
@@ -194,6 +196,14 @@ export const api = {
       opts.draft || opts.rebase ? opts : undefined,
     ),
   rejectProposal: (id: string) => request<Proposal>("POST", `/v1/proposals/${encodeURIComponent(id)}/reject`),
+  /** Undoes a change an approval rule made (spec/proposals.md, Undo). */
+  undoProposal: (id: string) =>
+    request<{ proposal: Proposal; entry: Entry }>("POST", `/v1/proposals/${encodeURIComponent(id)}/undo`),
+
+  rules: (agentId?: string) =>
+    request<{ rules: Rule[] }>("GET", "/v1/rules" + (agentId ? "?agent=" + encodeURIComponent(agentId) : "")).then((r) => r.rules),
+  createRule: (r: RuleInput) => request<Rule>("POST", "/v1/rules", r),
+  revokeRule: (id: string) => request<Rule>("DELETE", `/v1/rules/${encodeURIComponent(id)}`),
 };
 
 export function errorMessage(e: unknown): string {
