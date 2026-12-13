@@ -111,7 +111,7 @@ kind (400 `invalid`). `org` and `team` entries must not be `restricted`.
 | Route group | member | team admin (own team) | org admin |
 |---|---|---|---|
 | `/v1/me` | yes | yes | yes |
-| own entries, agents, keys, grants, requests, proposals, ledger (the M3 routes) | yes | yes | yes |
+| own entries, agents, keys, grants, requests, proposals, approval rules, ledger (the M3 and M7 routes) | yes | yes | yes |
 | `GET /v1/org/entries…` | yes | yes | yes |
 | writes to `/v1/org/entries…` | no | no | yes |
 | `GET /v1/teams/{id}/entries…` | own team | own team | any team |
