@@ -12,7 +12,7 @@ Normative source: [ADR-0011](../docs/adr/ADR-0011-proposals.md). Status: M3.
 | kind | `create` \| `update` \| `delete` | |
 | target_entry_id | string | `update`/`delete` only |
 | target_version | integer ≥ 1 | `update`/`delete` only: the version the agent saw |
-| draft | entry content | `scope, category, key?, value, schema, sensitivity`. Required for `create`/`update`; absent for `delete` |
+| draft | entry content | `scope, category, key?, value, schema, sensitivity?`. Required for `create`/`update`; absent for `delete`. An omitted `sensitivity` is `normal` for `create` and the target's for `update` |
 | reason | string, 1..512 characters, not blank | Shown to the user |
 | status | `pending` \| `approved` \| `rejected` \| `superseded` \| `stale` | |
 | created_at, decided_at? | RFC 3339 | |

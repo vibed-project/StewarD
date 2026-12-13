@@ -87,6 +87,10 @@ func (s *Service) Propose(ctx context.Context, caller identity.Caller, in Input)
 	if err := validateInput(in); err != nil {
 		return store.Proposal{}, err
 	}
+	if in.Draft != nil {
+		d := *in.Draft // the caller's draft stays untouched
+		in.Draft = &d
+	}
 	var out store.Proposal
 	err := s.store.InTx(ctx, func(tx store.Tx) error {
 		a, err := resolve.Authorize(ctx, tx, s.owners, caller, s.Now())
@@ -104,12 +108,20 @@ func (s *Service) Propose(ctx context.Context, caller identity.Caller, in Input)
 			if in.TargetVersion > target.Version {
 				return fmt.Errorf("%w: target_version %d is newer than the entry", ErrInvalid, in.TargetVersion)
 			}
+			if in.Draft != nil && in.Draft.Sensitivity == "" {
+				// An omitted sensitivity keeps the entry's own, so a
+				// suggestion can never lower a restricted entry by accident.
+				in.Draft.Sensitivity = target.Sensitivity
+			}
 			if in.Kind == store.ProposeUpdate && !scopeAllowed(in.Draft.Scope, a.AgentID, caller.WorkspaceID) && in.Draft.Scope != target.Scope {
 				return fmt.Errorf("%w: you may not move an entry to scope %s", ErrNotAllowed, in.Draft.Scope)
 			}
 		} else if !scopeAllowed(in.Draft.Scope, a.AgentID, caller.WorkspaceID) {
 			return fmt.Errorf("%w: you may propose entries for the user, your own agent scope or your current workspace, not %s",
 				ErrNotAllowed, in.Draft.Scope)
+		}
+		if in.Draft != nil && in.Draft.Sensitivity == "" {
+			in.Draft.Sensitivity = profile.SensitivityNormal // as for REST writes
 		}
 		if in.Draft != nil {
 			if err := in.Draft.Entry(SourcePrefix + a.AgentID).ValidateContent(); err != nil {
