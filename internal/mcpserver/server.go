@@ -281,7 +281,11 @@ func Render(v resolve.View) string {
 	if v.Access.KeyFingerprint != "" {
 		fmt.Fprintf(&b, ", key %s", identity.FormatFingerprint(v.Access.KeyFingerprint))
 	}
-	fmt.Fprintf(&b, "). This read is recorded as access event %s.\n", v.AccessEventID)
+	if v.AccessEventID != "" {
+		fmt.Fprintf(&b, "). This read is recorded as access event %s.\n", v.AccessEventID)
+	} else {
+		b.WriteString("). This read is not recorded: no StewarD user owns this key.\n")
+	}
 	if v.Access.Decision != ledger.DecisionDelivered {
 		fmt.Fprintf(&b, "\n%s\n", v.Access.Message)
 		return b.String()

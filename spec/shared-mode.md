@@ -124,7 +124,14 @@ kind (400 `invalid`). `org` and `team` entries must not be `restricted`.
 For an agent of user `u`, the candidate entries are the non-deleted
 entries of `u`, of `org` and of `team:<u.team_id>` (if any). The grant
 filter (access.md) and merge (merge-rules.md) then run unchanged. A
-disabled user's agents are `denied`.
+disabled user's agents are `denied`. From each owner only its own scope
+kinds are read (user: user, workspace, agent; org: org; team: team), the
+same rule the store enforces on writes.
+
+`check_outcome` may name an org or team expectation the agent can see.
+`propose_update` may only target the user's own entries: an org or team
+entry is reported as not visible, and org or team scope cannot be
+proposed. `request_access` stores the request under the key's owner.
 
 ## Health
 

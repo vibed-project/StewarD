@@ -60,6 +60,7 @@ func Run(t *testing.T, h Harness) {
 		{"AccessRequests", testAccessRequests},
 		{"ProposalLifecycle", testProposalLifecycle},
 		{"FindKeyByHashAcrossOwners", testFindKeyByHashAcrossOwners},
+		{"ScopeMustFitOwner", testScopeMustFitOwner},
 		{"Users", testUsers},
 		{"Sessions", testSessions},
 		{"LoginStates", testLoginStates},
@@ -900,5 +901,50 @@ func testLoginStates(t *testing.T, h Harness) {
 	}
 	if n, err := s.DeleteLoginStates(ctx, t0); err != nil || n != 1 {
 		t.Errorf("delete old = %d, %v", n, err)
+	}
+}
+
+// Org and team entries live under their own owners, never restricted;
+// users hold only their own scopes (ADR-0013).
+func testScopeMustFitOwner(t *testing.T, h Harness) {
+	s := h.Open(t)
+	org := content(profile.OrgScope(), profile.CategoryBoundary, "deploys", "No deploys on Friday.")
+	if _, err := s.CreateEntry(ctx, "org", org); err != nil {
+		t.Fatal(err)
+	}
+	team, err := s.CreateEntry(ctx, "team:platform", content(profile.TeamScope(), profile.CategoryStyle, "tone", "Terse."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	restricted := org
+	restricted.Key, restricted.Sensitivity = "r", profile.SensitivityRestricted
+	for name, f := range map[string]func() error{
+		"org entry under a user": func() error { _, err := s.CreateEntry(ctx, "user:a", org); return err },
+		"user entry under org": func() error {
+			_, err := s.CreateEntry(ctx, "org", content(profile.UserScope(), profile.CategoryStyle, "x", "x"))
+			return err
+		},
+		"team entry under org": func() error {
+			_, err := s.CreateEntry(ctx, "org", content(profile.TeamScope(), profile.CategoryStyle, "x", "x"))
+			return err
+		},
+		"restricted org entry": func() error { _, err := s.CreateEntry(ctx, "org", restricted); return err },
+		"team entry moved to user scope": func() error {
+			_, err := s.UpdateEntry(ctx, "team:platform", team.ID, team.Version, content(profile.UserScope(), profile.CategoryStyle, "tone", "x"))
+			return err
+		},
+		"team entry made restricted": func() error {
+			r := content(profile.TeamScope(), profile.CategoryStyle, "tone", "x")
+			r.Sensitivity = profile.SensitivityRestricted
+			_, err := s.UpdateEntry(ctx, "team:platform", team.ID, team.Version, r)
+			return err
+		},
+	} {
+		if err := f(); !errors.Is(err, profile.ErrInvalid) {
+			t.Errorf("%s: %v, want ErrInvalid", name, err)
+		}
+	}
+	if _, err := s.CreateEntry(ctx, "local", restricted); err != nil {
+		t.Errorf("local mode holds any scope: %v", err)
 	}
 }

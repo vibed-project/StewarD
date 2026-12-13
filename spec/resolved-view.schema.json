@@ -29,7 +29,8 @@
       "description": "True only when the caller used an approved client key (ADR-0006)."
     },
     "access_event_id": {
-      "type": "string"
+      "type": "string",
+      "description": "Empty when nothing was recorded: shared mode with no key or an unknown key (access.md)."
     },
     "resolved_at": {
       "type": "string",

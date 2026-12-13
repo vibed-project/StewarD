@@ -106,6 +106,9 @@ func (t *tx) CreateEntry(ctx context.Context, ownerID string, in profile.Entry) 
 	if err := in.ValidateContent(); err != nil {
 		return profile.Entry{}, err
 	}
+	if err := profile.CheckOwner(ownerID, in.Scope, in.Sensitivity); err != nil {
+		return profile.Entry{}, err
+	}
 	if err := t.lock(ctx, ownerID, true); err != nil {
 		return profile.Entry{}, err
 	}
@@ -151,6 +154,9 @@ func (t *tx) UpdateEntry(ctx context.Context, ownerID, id string, expectedVersio
 		return profile.Entry{}, err
 	}
 	if err := in.ValidateContent(); err != nil {
+		return profile.Entry{}, err
+	}
+	if err := profile.CheckOwner(ownerID, in.Scope, in.Sensitivity); err != nil {
 		return profile.Entry{}, err
 	}
 	value, err := json.Marshal(in.Value)

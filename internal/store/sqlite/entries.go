@@ -98,6 +98,9 @@ func (t *tx) CreateEntry(ctx context.Context, ownerID string, in profile.Entry) 
 	if err := in.ValidateContent(); err != nil {
 		return profile.Entry{}, err
 	}
+	if err := profile.CheckOwner(ownerID, in.Scope, in.Sensitivity); err != nil {
+		return profile.Entry{}, err
+	}
 	now := t.now().UTC().Truncate(time.Millisecond)
 	e := profile.Entry{
 		ID:          ulid.Make().String(),
@@ -137,6 +140,9 @@ func (t *tx) UpdateEntry(ctx context.Context, ownerID, id string, expectedVersio
 		return profile.Entry{}, err
 	}
 	if err := in.ValidateContent(); err != nil {
+		return profile.Entry{}, err
+	}
+	if err := profile.CheckOwner(ownerID, in.Scope, in.Sensitivity); err != nil {
 		return profile.Entry{}, err
 	}
 	value, err := json.Marshal(in.Value)

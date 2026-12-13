@@ -65,19 +65,31 @@ type View struct {
 	Entries          []Entry   `json:"entries"`
 }
 
-// Service resolves profiles for one owner. Local mode has a single owner
-// (ADR-0005); the shared service (M4) derives the owner per request.
+// Service resolves profiles. Local mode has a single owner (ADR-0005);
+// the shared service derives the owner from the presented key and reads
+// the org's and the user's team's entries too (ADR-0013, Owners).
 type Service struct {
-	store   store.Store
-	ownerID string
+	store  store.Store
+	owners Owners
 	// Now is the clock used to decide whether a grant has expired.
 	Now func() time.Time
 }
 
-// New returns a Service for ownerID backed by st.
+// New returns a local-mode Service for ownerID backed by st.
 func New(st store.Store, ownerID string) *Service {
-	return &Service{store: st, ownerID: ownerID, Now: time.Now}
+	if ownerID == "" {
+		panic("resolve: New needs an owner; use NewShared for shared mode")
+	}
+	return &Service{store: st, owners: Owners{Local: ownerID}, Now: time.Now}
 }
+
+// NewShared returns a shared-mode Service backed by st.
+func NewShared(st store.Store) *Service {
+	return &Service{store: st, owners: Shared, Now: time.Now}
+}
+
+// Owners returns the Service's ownership mode.
+func (s *Service) Owners() Owners { return s.owners }
 
 // Resolve decides what caller may receive, merges it and appends one
 // access event recording the decision and exactly what was delivered, all
@@ -86,7 +98,7 @@ func (s *Service) Resolve(ctx context.Context, caller identity.Caller, purpose s
 	if err := caller.Validate(); err != nil {
 		return View{}, fmt.Errorf("%w: %v", ErrInvalidRequest, err)
 	}
-	if err := (ledger.Draft{OwnerID: s.ownerID, AgentID: caller.AgentID, Purpose: purpose,
+	if err := (ledger.Draft{OwnerID: profile.OwnerLocal, AgentID: caller.AgentID, Purpose: purpose,
 		Decision: ledger.DecisionDenied}).Validate(); err != nil {
 		return View{}, fmt.Errorf("%w: %v", ErrInvalidRequest, err)
 	}
@@ -98,7 +110,7 @@ func (s *Service) Resolve(ctx context.Context, caller identity.Caller, purpose s
 			return err
 		}
 		draft := ledger.Draft{
-			OwnerID:          s.ownerID,
+			OwnerID:          d.owner,
 			AgentID:          d.agentID,
 			IdentityVerified: d.verified,
 			Client:           caller.Client,
@@ -109,7 +121,7 @@ func (s *Service) Resolve(ctx context.Context, caller identity.Caller, purpose s
 			Decision:         d.access.Decision,
 		}
 		view = View{
-			OwnerID:          s.ownerID,
+			OwnerID:          d.owner,
 			AgentID:          d.agentID,
 			WorkspaceID:      caller.WorkspaceID,
 			IdentityVerified: d.verified,
@@ -119,14 +131,14 @@ func (s *Service) Resolve(ctx context.Context, caller identity.Caller, purpose s
 		if d.key != nil {
 			draft.KeyID = d.key.ID
 			if d.key.AgentID == d.agentID {
-				if err := tx.TouchKey(ctx, s.ownerID, d.key.ID, caller.Client); err != nil {
+				if err := tx.TouchKey(ctx, d.owner, d.key.ID, caller.Client); err != nil {
 					return err
 				}
 			}
 		}
 
 		if d.grant != nil {
-			entries, err := tx.ListEntries(ctx, s.ownerID, store.ListOptions{})
+			entries, err := s.owners.entries(ctx, tx, d.owner)
 			if err != nil {
 				return err
 			}
@@ -144,6 +156,12 @@ func (s *Service) Resolve(ctx context.Context, caller identity.Caller, purpose s
 			draft.GrantID = &gid
 		}
 
+		if d.owner == "" {
+			// Shared mode, no or unknown key: no owner whose ledger could
+			// record it (spec/access.md). Nothing was delivered.
+			view.ResolvedAt = s.Now().UTC().Truncate(time.Millisecond)
+			return nil
+		}
 		ev, err := tx.AppendEvent(ctx, draft)
 		if err != nil {
 			return err
@@ -159,6 +177,7 @@ func (s *Service) Resolve(ctx context.Context, caller identity.Caller, purpose s
 
 // decision is what decide found out about a caller.
 type decision struct {
+	owner    string // whose ledger records it; "" in shared mode without a known key
 	agentID  string
 	verified bool
 	key      *store.ClientKey // the presented key, if registered
@@ -172,11 +191,12 @@ func (s *Service) decide(ctx context.Context, tx store.Tx, c identity.Caller) (d
 	if c.AgentFromKey {
 		want = ""
 	}
-	check, key, err := identity.CheckKey(ctx, tx, s.ownerID, c.Key, want)
+	a, err := s.owners.Authenticator().Authenticate(ctx, tx, c.Key, want)
 	if err != nil {
 		return decision{}, err
 	}
-	d := decision{agentID: c.AgentID, key: key}
+	check, key := a.Check, a.Key
+	d := decision{owner: s.owners.owner(a), agentID: c.AgentID, key: key}
 	if key != nil {
 		d.access.KeyFingerprint = key.Fingerprint
 		if c.AgentFromKey {
@@ -195,7 +215,7 @@ func (s *Service) decide(ctx context.Context, tx store.Tx, c identity.Caller) (d
 	case identity.KeyWrongAgent:
 		return denied(fmt.Sprintf("This client key belongs to agent %q, not %q, so StewarD shares nothing.", key.AgentID, c.AgentID))
 	case identity.KeyRevoked:
-		return denied("The user revoked this client key, so StewarD shares nothing.")
+		return denied("The user revoked this client key (or their StewarD account is disabled), so StewarD shares nothing.")
 	case identity.KeyPending:
 		d.access.Decision = ledger.DecisionPending
 		d.access.Message = fmt.Sprintf("This client is waiting for the user's approval, so StewarD shares nothing yet. "+
@@ -205,7 +225,7 @@ func (s *Service) decide(ctx context.Context, tx store.Tx, c identity.Caller) (d
 	}
 	// Approved key: verified identity, now the grant decides.
 	d.verified = true
-	g, err := tx.CurrentGrant(ctx, s.ownerID, d.agentID)
+	g, err := tx.CurrentGrant(ctx, d.owner, d.agentID)
 	if err != nil {
 		return decision{}, err
 	}
@@ -263,14 +283,15 @@ func (s *Service) RequestAccess(ctx context.Context, caller identity.Caller, cat
 		if caller.AgentFromKey {
 			want = ""
 		}
-		check, key, err := identity.CheckKey(ctx, tx, s.ownerID, caller.Key, want)
+		a, err := s.owners.Authenticator().Authenticate(ctx, tx, caller.Key, want)
 		if err != nil {
 			return err
 		}
-		if check != identity.KeyPending && check != identity.KeyApproved {
-			return fmt.Errorf("%w: requesting access needs a client key that is pending or approved (this one: %s)", ErrNotAllowed, check)
+		if a.Check != identity.KeyPending && a.Check != identity.KeyApproved {
+			return fmt.Errorf("%w: requesting access needs a client key that is pending or approved (this one: %s)", ErrNotAllowed, a.Check)
 		}
-		out, err = tx.CreateRequest(ctx, s.ownerID, store.AccessRequest{AgentID: key.AgentID, KeyID: key.ID,
+		key := a.Key
+		out, err = tx.CreateRequest(ctx, s.owners.owner(a), store.AccessRequest{AgentID: key.AgentID, KeyID: key.ID,
 			Categories: cats, Reason: reason})
 		return err
 	})
@@ -291,6 +312,7 @@ func schemaOrNil(raw json.RawMessage) json.RawMessage {
 // Authorized is a caller with an approved key and an active grant: what
 // proposing and checking require (ADR-0011, ADR-0012).
 type Authorized struct {
+	OwnerID string // whose key and grant
 	AgentID string
 	Key     store.ClientKey
 	Grant   grants.Grant
@@ -299,7 +321,7 @@ type Authorized struct {
 // Authorize checks inside tx that caller has an approved key (of its own
 // agent over stdio) and an active grant at now. Otherwise it returns an
 // error wrapping ErrNotAllowed that says what is missing.
-func Authorize(ctx context.Context, tx store.Tx, ownerID string, caller identity.Caller, now time.Time) (Authorized, error) {
+func Authorize(ctx context.Context, tx store.Tx, owners Owners, caller identity.Caller, now time.Time) (Authorized, error) {
 	if err := caller.Validate(); err != nil {
 		return Authorized{}, fmt.Errorf("%w: %v", ErrInvalidRequest, err)
 	}
@@ -307,13 +329,14 @@ func Authorize(ctx context.Context, tx store.Tx, ownerID string, caller identity
 	if caller.AgentFromKey {
 		want = ""
 	}
-	check, key, err := identity.CheckKey(ctx, tx, ownerID, caller.Key, want)
+	a, err := owners.Authenticator().Authenticate(ctx, tx, caller.Key, want)
 	if err != nil {
 		return Authorized{}, err
 	}
-	if check != identity.KeyApproved {
-		return Authorized{}, fmt.Errorf("%w: this needs a client key the user approved (this one: %s)", ErrNotAllowed, check)
+	if a.Check != identity.KeyApproved {
+		return Authorized{}, fmt.Errorf("%w: this needs a client key the user approved (this one: %s)", ErrNotAllowed, a.Check)
 	}
+	key, ownerID := a.Key, owners.owner(a)
 	g, err := tx.CurrentGrant(ctx, ownerID, key.AgentID)
 	if err != nil {
 		return Authorized{}, err
@@ -321,7 +344,7 @@ func Authorize(ctx context.Context, tx store.Tx, ownerID string, caller identity
 	if g == nil || !g.Active(now) {
 		return Authorized{}, fmt.Errorf("%w: the user has not granted this agent access", ErrNotAllowed)
 	}
-	return Authorized{AgentID: key.AgentID, Key: *key, Grant: *g}, nil
+	return Authorized{OwnerID: ownerID, AgentID: key.AgentID, Key: *key, Grant: *g}, nil
 }
 
 // Visible reports whether e is an entry the authorized caller could

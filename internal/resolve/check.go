@@ -45,11 +45,11 @@ func (s *Service) CheckOutcome(ctx context.Context, caller identity.Caller, expe
 	}
 	var out CheckResult
 	err := s.store.InTx(ctx, func(tx store.Tx) error {
-		a, err := Authorize(ctx, tx, s.ownerID, caller, s.Now())
+		a, err := Authorize(ctx, tx, s.owners, caller, s.Now())
 		if err != nil {
 			return err
 		}
-		e, err := tx.GetEntry(ctx, s.ownerID, expectationID)
+		e, err := s.owners.entry(ctx, tx, a.OwnerID, expectationID)
 		if errors.Is(err, store.ErrNotFound) || (err == nil && !a.Visible(e, caller.WorkspaceID)) {
 			return fmt.Errorf("%w: no entry %q that you can see", ErrNotAllowed, expectationID)
 		}
@@ -72,7 +72,7 @@ func (s *Service) CheckOutcome(ctx context.Context, caller identity.Caller, expe
 		gid := a.Grant.ID
 		count := o.ErrorCount
 		draft := ledger.Draft{
-			OwnerID: s.ownerID, AgentID: a.AgentID, IdentityVerified: true,
+			OwnerID: a.OwnerID, AgentID: a.AgentID, IdentityVerified: true,
 			Client: caller.Client, SessionID: caller.SessionID, WorkspaceID: caller.WorkspaceID,
 			Purpose: PurposeCheck, Entries: []ledger.EntryRef{ref}, GrantID: &gid, KeyID: a.Key.ID,
 			Kind: ledger.KindCheck, Outcome: ledger.OutcomeFail, ErrorCount: &count,
@@ -84,7 +84,7 @@ func (s *Service) CheckOutcome(ctx context.Context, caller identity.Caller, expe
 			out.Outcome, out.Errors = string(ledger.OutcomePass), nil
 			out.Message = "The result meets the expectation. The outcome (not your result) is recorded for the user."
 		}
-		if err := tx.TouchKey(ctx, s.ownerID, a.Key.ID, caller.Client); err != nil {
+		if err := tx.TouchKey(ctx, a.OwnerID, a.Key.ID, caller.Client); err != nil {
 			return err
 		}
 		ev, err := tx.AppendEvent(ctx, draft)

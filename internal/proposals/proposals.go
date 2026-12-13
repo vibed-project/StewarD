@@ -42,16 +42,28 @@ var (
 // SourcePrefix marks entries written by approving a proposal.
 const SourcePrefix = "agent_proposal:"
 
-// Service handles proposals for one owner.
+// Service handles proposals. The agent side (Propose) works in the
+// service's ownership mode: the local owner, or in shared mode the owner
+// of the presented key. The user side (list, approve, reject) acts for
+// ownerID, the local owner or the signed-in user.
 type Service struct {
 	store   store.Store
 	ownerID string
+	owners  resolve.Owners
 	Now     func() time.Time
 }
 
-// New returns a Service for ownerID.
+// New returns a Service for ownerID: local mode, or the user side of
+// shared mode for one signed-in user.
 func New(st store.Store, ownerID string) *Service {
-	return &Service{store: st, ownerID: ownerID, Now: time.Now}
+	return &Service{store: st, ownerID: ownerID, owners: resolve.Owners{Local: ownerID}, Now: time.Now}
+}
+
+// NewShared returns the agent side of shared mode: Propose finds the
+// owner from the key. Proposals to org or team entries are refused
+// (ADR-0013): only the user's own entries can be targets.
+func NewShared(st store.Store) *Service {
+	return &Service{store: st, owners: resolve.Shared, Now: time.Now}
 }
 
 // Input is what an agent proposes.
@@ -77,12 +89,12 @@ func (s *Service) Propose(ctx context.Context, caller identity.Caller, in Input)
 	}
 	var out store.Proposal
 	err := s.store.InTx(ctx, func(tx store.Tx) error {
-		a, err := resolve.Authorize(ctx, tx, s.ownerID, caller, s.Now())
+		a, err := resolve.Authorize(ctx, tx, s.owners, caller, s.Now())
 		if err != nil {
 			return err
 		}
 		if in.Kind != store.ProposeCreate {
-			target, err := tx.GetEntry(ctx, s.ownerID, in.TargetEntryID)
+			target, err := tx.GetEntry(ctx, a.OwnerID, in.TargetEntryID)
 			if errors.Is(err, store.ErrNotFound) || (err == nil && !a.Visible(target, caller.WorkspaceID)) {
 				return notVisible(in.TargetEntryID)
 			}
@@ -104,14 +116,14 @@ func (s *Service) Propose(ctx context.Context, caller identity.Caller, in Input)
 				return fmt.Errorf("%w: %v", ErrInvalid, err)
 			}
 		}
-		n, err := tx.CountPending(ctx, s.ownerID, a.AgentID)
+		n, err := tx.CountPending(ctx, a.OwnerID, a.AgentID)
 		if err != nil {
 			return err
 		}
-		if n >= MaxPendingPerAgent && !s.supersedes(ctx, tx, a.AgentID, in.TargetEntryID) {
+		if n >= MaxPendingPerAgent && !supersedes(ctx, tx, a.OwnerID, a.AgentID, in.TargetEntryID) {
 			return fmt.Errorf("%w: %d are waiting for the user", ErrTooMany, n)
 		}
-		out, err = tx.CreateProposal(ctx, s.ownerID, store.Proposal{AgentID: a.AgentID, KeyID: a.Key.ID, Kind: in.Kind,
+		out, err = tx.CreateProposal(ctx, a.OwnerID, store.Proposal{AgentID: a.AgentID, KeyID: a.Key.ID, Kind: in.Kind,
 			TargetEntryID: in.TargetEntryID, TargetVersion: in.TargetVersion, Draft: in.Draft, Reason: in.Reason})
 		return err
 	})
@@ -123,11 +135,11 @@ func (s *Service) Propose(ctx context.Context, caller identity.Caller, in Input)
 
 // supersedes reports whether a new proposal for target replaces a pending
 // one of the same agent, so it does not add to the pending count.
-func (s *Service) supersedes(ctx context.Context, tx store.Tx, agentID, target string) bool {
+func supersedes(ctx context.Context, tx store.Tx, ownerID, agentID, target string) bool {
 	if target == "" {
 		return false
 	}
-	ps, err := tx.ListProposals(ctx, s.ownerID, store.ProposalFilter{Status: store.ProposalPending, AgentID: agentID})
+	ps, err := tx.ListProposals(ctx, ownerID, store.ProposalFilter{Status: store.ProposalPending, AgentID: agentID})
 	if err != nil {
 		return false
 	}

@@ -62,7 +62,8 @@ Output:
   - `entries` is empty unless the decision is `delivered`.
 - `content`: one text block, with:
   - a header: agent id, whether identity is verified, the decision, the
-    key fingerprint and the access event id;
+    key fingerprint and the access event id (in shared mode, a read with
+    no key or an unknown key is recorded nowhere, and the header says so);
   - for `delivered`: the entries, grouped by category in delivery order,
     each with its scope, id and version. A typed entry gets a second
     line with its form: `form: template <name>, data <json>` or
@@ -73,7 +74,8 @@ Output:
     tells the user to run `stewardd ui` and approve it.
 
 Each call writes one access event with the given purpose, whatever the
-decision. Invalid input is returned as a tool error (`isError: true`)
+decision, except in shared mode without a known key, where there is no
+owner to record it for (access.md). Invalid input is returned as a tool error (`isError: true`)
 and records nothing.
 
 ## Tool `request_access`
