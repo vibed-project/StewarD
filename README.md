@@ -8,10 +8,12 @@ append-only, hash-chained ledger, so you can always see which agent read
 what, when, and for what purpose.
 
 > **Status: pre-alpha.** M1 (local MVP), M2 (consent and identity) and
-> M3 (proposals and typed contracts) are complete: single user, single
-> machine, per-client keys you approve, grants per agent, typed
+> M3 (proposals and typed contracts) are complete for one user on one
+> machine: per-client keys you approve, grants per agent, typed
 > expectations and boundaries, and agents that suggest changes you
-> approve. See [Limits](#limits).
+> approve. M4 adds [shared mode](docs/shared-mode.md): one StewarD for an
+> organization, with Postgres, OIDC sign-in, org and team entries, hiveD
+> agents and a Helm chart. See [Limits](#limits).
 
 ## What it is, and what it is not
 
@@ -20,7 +22,8 @@ what, when, and for what purpose.
   (hard constraints) and stable context, scoped to all your agents, one
   workspace or one agent.
 - **It is not** an agent memory database (that is mindD), an agent
-  runtime or control plane (that is hiveD), or a hosted service.
+  runtime or control plane (that is hiveD), or a hosted service: you run
+  it yourself, on your machine or for your organization.
 - **It does not claim** to know how an entry influenced a model's output.
   It records what was delivered.
 
@@ -28,7 +31,7 @@ StewarD works on its own with any MCP client.
 
 **Documentation:** [docs/](docs/intro.md) (quickstart, entries and
 suggestions, connecting clients, the ledger, the security model, shared
-mode).
+mode, deploying).
 
 ## Quickstart
 
@@ -138,7 +141,7 @@ removal of the newest records is detectable too.
 
 ```
 stewardd serve  [--db PATH] [--addr 127.0.0.1:7474]
-stewardd serve  --config steward.yaml  # shared mode: see spec/shared-mode.md
+stewardd serve  --config steward.yaml  # shared mode: see docs/shared-mode.md
 stewardd ui     [--db PATH] [--addr 127.0.0.1:7474] [--open]
 stewardd mcp    --agent ID [--workspace ID] [--key-file PATH] [--db PATH]
 stewardd mcp    --remote URL --key-file PATH [--workspace ID]   # shared StewarD
@@ -164,8 +167,8 @@ UI and REST API (`admin.token`) sits next to it; client keys are in
   from borrowing an approved agent's name, and stop agents from approving
   themselves through the API or the CLI. They do not stop code running
   as you that reads the key files, the token or the database directly.
-  Separate OS users, or the shared service (M4), give real separation.
-  See [docs/security-model.md](docs/security-model.md).
+  Separate OS users, or [shared mode](docs/shared-mode.md), give real
+  separation. See [docs/security-model.md](docs/security-model.md).
 - **One key file per agent name by default.** Two installs started with
   the same `--agent` share a key unless you give each its own
   `--key-file`.
@@ -176,15 +179,21 @@ UI and REST API (`admin.token`) sits next to it; client keys are in
   are delivered to agents, and `check_outcome` checks what an agent
   reports about its own result. Whether the agent follows them, or
   reports honestly, is up to the agent.
-- **Not yet:** export and delete of your data, org and team editing,
-  automatic approval rules. They come in later milestones.
+- **Shared mode** serves one organization per deployment and one team
+  per user, and its operator can read every profile (no encryption at
+  rest). There is no published image yet: `make image` builds it.
+- **Not yet:** export and delete of your data, moving from local to
+  shared mode, automatic approval rules. They come in later milestones.
 
 ## Development
 
 ```sh
-make check      # gofmt, go vet, go test (podman golang:1.26)
-make test-e2e   # builds stewardd, drives it with real stdio MCP clients
-make web        # rebuild the embedded UI (needs Node), then commit internal/webui/dist
+make check       # gofmt, go vet, go test (podman golang:1.26), helm lint
+make test-pg     # the Postgres driver against a throwaway Postgres in podman
+make test-e2e    # builds stewardd, drives it with real MCP clients (local, then shared on Postgres)
+make web         # rebuild the embedded UI (needs Node), then commit internal/webui/dist
+make image       # the container image (podman)
+make kind-smoke  # the Helm chart in a throwaway kind cluster with Postgres and Dex
 ```
 
 Read [AGENTS.md](AGENTS.md) before contributing. Decisions are in

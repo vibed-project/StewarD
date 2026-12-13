@@ -1,5 +1,41 @@
 # Changelog
 
+## Unreleased — M4 (shared service)
+
+One StewarD serves an organization: people sign in through OIDC, each
+keeps their own profile, agents and ledger, and admins maintain org and
+team entries. Local mode does not change. ADR-0013/0014/0015/0016,
+spec/shared-mode.md, docs/shared-mode.md, docs/deploying.md.
+
+- **Shared mode.** `stewardd serve --config steward.yaml` with
+  `mode: shared`: Postgres, an OIDC provider, a public URL that every
+  request must address, and secrets read from files or environment.
+  `/healthz` and `/readyz` in both modes.
+- **Sign-in and roles.** Authorization code flow with PKCE and
+  server-side sessions. Org admin, team member and team admin come from
+  the provider's groups; one team per user. Org admins can disable and
+  enable users.
+- **Org and team entries.** Edited by their admins under
+  `/v1/org/entries` and `/v1/teams/{id}/entries`; every member's agents
+  receive the org's and their team's entries with their own, merged as
+  usual. `org` and `team` entries cannot be restricted.
+- **Keys per user.** Users issue keys for their agents; there is no key
+  creation on first connect. `stewardd mcp --remote URL --key-file PATH`
+  relays a stdio client to a shared StewarD.
+- **hiveD agents.** With `trusted_issuers`, hiveD run tokens (PASETO
+  v4.public) are accepted for agents a user has bound on the Agents page
+  (`POST /v1/agents/hived`). An `onBehalfOf` claim, if present, must
+  name the bound user.
+- **Postgres driver** with the same conformance suite as SQLite.
+  SQLite gains migration 0005 (a rebuilt `client_keys`); existing
+  databases upgrade in place.
+- **UI.** Sign-in, Organization, Team and Users tabs, org and team
+  entries shown read-only in your profile, and a form to bind hiveD
+  agents.
+- **Deployment.** A distroless container image (`make image`) and the
+  Helm chart `deploy/helm/steward`, with a NetworkPolicy and a
+  hardened pod; `make kind-smoke` runs it in kind with Postgres and Dex.
+
 ## Unreleased — M3 (proposals and typed contracts)
 
 An agent proposal appears as a diff, and approval creates a versioned

@@ -15,9 +15,9 @@ read what, when, and for what purpose.
 
 > **Status: pre-alpha.** Local mode (one user, one machine) is complete:
 > per-client keys you approve, grants per agent, typed expectations and
-> boundaries, and agents that suggest changes you approve. Shared mode, a
-> multi-user service with Postgres and OIDC sign-in, is in progress and
-> available as a [preview](shared-mode.md).
+> boundaries, and agents that suggest changes you approve. [Shared
+> mode](shared-mode.md) runs StewarD as a service for an organization,
+> with Postgres, OIDC sign-in and a Helm chart.
 
 ## What it is, and what it is not
 
@@ -58,10 +58,12 @@ read what, when, and for what purpose.
 - [Connecting MCP clients](connecting-clients.md): Claude Code, Codex,
   Claude Desktop, Cursor and any other MCP client.
 - [The access ledger](ledger.md): what is recorded and how to verify it.
-- [Security model](security-model.md): what local mode protects, and
-  what it does not.
-- [Shared mode (preview)](shared-mode.md): one StewarD for an
-  organization, with OIDC sign-in, org and team entries, and hiveD agents.
+- [Security model](security-model.md): what local and shared mode
+  protect, and what they do not.
+- [Shared mode](shared-mode.md): one StewarD for an organization, with
+  OIDC sign-in, org and team entries, and hiveD agents.
+- [Deploying shared mode](deploying.md): the container image and the
+  Helm chart.
 - [Architecture decisions](adr/ADR-0001-stack.md): the ADRs behind all of this.
 
 The interfaces (MCP tools, REST API, schemas) are specified in

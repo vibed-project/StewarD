@@ -3,14 +3,19 @@ sidebar_position: 6
 title: Security model
 ---
 
-# Security model (local mode)
+# Security model
 
-What StewarD protects in local mode, and what it does not. The decisions
-behind it are [ADR-0006](adr/ADR-0006-local-client-keys.md) (client
-keys), [ADR-0007](adr/ADR-0007-grants-and-consent.md) (grants and
-consent) and [ADR-0008](adr/ADR-0008-local-admin-token.md) (admin token).
+What StewarD protects, and what it does not: first in local mode, then
+in [shared mode](#shared-mode).
 
-## What it protects
+## Local mode
+
+The decisions behind it are
+[ADR-0006](adr/ADR-0006-local-client-keys.md) (client keys),
+[ADR-0007](adr/ADR-0007-grants-and-consent.md) (grants and consent) and
+[ADR-0008](adr/ADR-0008-local-admin-token.md) (admin token).
+
+### What it protects
 
 | Threat | Protection |
 |---|---|
@@ -27,7 +32,7 @@ consent) and [ADR-0008](adr/ADR-0008-local-admin-token.md) (admin token).
 | Agent results end up in the ledger | `check_outcome` records only the outcome and error count, never the result |
 | Key or token in the database leaks | Only SHA-256 hashes of client keys are stored; the admin token lives in its own 0600 file |
 
-## What it does not protect
+### What it does not protect
 
 Local mode runs as your OS user, and so do your agents. Code running as
 you can:
@@ -40,8 +45,8 @@ So the protections above stop accidental, careless or overly helpful
 agents, not malicious code running as you. For real separation, run
 agents as a different OS user, in a sandbox without access to your
 StewarD files, or connect them to a shared StewarD
-([shared mode](shared-mode.md), preview), where people sign in through
-OIDC and agents use keys issued per user or hiveD run tokens.
+([shared mode](shared-mode.md)), where people sign in through OIDC and
+agents use keys issued per user or hiveD run tokens.
 
 Two practical consequences:
 
@@ -52,7 +57,7 @@ Two practical consequences:
   rotate the admin token, delete `admin.token` next to the database and
   restart `serve`.
 
-## What StewarD records
+### What StewarD records
 
 The ledger records every read, including refused ones: agent id, the
 client name and session the client reported, purpose, time, decision,
@@ -60,4 +65,56 @@ the key and grant used, and the ids and versions of the entries
 delivered. It never contains entry text. Client names and purposes are
 self-reported and shown for information only.
 
-StewarD makes no outbound network calls and sends no telemetry.
+Local mode makes no outbound network calls and sends no telemetry.
+
+## Shared mode
+
+In shared mode StewarD runs as a service, and agents run elsewhere, as
+other people or other machines. People sign in through your OIDC
+provider; agents present a key a user issued, or a hiveD run token. The
+decisions behind it are
+[ADR-0013](adr/ADR-0013-shared-mode-tenancy-and-owners.md) (owners),
+[ADR-0014](adr/ADR-0014-shared-mode-identity-and-sessions.md) (identity
+and sessions) and [ADR-0015](adr/ADR-0015-hived-run-tokens.md) (hiveD).
+
+### What it protects
+
+| Threat | Protection |
+|---|---|
+| A user, or their agent, reads another user's profile, agents or ledger | Every request acts for one owner, taken from the session or the key; no route takes an owner id. Another user's key id answers 404 |
+| A user's agent reads another team's entries | A resolve reads the user's own entries, the org's and the user's own team's only |
+| A member changes org or team entries | Writing org entries needs the org admin role; writing a team's entries needs that team's admin role. Roles come from the provider's groups |
+| An agent uses its key on the REST API, issues keys or approves itself | `/v1` takes only a session cookie; a client key is accepted at `/mcp` only. Keys are issued by a signed-in user, and nothing registers itself |
+| A departed or blocked user keeps access | An org admin can disable them: their sessions end at once, sign-in is refused, and their agents get nothing. `allowed_groups` limits who may sign in at all |
+| Login is forged or replayed | Authorization code flow with PKCE, a one-time `state` and a `nonce`; the ID token's issuer, audience, expiry and signature are checked |
+| A session cookie is stolen by a web page or sent over plain HTTP | `Secure`, `HttpOnly`, `SameSite=Lax`; cross-origin protection on state-changing requests; https only, except on localhost |
+| DNS rebinding or a forged Host header | Every request must address `public_url`'s host (403 `forbidden_host`) |
+| A forged or replayed hiveD token | Signature by a configured Keeper key for that hive, issuer, `use`, expiry with 60 s skew, and an approved binding. An `onBehalfOf` claim must name the bound user |
+| A database dump leaks credentials | Client keys, session ids and login states are stored as SHA-256 hashes only. The database URL and client secret come from files or environment, and are never logged |
+| Someone edits a user's ledger | Each user's ledger is its own hash chain; `/v1/ledger/verify` checks it |
+
+The isolation between two users, and between their teams, is tested end
+to end against Postgres (`make test-e2e`).
+
+### What it does not protect
+
+- **The operator sees everything.** Whoever runs the database or the
+  StewarD process can read every profile and ledger. Entries are not
+  encrypted at rest.
+- **The OIDC provider decides who is who.** Anyone the provider signs in
+  (and `allowed_groups` admits) gets a profile; whoever controls group
+  membership controls the admin roles.
+- **Roles are read at sign-in.** A user removed from an admin group keeps
+  the role until their session ends (at most 12 hours). Disable the user
+  to end it at once.
+- **Unknown keys leave no record.** A read with no key or an unknown key
+  is refused, but no user's ledger records it, because it belongs to no
+  user.
+- **A hiveD agent without `onBehalfOf` acts for its binding.** Every Run
+  of a bound hiveD agent reads its user's profile, whoever started the
+  Run, until hiveD sends the claim.
+- **StewarD does not enforce anything**, as in local mode: agents
+  receive boundaries and expectations and decide what to do with them.
+
+Shared mode connects only to its database and the configured OIDC
+provider. hiveD keys are configured, not fetched. It sends no telemetry.

@@ -1,15 +1,12 @@
 ---
 sidebar_position: 7
-title: Shared mode (preview)
+title: Shared mode
 ---
 
-# Shared mode (preview)
+# Shared mode
 
-> **Preview.** Shared mode is part of milestone M4, which is still in
-> progress. What this page describes works on `main` today. There is no
-> container image or Helm chart yet: you build `stewardd` yourself and run
-> it next to a Postgres database you provide. Configuration and APIs may
-> still change.
+> StewarD is pre-alpha: configuration and APIs may still change. To run
+> shared mode on Kubernetes, see [Deploying shared mode](deploying.md).
 
 In shared mode one StewarD serves a whole organization. People sign in
 through your identity provider (OIDC), each keeps their own profile,
@@ -22,7 +19,9 @@ that every member's agents receive. Local mode does not change.
 - An OIDC provider. Register StewarD as a confidential client with the
   redirect URI `<public_url>/v1/auth/callback`. StewarD asks for the
   `openid` and `profile` scopes, so configure the provider to put the
-  users' groups in the ID token (claim `groups` by default).
+  users' groups in the ID token (claim `groups` by default). Providers
+  that only send groups for a `groups` scope, such as Dex, sign users
+  in but give them no roles.
 - A public HTTPS URL. Terminate TLS in StewarD (`tls`) or at an ingress
   in front of it.
 

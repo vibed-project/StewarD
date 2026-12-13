@@ -70,7 +70,7 @@ See [The access ledger](ledger.md).
 
 ```
 stewardd serve  [--db PATH] [--addr 127.0.0.1:7474]
-stewardd serve  --config steward.yaml  # shared mode (preview), see shared-mode.md
+stewardd serve  --config steward.yaml  # shared mode, see shared-mode.md
 stewardd ui     [--db PATH] [--addr 127.0.0.1:7474] [--open]
 stewardd mcp    --agent ID [--workspace ID] [--key-file PATH] [--db PATH]
 stewardd mcp    --remote URL --key-file PATH [--workspace ID]   # shared StewarD
