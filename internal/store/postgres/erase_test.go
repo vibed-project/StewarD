@@ -58,6 +58,9 @@ func fillAccount(t *testing.T, s *Store, owner, subject string) {
 		Draft: &store.EntryDraft{Scope: e.Scope, Category: e.Category, Value: profile.Value{Text: "x"}, Sensitivity: e.Sensitivity}}); err != nil {
 		t.Fatal(err)
 	}
+	if err := s.AddImportedLedger(ctx, owner, store.ImportedLedger{SourceOwnerID: "local", ImportedAt: s.now()}); err != nil {
+		t.Fatal(err)
+	}
 	for _, p := range []string{"one", "two"} {
 		if _, err := s.AppendEvent(ctx, ledger.Draft{OwnerID: owner, AgentID: "codex", Client: "codex", Purpose: p,
 			Entries: []ledger.EntryRef{{ID: e.ID, Version: 2}}, Decision: ledger.DecisionDelivered}); err != nil {
@@ -71,7 +74,7 @@ func rowsOf(t *testing.T, s *Store, owner string) map[string]int {
 	t.Helper()
 	out := map[string]int{}
 	for _, table := range []string{"users", "sessions", "entries", "entry_versions", "client_keys", "grants",
-		"access_requests", "proposals", "access_events"} {
+		"access_requests", "proposals", "access_events", "imported_ledgers"} {
 		var n int
 		if err := s.DB().QueryRow(`SELECT COUNT(*) FROM `+table+` WHERE owner_id = $1`, owner).Scan(&n); err != nil {
 			t.Fatal(err)
@@ -90,7 +93,7 @@ func TestEraseAccount(t *testing.T) {
 		fillAccount(t, s, owner, sub)
 	}
 	before := rowsOf(t, s, bo)
-	if len(before) != 9 {
+	if len(before) != 10 {
 		t.Fatalf("fixture misses a table: %v", before)
 	}
 
@@ -106,7 +109,7 @@ func TestEraseAccount(t *testing.T) {
 	if err := erase.EraseAccount(ctx, s, erase.Account{OwnerID: bo, By: cy}); !errors.Is(err, erase.ErrNotDisabled) {
 		t.Fatalf("erase an enabled user: %v", err)
 	}
-	if got := rowsOf(t, s, bo); len(got) != 9 {
+	if got := rowsOf(t, s, bo); len(got) != 10 {
 		t.Errorf("a refused erase changed rows: %v", got)
 	}
 	if _, err := s.SetUserDisabled(ctx, bo, true); err != nil {
@@ -123,7 +126,7 @@ func TestEraseAccount(t *testing.T) {
 	}
 
 	// Cy's data and chain are untouched.
-	if got := rowsOf(t, s, cy); len(got) != 9 {
+	if got := rowsOf(t, s, cy); len(got) != 10 {
 		t.Errorf("cy's rows: %v", got)
 	}
 	if r := verifyStored(t, s, cy); !r.OK || r.Count != 2 {
@@ -157,7 +160,7 @@ func TestEraseKeepsTheTriggers(t *testing.T) {
 	if err := erase.EraseAccount(ctx, s, erase.Account{OwnerID: "user:ada", By: "user:ada"}); err != nil {
 		t.Fatal(err)
 	}
-	for _, q := range []string{`DELETE FROM access_events`, `DELETE FROM grants`} {
+	for _, q := range []string{`DELETE FROM access_events`, `DELETE FROM grants`, `DELETE FROM imported_ledgers`, `UPDATE imported_ledgers SET events = '[]'`} {
 		if _, err := s.DB().Exec(q); err == nil {
 			t.Errorf("%s after an erase: no error", q)
 		}

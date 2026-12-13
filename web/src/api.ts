@@ -7,6 +7,8 @@ import type {
   EntryInput,
   Grant,
   GrantInput,
+  ImportedLedger,
+  ImportResult,
   Proposal,
   ProposalDetail,
   ProposalStatus,
@@ -46,11 +48,12 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function request<T>(method: string, path: string, body?: unknown, rawBody?: string): Promise<T> {
+  const sent = rawBody ?? (body === undefined ? undefined : JSON.stringify(body));
   const res = await fetch(path, {
     method,
-    headers: body === undefined ? {} : { "Content-Type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    headers: sent === undefined ? {} : { "Content-Type": "application/json" },
+    body: sent,
   });
   const mode = res.headers.get("X-Steward-Mode");
   if (mode === "local" || mode === "shared") serverMode = mode;
@@ -134,7 +137,7 @@ export const api = {
   users: () => request<{ users: User[] }>("GET", "/v1/users").then((r) => r.users),
   setUserDisabled: (ownerId: string, disabled: boolean) =>
     request<User>("POST", `/v1/users/${enc(ownerId)}/${disabled ? "disable" : "enable"}`),
-  ledger: (f: { agent?: string; entry?: string; kind?: "read" | "check" | "export" | "forget" }) => {
+  ledger: (f: { agent?: string; entry?: string; kind?: "read" | "check" | "export" | "forget" | "import" }) => {
     const q = new URLSearchParams();
     if (f.agent) q.set("agent", f.agent);
     if (f.entry) q.set("entry", f.entry);
@@ -148,6 +151,9 @@ export const api = {
 
   login: (token: string) => request<void>("POST", "/v1/session", { token }),
   logout: () => request<void>("DELETE", "/v1/session"),
+  /** Imports an export file into the empty own profile; the file is sent as it is, so its hashes still verify. */
+  importFile: (text: string) => request<ImportResult>("POST", "/v1/import", undefined, text),
+  importedLedgers: () => request<{ ledgers: ImportedLedger[] }>("GET", "/v1/ledger/imported").then((r) => r.ledgers),
   /** Shared mode: erases the signed-in user's account (spec/export.md, Erase). */
   eraseMe: (ownerId: string) => request<void>("POST", "/v1/me/erase", { confirm: ownerId }),
   /** Org admins: erases a disabled user's account. */

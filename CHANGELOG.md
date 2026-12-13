@@ -23,6 +23,17 @@ docs/guides/export-your-data.md.
   `forget` record. SQLite now runs with `secure_delete` and empties its
   write-ahead log afterwards. Org and team admins forget space entries
   the same way, without a ledger record.
+- **Import.** **Import an export…** in the web UI, `stewardd import
+  FILE` and `POST /v1/import` bring an export into an empty profile:
+  every entry version with ids and timestamps kept, and the file's
+  ledgers, kept read-only as imported ledgers
+  (`GET /v1/ledger/imported`). A new `import` record carries
+  `import_head`, linking the new chain to the old head. Every ledger
+  must verify and every version must be valid first; keys, grants,
+  requests and suggestions are not imported. In shared mode, org and
+  team entries in the file are skipped. Exports now include imported
+  ledgers. Migrations: SQLite 0007, Postgres 0008 (`import_head`
+  column, `imported_ledgers` table; erasing an account removes them).
 - **Erase an account (shared mode).** **Erase my account…** in the
   web UI or `POST /v1/me/erase` removes everything of the signed-in
   user, ledger included, and signs them out. Org admins erase a

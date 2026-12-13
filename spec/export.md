@@ -2,8 +2,9 @@
 
 Normative source: [ADR-0017](../docs/adr/ADR-0017-data-portability.md).
 JSON Schema: [export.schema.json](export.schema.json). Status: M5.
-Export, offline verification, forget and erase are implemented; import
-is specified, not implemented yet.
+Export, offline verification, forget, erase and import into a personal
+profile are implemented; import into org and team spaces is specified,
+not implemented yet.
 
 ## Export document
 
@@ -96,19 +97,31 @@ files:
 3. Every entry version passes the validation of entry create (scope,
    category, key, value, schema, sensitivity). Versions of one id are
    contiguous from 1 and agree on `id` and `scope`.
-4. `org` and `team` scope versions are skipped and listed in the
-   result. All other versions are stored under the target owner with
-   their `id`, `version` and timestamps unchanged. An `id` that exists
-   under any owner refuses the whole import (409 `conflict`).
-5. `ledger` and every chain in `imported_ledgers` are stored verbatim,
-   read-only, as imported chains of the target, with `imported_at` set
-   to now.
+4. For a user target, `org` and `team` scope versions are skipped and
+   listed in the result (`local` keeps them: it holds every scope).
+   All other versions are stored under the target owner with their
+   `id`, `version` and timestamps unchanged. An `id` that exists under
+   any owner refuses the whole import (409 `conflict`).
+5. Every chain in `imported_ledgers`, then `ledger`, is stored
+   verbatim, read-only, as imported chains of the target, with
+   `imported_at` set to now. The table `imported_ledgers` refuses
+   updates and deletes; only erasing the account removes them.
 6. An `import` event is appended to the target's chain. Its
    `import_head` is `{owner_id, seq, hash}` of the file's `ledger` (it
    is left out when that chain is empty).
 
 Steps 1–6 are one transaction. Keys, grants, access requests and
 proposals in the file are not imported.
+
+| Interface | |
+|---|---|
+| `POST /v1/import` | Body: the file (`application/json`, at most 256 MiB). `client: rest`. `200 {from, entries, versions, skipped: [{id, version, scope}], ledgers, import_head?, event}`; `400 invalid`; `409 conflict`; `413 too_large` |
+| `GET /v1/ledger/imported` | `{"ledgers": [{owner_id, imported_at, count, head, verify}]}`, oldest first; `verify` is the chain's own verification result |
+| `stewardd import FILE [--db PATH]` | Local; creates the database if needed; `client: cli` |
+
+Further checks in step 3: entry ids match `[0-9A-Za-z_-]{1,64}`; a
+deleted version is an entry's last; `created_at` is set and
+`updated_at` is not before it.
 
 Into a space (org admin into `org`, team admin into their team), any
 `space`:

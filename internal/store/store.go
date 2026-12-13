@@ -64,6 +64,20 @@ type EntryWriter interface {
 	// Forget). It returns the entry's last state. The ledger is not
 	// touched.
 	ForgetEntry(ctx context.Context, ownerID, id string, expectedVersion int) (profile.Entry, error)
+	// ImportEntryVersions stores versions under ownerID with their ids,
+	// versions and timestamps unchanged (spec/export.md, Import). They
+	// come grouped by id, versions ascending from 1, validated by the
+	// caller; each id's last version becomes the entry's current state.
+	// An id that exists under any owner gives ErrConflict.
+	ImportEntryVersions(ctx context.Context, ownerID string, versions []profile.Entry) error
+}
+
+// ImportedLedger is a chain brought in by an import, kept read-only
+// beside the owner's own chain (ADR-0017).
+type ImportedLedger struct {
+	SourceOwnerID string // the owner its events were written for
+	ImportedAt    time.Time
+	Events        []ledger.Event
 }
 
 // LedgerFilter narrows ListEvents. Zero fields do not filter.
@@ -80,6 +94,9 @@ type LedgerReader interface {
 	ListEvents(ctx context.Context, ownerID string, f LedgerFilter) ([]ledger.Event, error)
 	// HeadEvent returns the owner's last event, or nil for an empty chain.
 	HeadEvent(ctx context.Context, ownerID string) (*ledger.Event, error)
+	// ListImportedLedgers returns the chains the owner imported, oldest
+	// first.
+	ListImportedLedgers(ctx context.Context, ownerID string) ([]ImportedLedger, error)
 }
 
 // LedgerWriter appends to the access ledger. There is no update or delete.
@@ -88,6 +105,9 @@ type LedgerWriter interface {
 	// Callers that also read entries must do both in one InTx so the event
 	// describes exactly what was read (ADR-0004).
 	AppendEvent(ctx context.Context, d ledger.Draft) (ledger.Event, error)
+	// AddImportedLedger stores l after the owner's earlier imported
+	// chains. Its events are kept as given; the caller verifies them.
+	AddImportedLedger(ctx context.Context, ownerID string, l ImportedLedger) error
 }
 
 // Tx is the set of operations available inside a transaction.

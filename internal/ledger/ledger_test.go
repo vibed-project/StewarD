@@ -465,3 +465,40 @@ func TestForgetRecords(t *testing.T) {
 		})
 	}
 }
+
+func TestImportRecords(t *testing.T) {
+	h := &ImportHead{OwnerID: "local", Seq: 7, Hash: strings.Repeat("ab", 32)}
+	d := Draft{OwnerID: "user:x", AgentID: OwnerAgent, Client: ClientREST, Purpose: "import", Kind: KindImport, ImportHead: h}
+	e, err := Next(nil, d, "EV1", t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, _ := Canonical(e)
+	if want := `"import_head":{"hash":"` + h.Hash + `","owner_id":"local","seq":7}`; !strings.Contains(string(c), want) {
+		t.Errorf("canonical %s lacks %s", c, want)
+	}
+	if r := Verify([]Event{e}, nil); !r.OK {
+		t.Errorf("import record does not verify: %+v", r)
+	}
+	// An import of an empty chain has no import_head.
+	empty := d
+	empty.ImportHead = nil
+	if err := empty.Validate(); err != nil {
+		t.Errorf("import without head: %v", err)
+	}
+	for name, mut := range map[string]func(*Draft){
+		"entries":        func(d *Draft) { d.Entries = []EntryRef{{ID: "E1", Version: 1}} },
+		"head on export": func(d *Draft) { d.Kind, d.Purpose = KindExport, "export" },
+		"head on a read": func(d *Draft) { d.Kind, d.AgentID, d.Decision = "", "codex", DecisionDelivered },
+		"short hash":     func(d *Draft) { d.ImportHead = &ImportHead{OwnerID: "local", Seq: 1, Hash: "ab"} },
+		"seq 0":          func(d *Draft) { d.ImportHead = &ImportHead{OwnerID: "local", Seq: 0, Hash: h.Hash} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			bad := d
+			mut(&bad)
+			if err := bad.Validate(); err == nil {
+				t.Error("accepted")
+			}
+		})
+	}
+}

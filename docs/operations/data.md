@@ -13,6 +13,7 @@ title: Data, backups and upgrades
 | Agents, keys, grants | Keys as SHA-256 hashes only. Revoked keys and old grants stay, marked revoked. |
 | Requests and suggestions | With their status and decision time. |
 | Ledger | Append-only. The database refuses updates and deletes; in shared mode, erasing an account is the one exception, for that account only. |
+| Imported ledgers | Chains brought in by an import, as they were. Read-only in the same way. |
 | Shared mode: users, sessions, login states | Sessions and login states as hashes; expired ones are deleted every 10 minutes. |
 
 Entries are not encrypted at rest. In local mode everything is in one

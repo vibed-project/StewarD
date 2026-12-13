@@ -152,9 +152,11 @@ See [Review suggestions](../guides/review-suggestions.md).
 
 | Route | Does |
 |---|---|
-| `GET /v1/ledger` | Records, oldest first. Filters: `agent`, `entry`, `kind` (`read`, `check`, `export` or `forget`), `from`, `to` (RFC 3339) |
+| `GET /v1/ledger` | Records, oldest first. Filters: `agent`, `entry`, `kind` (`read`, `check`, `export`, `forget` or `import`), `from`, `to` (RFC 3339) |
 | `GET /v1/ledger/verify` | Verify the chain; optional `head_seq` and `head_hash` |
 | `POST /v1/export` | All your data as a `steward-export/1` file (`Content-Disposition: attachment`). Adds an `export` record first. See [Export your data](../guides/export-your-data.md) |
+| `POST /v1/import` | Import an export (the body is the file) into your empty profile. Answers `{"from", "entries", "versions", "skipped", "ledgers", "import_head", "event"}`; `400` if the file is not valid or a ledger does not verify, `409` if your profile is not empty or an id exists. See [Import an export](../guides/export-your-data.md#import-an-export) |
+| `GET /v1/ledger/imported` | Ledgers brought in by your import: `{"ledgers": [{"owner_id", "imported_at", "count", "head", "verify"}]}` |
 
 ```sh
 curl -s -H "Authorization: Bearer $TOKEN" 'http://127.0.0.1:7474/v1/ledger?agent=claude-code&kind=check'

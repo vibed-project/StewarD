@@ -151,7 +151,16 @@ func Build(ctx context.Context, st store.Store, o Options) (*Document, error) {
 			return err
 		}
 		d.Ledger = chainOf(o.OwnerID, evs)
-		d.ImportedLedgers = []Chain{}
+		imported, err := tx.ListImportedLedgers(ctx, o.OwnerID)
+		if err != nil {
+			return err
+		}
+		d.ImportedLedgers = make([]Chain, 0, len(imported))
+		for _, l := range imported {
+			c := chainOf(l.SourceOwnerID, l.Events)
+			c.ImportedAt = l.ImportedAt.UTC().Format(ledger.TimeLayout)
+			d.ImportedLedgers = append(d.ImportedLedgers, *c)
+		}
 		return nil
 	})
 	if err != nil {

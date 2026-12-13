@@ -1,13 +1,14 @@
 ---
 sidebar_position: 6
-title: Export, forget and erase your data
+title: Export, import, forget and erase your data
 ---
 
-# Export, forget and erase your data
+# Export, import, forget and erase your data
 
 How to take everything StewarD holds about you with you, as one JSON
-file, how to check that file without a server, how to remove an entry
-for good, and how to erase your whole account in shared mode.
+file, how to check that file without a server, how to bring it into
+another StewarD, how to remove an entry for good, and how to erase your
+whole account in shared mode.
 
 ## What the export contains
 
@@ -119,6 +120,65 @@ org and team entries have none. They add no ledger record.
 
 An export does not remove anything from StewarD.
 
+## Import an export
+
+An export goes into an **empty** profile: one without entries (live or
+deleted) and without an earlier import, on this StewarD or another
+one. Use it to move to a new machine, or from local mode to a shared
+StewarD. There is no merge: a profile that has entries refuses the
+import, and nothing is written.
+
+What comes along:
+
+- **Every entry with every version**, with ids, versions and
+  timestamps unchanged, so the old ledger's references still point at
+  the same text.
+- **The ledger**, kept read-only beside your new one as an *imported
+  ledger*, together with any ledgers that file had imported itself.
+  Their hashes are unchanged and still verify.
+- **An `import` record** in your new ledger. It names the old ledger's
+  owner, last record and hash, which links the two chains.
+
+What does not: keys, grants, access requests and suggestions. Your
+agents get new keys here, and you approve them again.
+
+In a shared StewarD your profile holds only your own entries, so org
+and team entries in the file are skipped and listed in the result.
+Their admins import them separately. In local mode, everything is
+kept.
+
+Before anything is written, every ledger in the file must verify and
+every entry version must be valid as if you created it now. Each entry
+id can exist only once on a StewarD, so importing the same file into a
+second profile on the same server is refused.
+
+**In the web UI:** on **Who read what**, under **Your data**, choose
+**Import an export…** and pick the file. Imported ledgers are listed
+there with their records, head and whether they still verify.
+
+**At a terminal (local mode):** `stewardd import` creates the database
+if there is none yet:
+
+```
+$ stewardd import steward-export.json
+Imported 1 entry (1 version) from local.
+Kept 1 ledger read-only as imported.
+Import record #1 links to local record #3 (ce5ae668341e…).
+Keys, grants, requests and suggestions are not imported: connect and approve your agents again.
+```
+
+**Over the API:** `POST /v1/import` with the file as the body
+(`Content-Type: application/json`):
+
+```sh
+curl -s -X POST -H "Authorization: Bearer $(cat ~/.local/share/steward/admin.token)" \
+  -H 'Content-Type: application/json' --data-binary @steward-export.json \
+  http://127.0.0.1:7474/v1/import
+```
+
+An export you make later holds the imported ledgers too, so
+`stewardd ledger verify --file` checks the whole history.
+
 ## Forget an entry
 
 **Delete** hides an entry from your agents but keeps its history, so
@@ -188,5 +248,5 @@ rows until its next VACUUM, and backups until they expire.
 In local mode there is no account to erase: stop `stewardd` and delete
 its database folder (see [Data, backups and upgrades](../operations/data.md)).
 
-Moving your data into another StewarD is planned for M5 and not
-available yet.
+Import your export into another StewarD: see
+[Import an export](#import-an-export).

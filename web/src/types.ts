@@ -51,7 +51,9 @@ export interface AccessEvent {
    * "check" for check_outcome records (ADR-0012); "export" for the owner's
    * own exports (ADR-0017), whose agent_id is OWNER_AGENT. Absent on reads.
    */
-  kind?: "check" | "export" | "forget";
+  kind?: "check" | "export" | "forget" | "import";
+  /** Import records only: the head of the chain that came with the file. */
+  import_head?: { owner_id: string; seq: number; hash: string };
   outcome?: "pass" | "fail";
   error_count?: number;
   client: string;
@@ -239,3 +241,22 @@ export type TemplateName = keyof typeof TEMPLATES;
 export const TYPED_CATEGORIES: Category[] = ["expectation", "boundary"];
 
 export const SOURCE_PREFIX = "agent_proposal:";
+
+/** POST /v1/import (spec/export.md, Import). */
+export interface ImportResult {
+  from: string;
+  entries: number;
+  versions: number;
+  skipped: { id: string; version: number; scope: string }[];
+  ledgers: number;
+  import_head?: { owner_id: string; seq: number; hash: string };
+}
+
+/** A chain kept read-only after an import, as GET /v1/ledger/imported shows it. */
+export interface ImportedLedger {
+  owner_id: string;
+  imported_at: string;
+  count: number;
+  head: { seq: number; hash: string } | null;
+  verify: VerifyResult;
+}

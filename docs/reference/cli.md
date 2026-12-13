@@ -16,6 +16,7 @@ prints a summary; every command takes `-h` for its flags.
 | [`agents`](#agents) | Lists, approves, adds and revokes agents |
 | [`ledger verify`](#ledger-verify) | Recomputes the ledger hash chain, in the database or in an export file |
 | [`export`](#export) | Writes all your data as one JSON file |
+| [`import`](#import) | Brings an export into an empty profile |
 | [`forget`](#forget) | Removes one entry and every version of it for good |
 | `version` | Prints version, commit and build date |
 
@@ -24,7 +25,7 @@ prints a summary; every command takes `-h` for its flags.
 unknown flag.
 
 **`--db PATH`** is accepted by `serve`, `mcp`, `ui`, `agents`,
-`ledger verify`, `export` and `forget` and names the local database file. The default is
+`ledger verify`, `export`, `import` and `forget` and names the local database file. The default is
 `$XDG_DATA_HOME/steward/steward.db`, otherwise
 `~/Library/Application Support/steward/steward.db` on macOS and
 `~/.local/share/steward/steward.db` elsewhere. The admin token is the
@@ -152,6 +153,20 @@ entry version, keys (without hashes), grants, requests, suggestions and
 the ledger. Appends an `export` record to the ledger first, so the file
 ends with it. With `--out`, prints a summary on stderr. See
 [Export your data](../guides/export-your-data.md).
+
+## import
+
+```
+stewardd import  FILE [--db PATH]
+```
+
+Imports a `steward-export/1` file into the local profile, which must
+have no entries and no earlier import; creates the database if there is
+none. Checks every ledger in the file and every entry version first,
+then writes entries with all versions, keeps the file's ledgers
+read-only, and adds an `import` record. Keys, grants, requests and
+suggestions are not imported. See
+[Import an export](../guides/export-your-data.md#import-an-export).
 
 ## forget
 

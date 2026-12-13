@@ -320,3 +320,31 @@ func TestVerifyDetectsTampering(t *testing.T) {
 		}
 	}
 }
+
+// Imported chains are exported as they were imported, after the owner's
+// own ledger, and verify on their own.
+func TestExportWithImportedLedgers(t *testing.T) {
+	src := open(t)
+	seed(t, src)
+	srcEvents, _ := src.ListEvents(ctx, "local", store.LedgerFilter{})
+	st := open(t)
+	at := t0.Add(time.Hour)
+	if err := st.AddImportedLedger(ctx, "local", store.ImportedLedger{SourceOwnerID: "local", ImportedAt: at, Events: srcEvents}); err != nil {
+		t.Fatal(err)
+	}
+	d, err := Build(ctx, st, userOpts())
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := encode(t, d)
+	if err := validate(t, specSchema(t), b); err != nil {
+		t.Fatalf("schema: %v\n%s", err, b)
+	}
+	if len(d.ImportedLedgers) != 1 || d.ImportedLedgers[0].ImportedAt != at.Format(ledger.TimeLayout) || len(d.ImportedLedgers[0].Events) != 1 {
+		t.Fatalf("imported ledgers = %+v", d.ImportedLedgers)
+	}
+	rep, err := Verify(bytes.NewReader(b), nil)
+	if err != nil || !rep.OK || len(rep.Chains) != 2 || !rep.Chains[1].Imported {
+		t.Errorf("verify = %+v, %v", rep, err)
+	}
+}

@@ -47,6 +47,8 @@ func Run(t *testing.T, h Harness) {
 		{"VersionHistory", testVersionHistory},
 		{"ListEntryVersions", testListEntryVersions},
 		{"ForgetEntry", testForgetEntry},
+		{"ImportEntryVersions", testImportEntryVersions},
+		{"ImportedLedgers", testImportedLedgers},
 		{"InTxRollsBack", testInTxRollsBack},
 		{"TypedEntryRoundTrip", testTypedEntryRoundTrip},
 		{"UpdateSetsSourceFromWriter", testUpdateSetsSourceFromWriter},
@@ -1146,5 +1148,111 @@ func testHivedBindings(t *testing.T, h Harness) {
 	}
 	if ks, _ := s.ListKeys(ctx, "user:a", ""); len(ks) != 1 || ks[0].Hived == nil {
 		t.Errorf("list = %+v", ks)
+	}
+}
+
+// testImportEntryVersions moves an owner's versions to another owner
+// with ids, versions and timestamps kept.
+func testImportEntryVersions(t *testing.T, h Harness) {
+	src, dst := h.Open(t), h.Open(t)
+	a, _ := src.CreateEntry(ctx, "local", content(profile.UserScope(), profile.CategoryStyle, "tone", "one"))
+	src.UpdateEntry(ctx, "local", a.ID, 1, content(profile.UserScope(), profile.CategoryStyle, "tone", "two"))
+	b, _ := src.CreateEntry(ctx, "local", content(profile.UserScope(), profile.CategoryContext, "", "gone"))
+	src.DeleteEntry(ctx, "local", b.ID, 1)
+	versions, err := src.ListEntryVersions(ctx, "local")
+	if err != nil || len(versions) != 4 {
+		t.Fatalf("versions = %d, %v", len(versions), err)
+	}
+	if err := dst.ImportEntryVersions(ctx, "user:x", versions); err != nil {
+		t.Fatal(err)
+	}
+	got, err := dst.ListEntryVersions(ctx, "user:x")
+	if err != nil || len(got) != 4 {
+		t.Fatalf("imported versions = %d, %v", len(got), err)
+	}
+	for i := range got {
+		w := versions[i]
+		w.OwnerID = "user:x"
+		if !reflect.DeepEqual(normEntry(got[i]), normEntry(w)) {
+			t.Errorf("version %d:\n got %+v\nwant %+v", i, got[i], w)
+		}
+	}
+	cur, err := dst.GetEntry(ctx, "user:x", a.ID)
+	if err != nil || cur.Version != 2 || cur.Value.Text != "two" || !cur.CreatedAt.Equal(a.CreatedAt) {
+		t.Errorf("current a = %+v, %v", cur, err)
+	}
+	if del, _ := dst.GetEntry(ctx, "user:x", b.ID); !del.Deleted() || del.Version != 2 {
+		t.Errorf("current b = %+v", del)
+	}
+	// It keeps working as an entry: the next update is version 3.
+	if up, err := dst.UpdateEntry(ctx, "user:x", a.ID, 2, content(profile.UserScope(), profile.CategoryStyle, "tone", "three")); err != nil || up.Version != 3 {
+		t.Errorf("update after import: %+v, %v", up, err)
+	}
+	// Ids are unique across owners: the same file again is refused whole.
+	if err := dst.ImportEntryVersions(ctx, "user:y", versions); !errors.Is(err, store.ErrConflict) {
+		t.Errorf("second import: %v", err)
+	}
+	if es, _ := dst.ListEntries(ctx, "user:y", store.ListOptions{IncludeDeleted: true}); len(es) != 0 {
+		t.Errorf("a refused import left %d entries", len(es))
+	}
+}
+
+func normEntry(e profile.Entry) profile.Entry {
+	e.CreatedAt, e.UpdatedAt = e.CreatedAt.UTC(), e.UpdatedAt.UTC()
+	if e.DeletedAt != nil {
+		d := e.DeletedAt.UTC()
+		e.DeletedAt = &d
+	}
+	if len(e.Schema) == 0 {
+		e.Schema = nil
+	}
+	return e
+}
+
+func testImportedLedgers(t *testing.T, h Harness) {
+	s := h.Open(t)
+	var evs []ledger.Event
+	for _, p := range []string{"one", "two"} {
+		e, err := s.AppendEvent(ctx, ev("codex", p))
+		if err != nil {
+			t.Fatal(err)
+		}
+		evs = append(evs, e)
+	}
+	if ls, err := s.ListImportedLedgers(ctx, "user:x"); err != nil || len(ls) != 0 {
+		t.Fatalf("none yet: %v, %v", ls, err)
+	}
+	at := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	for _, l := range []store.ImportedLedger{
+		{SourceOwnerID: "local", ImportedAt: at, Events: evs},
+		{SourceOwnerID: "user:old", ImportedAt: at, Events: nil},
+	} {
+		if err := s.AddImportedLedger(ctx, "user:x", l); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ls, err := s.ListImportedLedgers(ctx, "user:x")
+	if err != nil || len(ls) != 2 || ls[0].SourceOwnerID != "local" || ls[1].SourceOwnerID != "user:old" ||
+		!ls[0].ImportedAt.Equal(at) || len(ls[1].Events) != 0 {
+		t.Fatalf("imported = %+v, %v", ls, err)
+	}
+	if r := ledger.Verify(ls[0].Events, &ledger.Head{Seq: 2, Hash: evs[1].Hash}); !r.OK {
+		t.Errorf("imported chain no longer verifies: %+v", r)
+	}
+	if other, _ := s.ListImportedLedgers(ctx, "local"); len(other) != 0 {
+		t.Errorf("another owner sees %d imported chains", len(other))
+	}
+	// An import record with a head round-trips.
+	e, err := s.AppendEvent(ctx, ledger.Draft{OwnerID: "user:x", AgentID: ledger.OwnerAgent, Client: ledger.ClientCLI,
+		Purpose: "import", Kind: ledger.KindImport, ImportHead: &ledger.ImportHead{OwnerID: "local", Seq: 2, Hash: evs[1].Hash}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, _ := s.ListEvents(ctx, "user:x", store.LedgerFilter{})
+	if len(stored) != 1 || stored[0].ImportHead == nil || *stored[0].ImportHead != *e.ImportHead || stored[0].Hash != e.Hash {
+		t.Errorf("stored import record = %+v", stored)
+	}
+	if r := verifyStored(t, s, "user:x"); !r.OK {
+		t.Errorf("verify: %+v", r)
 	}
 }

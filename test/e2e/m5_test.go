@@ -3,6 +3,8 @@
 package e2e
 
 import (
+	"encoding/json"
+	"io"
 	"net/http"
 	"testing"
 
@@ -117,4 +119,70 @@ func TestM5EraseAccounts(t *testing.T) {
 	if s.call(t, "GET", "/v1/entries", ada, nil, &list); len(list.Entries) != 1 {
 		t.Errorf("ada's entries: %v", list.Entries)
 	}
+}
+
+// M5: a user exports, erases the account, signs in again and imports the
+// file: the entries come back, the old ledger is kept read-only and
+// linked from the new one. The real binary on Postgres.
+func TestM5ExportEraseImport(t *testing.T) {
+	s := startShared(t)
+	id := oidcfake.Identity{Subject: "dee", Name: "Dee", Groups: []string{"team-data"}}
+	dee := s.signIn(t, id)
+	s.mustCreate(t, "/v1/entries", dee, map[string]any{"scope": "user", "category": "style", "key": "tone", "value": map[string]any{"text": "Short."}})
+	file := exportFile(t, s, dee)
+	owner := ownerOf(t, s, dee)
+	if code := s.call(t, "POST", "/v1/me/erase", dee, map[string]any{"confirm": owner}, nil); code != http.StatusNoContent {
+		t.Fatalf("erase: %d", code)
+	}
+	dee = s.signIn(t, id)
+	var res struct {
+		Entries    int
+		ImportHead struct {
+			OwnerID string `json:"owner_id"`
+			Seq     int
+		} `json:"import_head"`
+	}
+	if code := s.call(t, "POST", "/v1/import", dee, json.RawMessage(file), &res); code != 200 || res.Entries != 1 || res.ImportHead.OwnerID != owner || res.ImportHead.Seq != 1 {
+		t.Fatalf("import: %d %+v", code, res)
+	}
+	var list struct{ Entries []struct{ Value struct{ Text string } } }
+	if s.call(t, "GET", "/v1/entries", dee, nil, &list); len(list.Entries) != 1 || list.Entries[0].Value.Text != "Short." {
+		t.Errorf("entries after import: %+v", list)
+	}
+	var imp struct {
+		Ledgers []struct {
+			Count  int
+			Verify struct{ OK bool }
+		}
+	}
+	if s.call(t, "GET", "/v1/ledger/imported", dee, nil, &imp); len(imp.Ledgers) != 1 || imp.Ledgers[0].Count != 1 || !imp.Ledgers[0].Verify.OK {
+		t.Errorf("imported ledgers: %+v", imp)
+	}
+	if code := s.call(t, "POST", "/v1/import", dee, json.RawMessage(file), nil); code != 409 {
+		t.Errorf("second import: %d", code)
+	}
+	// Erasing again removes the imported ledger too.
+	if code := s.call(t, "POST", "/v1/me/erase", dee, map[string]any{"confirm": owner}, nil); code != http.StatusNoContent {
+		t.Fatalf("second erase: %d", code)
+	}
+	dee = s.signIn(t, id)
+	if s.call(t, "GET", "/v1/ledger/imported", dee, nil, &imp); len(imp.Ledgers) != 0 {
+		t.Errorf("imported ledgers after erase: %+v", imp)
+	}
+}
+
+func exportFile(t *testing.T, s sharedServer, session string) []byte {
+	t.Helper()
+	req, _ := http.NewRequest("POST", s.base+"/v1/export", nil)
+	req.AddCookie(&http.Cookie{Name: "steward_session", Value: session})
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != 200 {
+		t.Fatalf("export: %d %s", resp.StatusCode, b)
+	}
+	return b
 }

@@ -63,7 +63,9 @@ in [spec/export.md](spec/export.md). Export (`internal/export`,
 (`ledger verify --file`), forgetting an entry (`internal/erase`,
 `stewardd forget`, `DELETE ...?forget=true`) and erasing an account in
 shared mode (`erase.EraseAccount`, Postgres `steward_erase_owner`,
-migration 0007, Postgres only) are implemented; import is not yet. The mindD profile lane follows. M4 added, per ADR-0013..0016 and
+migration 0007, Postgres only) and import (`internal/importer`,
+`stewardd import`, `POST /v1/import`; SQLite migration 0007, Postgres
+0008) are implemented; org and team import is not yet. The mindD profile lane follows. M4 added, per ADR-0013..0016 and
 [spec/shared-mode.md](spec/shared-mode.md): a Postgres driver behind
 `internal/store`, OIDC sign-in with server-side sessions, org and team
 entries edited by admins and read by members, keys issued per user,

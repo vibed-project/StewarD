@@ -2,12 +2,13 @@ import { useCallback, useEffect, useState } from "react";
 import { api, errorMessage } from "./api";
 import { EraseAccount } from "./EraseAccount";
 import { ExportButton } from "./ExportButton";
+import { ImportButton } from "./ImportButton";
 import { formatTime, shortHash } from "./format";
 import { readableSpaces, useSession } from "./session";
 import { CATEGORY_LABEL, OWN, OWNER_AGENT } from "./types";
-import type { AccessEvent, Agent, Entry, VerifyResult } from "./types";
+import type { AccessEvent, Agent, Entry, ImportedLedger, VerifyResult } from "./types";
 
-type Kind = "" | "read" | "check" | "export" | "forget";
+type Kind = "" | "read" | "check" | "export" | "forget" | "import";
 
 export function LedgerView({ entryFilter, onClearEntryFilter }: { entryFilter: string; onClearEntryFilter: () => void }) {
   const [events, setEvents] = useState<AccessEvent[] | null>(null);
@@ -17,14 +18,17 @@ export function LedgerView({ entryFilter, onClearEntryFilter }: { entryFilter: s
   const [kind, setKind] = useState<Kind>("");
   const [error, setError] = useState("");
   const [open, setOpen] = useState<string | null>(null);
+  const [imported, setImported] = useState<ImportedLedger[]>([]);
 
   const load = useCallback(async () => {
     try {
-      const [evs, ags, v] = await Promise.all([
+      const [evs, ags, v, imp] = await Promise.all([
         api.ledger({ agent: agentFilter, entry: entryFilter, kind: kind || undefined }),
         api.agents(),
         api.verify(),
+        api.importedLedgers(),
       ]);
+      setImported(imp);
       setEvents([...evs].reverse()); // newest first
       setAgents(ags);
       setVerify(v);
@@ -57,6 +61,12 @@ export function LedgerView({ entryFilter, onClearEntryFilter }: { entryFilter: s
           with its hashes. Restricted entries are in it in plain text, so keep it as carefully as the database. The export
           itself is recorded here. <code>stewardd ledger verify --file</code> checks the file without a server.
         </p>
+        <p className="muted small">
+          Import takes such a file into an empty profile, from this or another StewarD: entries with every version, and its
+          ledgers, kept read-only. Keys, grants and suggestions are not imported.
+        </p>
+        <ImportButton onDone={() => void load()} />
+        {imported.length > 0 && <ImportedLedgers ledgers={imported} />}
         <EraseAccount />
       </section>
 
@@ -119,6 +129,7 @@ export function LedgerView({ entryFilter, onClearEntryFilter }: { entryFilter: s
               <option value="check">Checks only</option>
               <option value="export">Your exports</option>
               <option value="forget">Entries you forgot</option>
+              <option value="import">Your imports</option>
             </select>
             <button className="secondary" onClick={() => void load()}>
               Refresh
@@ -187,7 +198,7 @@ function clientLabel(ev: AccessEvent): string {
 }
 
 function DecisionChip({ ev }: { ev: AccessEvent }) {
-  if (ev.kind === "export" || ev.kind === "forget") return <span className="chip">{ev.kind}</span>;
+  if (ev.kind === "export" || ev.kind === "forget" || ev.kind === "import") return <span className="chip">{ev.kind}</span>;
   if (ev.kind === "check") {
     return (
       <span className={"chip outcome-" + ev.outcome}>
@@ -277,7 +288,11 @@ function EventRow({ ev, open, onToggle }: { ev: AccessEvent; open: boolean; onTo
             <p className="muted small">
               {ev.kind === "forget"
                 ? `You forgot entry ${ev.entries[0]?.id ?? ""} (${ev.entries[0]?.version ?? 0} ${ev.entries[0]?.version === 1 ? "version" : "versions"}) for good. Records that delivered it no longer show its text.`
-                : "You exported all your data. Nothing was delivered to an agent."}
+                : ev.kind === "import"
+                  ? ev.import_head
+                    ? `You imported an export of ${ev.import_head.owner_id}. Its ledger ends at record #${ev.import_head.seq}, hash ${shortHash(ev.import_head.hash)}; it is kept read-only under Your data.`
+                    : "You imported an export whose ledger was empty."
+                  : "You exported all your data. Nothing was delivered to an agent."}
             </p>
           ) : (
             <h3>{ev.kind === "check" ? "Checked against" : "Delivered"}</h3>
@@ -314,5 +329,38 @@ function EventRow({ ev, open, onToggle }: { ev: AccessEvent; open: boolean; onTo
         </div>
       )}
     </li>
+  );
+}
+
+/** Chains brought in by imports, read-only, with their own verification. */
+function ImportedLedgers({ ledgers }: { ledgers: ImportedLedger[] }) {
+  return (
+    <>
+      <h3>Imported ledgers</h3>
+      <table className="agents-table">
+        <thead>
+          <tr>
+            <th>From</th>
+            <th>Imported</th>
+            <th>Records</th>
+            <th>Head</th>
+            <th>Check</th>
+          </tr>
+        </thead>
+        <tbody>
+          {ledgers.map((l, i) => (
+            <tr key={i}>
+              <td>
+                <code>{l.owner_id}</code>
+              </td>
+              <td>{formatTime(l.imported_at)}</td>
+              <td>{l.count}</td>
+              <td>{l.head ? <code title={l.head.hash}>#{l.head.seq} {shortHash(l.head.hash)}</code> : "empty"}</td>
+              <td>{l.verify.ok ? "intact" : <span className="error">broken at #{l.verify.broken_seq}</span>}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </>
   );
 }

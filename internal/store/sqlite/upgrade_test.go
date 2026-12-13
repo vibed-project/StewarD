@@ -2,8 +2,10 @@ package sqlite
 
 import (
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/vibed-project/StewarD/internal/ledger"
 	"github.com/vibed-project/StewarD/internal/store"
@@ -76,6 +78,10 @@ func TestUpgradeRebuildsLedger(t *testing.T) {
 	}
 	g := "G1"
 	n := 0
+	var (
+		head   *ledger.Event
+		before []ledger.Event
+	)
 	for _, d := range []ledger.Draft{
 		{OwnerID: "local", AgentID: "claude-code", Client: "claude-code", SessionID: "s1", Purpose: "code", Decision: ledger.DecisionDelivered,
 			Entries: []ledger.EntryRef{{ID: "E1", Version: 1}}, GrantID: &g, KeyID: "K1", IdentityVerified: true},
@@ -83,12 +89,29 @@ func TestUpgradeRebuildsLedger(t *testing.T) {
 			Outcome: ledger.OutcomeFail, ErrorCount: &[]int{2}[0], Entries: []ledger.EntryRef{{ID: "E1", Version: 1}}, GrantID: &g, KeyID: "K1"},
 		{OwnerID: "local", AgentID: "x", Client: "x", Purpose: "p", Decision: ledger.DecisionDenied},
 	} {
-		if _, err := old.AppendEvent(ctx, d); err != nil {
+		// Written as a version-5 database stores them: no import_head.
+		e, err := ledger.Next(head, d, fmt.Sprintf("EV%d", n+1), time.Date(2026, 1, 1, 0, 0, n, 0, time.UTC))
+		if err != nil {
 			t.Fatal(err)
 		}
+		entries, _ := json.Marshal(e.Entries)
+		var kind, outcome, errCount, decision any
+		if e.Kind != "" {
+			kind, outcome, errCount = string(e.Kind), string(e.Outcome), *e.ErrorCount
+		} else {
+			decision = string(e.Decision)
+		}
+		if _, err := old.DB().ExecContext(ctx, `INSERT INTO access_events (id, owner_id, seq, ts, agent_id, identity_verified,
+			client, session_id, workspace_id, purpose, entries, grant_id, decision, key_id, kind, outcome, error_count, prev_hash, hash)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			e.ID, e.OwnerID, e.Seq, formatTime(e.TS), e.AgentID, e.IdentityVerified, e.Client, e.SessionID, e.WorkspaceID,
+			e.Purpose, string(entries), e.GrantID, decision, nullStr(e.KeyID), kind, outcome, errCount, e.PrevHash, e.Hash); err != nil {
+			t.Fatal(err)
+		}
+		head = &e
+		before = append(before, e)
 		n++
 	}
-	before, _ := old.ListEvents(ctx, "local", store.LedgerFilter{})
 	old.Close()
 
 	s, err := Open(ctx, path, Options{})
@@ -124,4 +147,11 @@ func TestUpgradeRebuildsLedger(t *testing.T) {
 		VALUES ('z', 'local', 99, 't', 'a', 0, 'c', '', '', 'p', '[]', 'h', 'h', 'write')`); err == nil {
 		t.Error("unknown kind accepted after upgrade")
 	}
+}
+
+func nullStr(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
 }

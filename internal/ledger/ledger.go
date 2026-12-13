@@ -63,6 +63,17 @@ const KindExport Kind = "export"
 // version of it for good (ADR-0017).
 const KindForget Kind = "forget"
 
+// KindImport marks an owner event: the owner imported an export into an
+// empty profile (ADR-0017). ImportHead links the imported chain.
+const KindImport Kind = "import"
+
+// ImportHead names the head of an imported chain in an import record.
+type ImportHead struct {
+	OwnerID string `json:"owner_id"`
+	Seq     int64  `json:"seq"`
+	Hash    string `json:"hash"`
+}
+
 // OwnerAgent is the agent_id of owner events. No agent id can take this
 // value: profile.ValidID has no "@".
 const OwnerAgent = "@owner"
@@ -75,7 +86,7 @@ const (
 )
 
 // OwnerEvent reports whether k is a kind the owner causes, not an agent.
-func (k Kind) OwnerEvent() bool { return k == KindExport || k == KindForget }
+func (k Kind) OwnerEvent() bool { return k == KindExport || k == KindForget || k == KindImport }
 
 // Outcome of a check record.
 type Outcome string
@@ -109,6 +120,8 @@ type Draft struct {
 	Kind       Kind
 	Outcome    Outcome
 	ErrorCount *int
+	// Import records only: the imported chain's head, if it had records.
+	ImportHead *ImportHead
 }
 
 // Validate checks a draft before it is appended.
@@ -128,15 +141,23 @@ func (d Draft) Validate() error {
 	if d.Kind.OwnerEvent() != (d.AgentID == OwnerAgent) {
 		p = append(p, fmt.Sprintf("agent_id %q is only for owner events", OwnerAgent))
 	}
+	if h := d.ImportHead; h != nil {
+		switch {
+		case d.Kind != KindImport:
+			p = append(p, "only an import record has an import_head")
+		case h.OwnerID == "" || h.Seq < 1 || len(h.Hash) != 64:
+			p = append(p, "import_head needs owner_id, a seq from 1 and a 64-character hash")
+		}
+	}
 	switch d.Kind {
-	case KindExport, KindForget:
+	case KindExport, KindForget, KindImport:
 		switch {
 		case d.Decision != "" || d.KeyID != "" || d.GrantID != nil || d.IdentityVerified:
 			p = append(p, "an owner event has no decision, key, grant or verified identity")
 		case d.Outcome != "" || d.ErrorCount != nil:
 			p = append(p, "only a check record has an outcome or error count")
-		case d.Kind == KindExport && len(d.Entries) != 0:
-			p = append(p, "an export record lists no entries")
+		case d.Kind != KindForget && len(d.Entries) != 0:
+			p = append(p, fmt.Sprintf("an %s record lists no entries", d.Kind))
 		case d.Kind == KindForget && len(d.Entries) != 1:
 			p = append(p, "a forget record names exactly the forgotten entry")
 		case d.Purpose != string(d.Kind):
@@ -186,25 +207,26 @@ func (d Draft) Validate() error {
 
 // Event is one access event as stored and exported.
 type Event struct {
-	ID               string     `json:"id"`
-	OwnerID          string     `json:"owner_id"`
-	Seq              int64      `json:"seq"`
-	TS               time.Time  `json:"-"`
-	AgentID          string     `json:"agent_id"`
-	IdentityVerified bool       `json:"identity_verified"`
-	Client           string     `json:"client"`
-	SessionID        string     `json:"session_id"`
-	WorkspaceID      string     `json:"workspace_id"`
-	Purpose          string     `json:"purpose"`
-	Entries          []EntryRef `json:"entries"`
-	GrantID          *string    `json:"grant_id"`
-	Decision         Decision   `json:"decision,omitempty"` // omitted on M1 records, so their hashes are unchanged
-	KeyID            string     `json:"key_id,omitempty"`
-	Kind             Kind       `json:"kind,omitempty"` // omitted on reads (ADR-0012)
-	Outcome          Outcome    `json:"outcome,omitempty"`
-	ErrorCount       *int       `json:"error_count,omitempty"`
-	PrevHash         string     `json:"prev_hash"`
-	Hash             string     `json:"hash"`
+	ID               string      `json:"id"`
+	OwnerID          string      `json:"owner_id"`
+	Seq              int64       `json:"seq"`
+	TS               time.Time   `json:"-"`
+	AgentID          string      `json:"agent_id"`
+	IdentityVerified bool        `json:"identity_verified"`
+	Client           string      `json:"client"`
+	SessionID        string      `json:"session_id"`
+	WorkspaceID      string      `json:"workspace_id"`
+	Purpose          string      `json:"purpose"`
+	Entries          []EntryRef  `json:"entries"`
+	GrantID          *string     `json:"grant_id"`
+	Decision         Decision    `json:"decision,omitempty"` // omitted on M1 records, so their hashes are unchanged
+	KeyID            string      `json:"key_id,omitempty"`
+	Kind             Kind        `json:"kind,omitempty"` // omitted on reads (ADR-0012)
+	Outcome          Outcome     `json:"outcome,omitempty"`
+	ErrorCount       *int        `json:"error_count,omitempty"`
+	ImportHead       *ImportHead `json:"import_head,omitempty"` // import records only (ADR-0017)
+	PrevHash         string      `json:"prev_hash"`
+	Hash             string      `json:"hash"`
 }
 
 // MarshalJSON writes ts in TimeLayout so the JSON form matches the hashed form.
@@ -278,6 +300,7 @@ func Next(head *Event, d Draft, id string, ts time.Time) (Event, error) {
 		Kind:             d.Kind,
 		Outcome:          d.Outcome,
 		ErrorCount:       d.ErrorCount,
+		ImportHead:       d.ImportHead,
 		PrevHash:         GenesisHash,
 	}
 	if head != nil {

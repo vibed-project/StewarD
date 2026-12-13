@@ -69,7 +69,13 @@ your own record rather than an agent's. Its `agent_id` is `@owner`,
 which no agent can have, and its `client` is `rest` (web UI or API) or
 `cli`. An export record has `"kind": "export"` and names no entries; a
 forget record has `"kind": "forget"` and names the forgotten entry's
-last `{id, version}`. An export:
+last `{id, version}`. An import record has `"kind": "import"`, names no
+entries, and carries `import_head`: the owner, `seq` and `hash` of the
+last record of the ledger that came with the file. That ledger is kept
+read-only beside yours, unchanged, so its hashes still verify, and the
+import record links your new chain to it
+([Import an export](../guides/export-your-data.md#import-an-export)).
+An export:
 
 ```json
 {

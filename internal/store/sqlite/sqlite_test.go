@@ -181,3 +181,15 @@ func mustGlob(t *testing.T, pattern string) []string {
 	}
 	return names
 }
+
+func TestImportedLedgersReadOnly(t *testing.T) {
+	s := open(t)
+	if err := s.AddImportedLedger(ctx, "local", store.ImportedLedger{SourceOwnerID: "user:old", ImportedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{`UPDATE imported_ledgers SET events = '[]'`, `DELETE FROM imported_ledgers`} {
+		if _, err := s.DB().Exec(q); err == nil || !strings.Contains(err.Error(), "read-only") {
+			t.Errorf("%s: %v", q, err)
+		}
+	}
+}

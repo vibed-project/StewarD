@@ -431,7 +431,7 @@ paths:
         - { name: entry, in: query, schema: { type: string }, description: Only events that delivered this entry (any version) }
         - { name: from, in: query, schema: { type: string, format: date-time }, description: Inclusive }
         - { name: to, in: query, schema: { type: string, format: date-time }, description: Exclusive }
-        - { name: kind, in: query, schema: { enum: [read, check, export, forget] }, description: "Only reads (no kind), only check records (ADR-0012), or only the owner's exports or forgets (ADR-0017)" }
+        - { name: kind, in: query, schema: { enum: [read, check, export, forget, import] }, description: "Only reads (no kind), only check records (ADR-0012), or only the owner's exports or forgets (ADR-0017)" }
       responses:
         "200":
           description: Events
@@ -477,6 +477,55 @@ paths:
           headers:
             Content-Disposition: { schema: { type: string }, description: 'attachment; filename="steward-export-user-<UTC time>.json"' }
           content: { application/json: { schema: { $ref: "export.schema.json" } } }
+  /v1/import:
+    post:
+      summary: Import an export into the caller's own, empty profile (export.md, Import); appends an import event
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "export.schema.json" } } }
+      responses:
+        "200":
+          description: What was imported
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [from, entries, versions, skipped, ledgers, event]
+                properties:
+                  from: { type: string }
+                  entries: { type: integer }
+                  versions: { type: integer }
+                  skipped:
+                    type: array
+                    items: { type: object, properties: { id: { type: string }, version: { type: integer }, scope: { type: string } } }
+                  ledgers: { type: integer }
+                  import_head: { type: object, properties: { owner_id: { type: string }, seq: { type: integer }, hash: { type: string } } }
+                  event: { $ref: "#/components/schemas/AccessEvent" }
+        "400": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+  /v1/ledger/imported:
+    get:
+      summary: Chains brought in by imports, oldest first, each with its own verification
+      responses:
+        "200":
+          description: Imported ledgers
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ledgers]
+                properties:
+                  ledgers:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        owner_id: { type: string }
+                        imported_at: { type: string, format: date-time }
+                        count: { type: integer }
+                        head: { type: [object, "null"], properties: { seq: { type: integer }, hash: { type: string } } }
+                        verify: { type: object, description: "As GET /v1/ledger/verify answers: ok, count, head, broken_seq, reason" }
   /v1/org/export:
     post:
       summary: Export the org space (shared mode, org admin); no ledger, no event
