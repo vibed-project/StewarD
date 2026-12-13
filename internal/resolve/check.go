@@ -73,7 +73,7 @@ func (s *Service) CheckOutcome(ctx context.Context, caller identity.Caller, expe
 		count := o.ErrorCount
 		draft := ledger.Draft{
 			OwnerID: a.OwnerID, AgentID: a.AgentID, IdentityVerified: true,
-			Client: caller.Client, SessionID: caller.SessionID, WorkspaceID: caller.WorkspaceID,
+			Client: a.Caller.Client, SessionID: a.Caller.SessionID, WorkspaceID: caller.WorkspaceID,
 			Purpose: PurposeCheck, Entries: []ledger.EntryRef{ref}, GrantID: &gid, KeyID: a.Key.ID,
 			Kind: ledger.KindCheck, Outcome: ledger.OutcomeFail, ErrorCount: &count,
 		}
@@ -84,7 +84,7 @@ func (s *Service) CheckOutcome(ctx context.Context, caller identity.Caller, expe
 			out.Outcome, out.Errors = string(ledger.OutcomePass), nil
 			out.Message = "The result meets the expectation. The outcome (not your result) is recorded for the user."
 		}
-		if err := tx.TouchKey(ctx, a.OwnerID, a.Key.ID, caller.Client); err != nil {
+		if err := tx.TouchKey(ctx, a.OwnerID, a.Key.ID, a.Caller.Client); err != nil {
 			return err
 		}
 		ev, err := tx.AppendEvent(ctx, draft)

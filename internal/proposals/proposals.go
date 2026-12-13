@@ -62,8 +62,8 @@ func New(st store.Store, ownerID string) *Service {
 // NewShared returns the agent side of shared mode: Propose finds the
 // owner from the key. Proposals to org or team entries are refused
 // (ADR-0013): only the user's own entries can be targets.
-func NewShared(st store.Store) *Service {
-	return &Service{store: st, owners: resolve.Shared, Now: time.Now}
+func NewShared(st store.Store, runs *identity.RunTokens) *Service {
+	return &Service{store: st, owners: resolve.Owners{Runs: runs}, Now: time.Now}
 }
 
 // Input is what an agent proposes.

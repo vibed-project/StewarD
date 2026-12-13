@@ -112,6 +112,8 @@ export const api = {
 
   issueKey: (agentId: string) =>
     request<{ key: string; client_key: ClientKey }>("POST", "/v1/agents", { agent_id: agentId }),
+  bindHived: (agentId: string, hive: string, colony: string, agent: string) =>
+    request<ClientKey>("POST", "/v1/agents/hived", { agent_id: agentId, hive, colony, agent }),
   revokeAgent: (agentId: string) => request<Agent>("POST", `/v1/agents/${encodeURIComponent(agentId)}/revoke`),
   approveKey: (id: string, grant?: GrantInput) =>
     request<{ client_key: ClientKey; grant: Grant }>(

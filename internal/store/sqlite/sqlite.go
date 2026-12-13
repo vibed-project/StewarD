@@ -35,6 +35,9 @@ type Options struct {
 	Now func() time.Time
 	// BusyTimeout is how long a writer waits for the lock; default 5s.
 	BusyTimeout time.Duration
+	// migrateTo stops migrations after this version (0: all). Upgrade
+	// tests use it to build an older database.
+	migrateTo int
 }
 
 // Store is the SQLite implementation of store.Store.
@@ -46,6 +49,8 @@ type Store struct {
 	// connections could starve a revocation past the busy timeout. Other
 	// processes still wait on the database lock (busy_timeout).
 	writeMu sync.Mutex
+	// migrateTo: see Options.
+	migrateTo int
 }
 
 var _ store.Store = (*Store)(nil)
@@ -72,7 +77,7 @@ func Open(ctx context.Context, dbPath string, opts Options) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: open %s: %w", dbPath, err)
 	}
-	s := &Store{db: db, now: opts.Now}
+	s := &Store{db: db, now: opts.Now, migrateTo: opts.migrateTo}
 	if err := s.migrateWithRetry(ctx, opts.BusyTimeout); err != nil {
 		db.Close()
 		return nil, err
@@ -139,43 +144,81 @@ func (s *Store) reader() *tx { return &tx{q: s.db, now: s.now} }
 // migrate applies migrations/NNNN_*.sql in order. Check and apply run under
 // the write lock, so two processes opening a fresh file cannot both apply
 // the same migration.
+//
+// Foreign keys are off on the migrating connection, so a migration may
+// rebuild a table that others reference (SQLite cannot alter a CHECK
+// constraint); PRAGMA foreign_key_check must find nothing before the
+// commit. This is SQLite's documented procedure for such changes.
 func (s *Store) migrate(ctx context.Context) error {
 	names, err := fs.Glob(migrationFS, "migrations/*.sql")
 	if err != nil {
 		return err
 	}
 	sort.Strings(names)
-	return s.inTx(ctx, func(t *tx) error {
-		if _, err := t.q.ExecContext(ctx,
-			`CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL) STRICT`); err != nil {
-			return fmt.Errorf("sqlite: create schema_migrations: %w", err)
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("sqlite: migrate: %w", err)
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, `PRAGMA foreign_keys = OFF`); err != nil {
+		return fmt.Errorf("sqlite: migrate: %w", err)
+	}
+	// The connection goes back to the pool: foreign keys on again.
+	defer conn.ExecContext(context.WithoutCancel(ctx), `PRAGMA foreign_keys = ON`)
+	sqlTx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("sqlite: migrate: begin: %w", err)
+	}
+	if err := s.applyMigrations(ctx, &tx{q: sqlTx, now: s.now}, names); err != nil {
+		_ = sqlTx.Rollback()
+		return err
+	}
+	if err := sqlTx.Commit(); err != nil {
+		return fmt.Errorf("sqlite: migrate: commit: %w", err)
+	}
+	return nil
+}
+
+func (s *Store) applyMigrations(ctx context.Context, t *tx, names []string) error {
+	if _, err := t.q.ExecContext(ctx,
+		`CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL) STRICT`); err != nil {
+		return fmt.Errorf("sqlite: create schema_migrations: %w", err)
+	}
+	var current int
+	if err := t.q.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&current); err != nil {
+		return fmt.Errorf("sqlite: read schema version: %w", err)
+	}
+	for _, name := range names {
+		v, err := strconv.Atoi(strings.SplitN(path.Base(name), "_", 2)[0])
+		if err != nil {
+			return fmt.Errorf("sqlite: bad migration name %s", name)
 		}
-		var current int
-		if err := t.q.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&current); err != nil {
-			return fmt.Errorf("sqlite: read schema version: %w", err)
+		if v <= current || s.migrateTo > 0 && v > s.migrateTo {
+			continue
 		}
-		for _, name := range names {
-			v, err := strconv.Atoi(strings.SplitN(path.Base(name), "_", 2)[0])
-			if err != nil {
-				return fmt.Errorf("sqlite: bad migration name %s", name)
-			}
-			if v <= current {
-				continue
-			}
-			body, err := migrationFS.ReadFile(name)
-			if err != nil {
-				return err
-			}
-			if _, err := t.q.ExecContext(ctx, string(body)); err != nil {
-				return fmt.Errorf("sqlite: apply %s: %w", name, err)
-			}
-			if _, err := t.q.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`,
-				v, formatTime(t.now())); err != nil {
-				return fmt.Errorf("sqlite: record %s: %w", name, err)
-			}
+		body, err := migrationFS.ReadFile(name)
+		if err != nil {
+			return err
 		}
-		return nil
-	})
+		if _, err := t.q.ExecContext(ctx, string(body)); err != nil {
+			return fmt.Errorf("sqlite: apply %s: %w", name, err)
+		}
+		if _, err := t.q.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`,
+			v, formatTime(t.now())); err != nil {
+			return fmt.Errorf("sqlite: record %s: %w", name, err)
+		}
+	}
+	rows, err := t.q.QueryContext(ctx, `PRAGMA foreign_key_check`)
+	if err != nil {
+		return fmt.Errorf("sqlite: foreign key check: %w", err)
+	}
+	defer rows.Close()
+	if rows.Next() {
+		return errors.New("sqlite: a migration broke a foreign key")
+	}
+	return rows.Err()
 }
 
 // querier is satisfied by *sql.DB and *sql.Tx.

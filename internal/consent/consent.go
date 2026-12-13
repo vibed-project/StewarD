@@ -106,6 +106,37 @@ func (s *Service) IssueKey(ctx context.Context, agentID string) (secret string, 
 	return secret, k, err
 }
 
+// BindHived binds a hiveD agent to agentID for this owner (ADR-0015): an
+// approved key of origin hived that holds no secret, and the default
+// grant if the agent has no active one. A hiveD agent that is already
+// bound (to anyone) and not revoked gives store.ErrDuplicateKey.
+func (s *Service) BindHived(ctx context.Context, agentID string, a store.HivedAgent) (k store.ClientKey, err error) {
+	if !profile.ValidID(agentID) {
+		return store.ClientKey{}, fmt.Errorf("%w: agent id %q: use letters, digits and . _ : - (at most 128)", grants.ErrInvalid, agentID)
+	}
+	if !profile.ValidID(a.Hive) || !profile.ValidID(a.Colony) || !profile.ValidID(a.Agent) {
+		return store.ClientKey{}, fmt.Errorf("%w: hive, colony and agent: use letters, digits and . _ : - (at most 128)", grants.ErrInvalid)
+	}
+	hash, err := identity.NewBindingHash()
+	if err != nil {
+		return store.ClientKey{}, err
+	}
+	err = s.store.InTx(ctx, func(tx store.Tx) error {
+		k, err = tx.CreateKey(ctx, s.ownerID, store.ClientKey{AgentID: agentID, KeyHash: hash, Fingerprint: identity.Fingerprint(hash),
+			Status: store.KeyApproved, Origin: store.KeyOriginHived, Client: "hived", Hived: &a})
+		if err != nil {
+			return err
+		}
+		cur, err := s.activeGrant(ctx, tx, agentID)
+		if err != nil || cur != nil {
+			return err
+		}
+		_, err = s.putGrant(ctx, tx, agentID, nil)
+		return err
+	})
+	return k, err
+}
+
 // RevokeKey revokes one key.
 func (s *Service) RevokeKey(ctx context.Context, keyID string) (k store.ClientKey, err error) {
 	err = s.store.InTx(ctx, func(tx store.Tx) error {

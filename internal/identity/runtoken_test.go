@@ -1,0 +1,219 @@
+package identity
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"aidanwoods.dev/go-paseto"
+
+	"github.com/vibed-project/StewarD/internal/store"
+)
+
+// keeper signs run tokens the way hiveD's Keeper does
+// (hiveD/internal/identity/token.go): claims use, hive, colony, agent,
+// agentVersion, run, session, attempt; iss hived-keeper; kid in the
+// footer.
+type keeper struct {
+	hive, kid string
+	key       paseto.V4AsymmetricSecretKey
+}
+
+func newKeeper(hive, kid string) keeper {
+	return keeper{hive: hive, kid: kid, key: paseto.NewV4AsymmetricSecretKey()}
+}
+
+func (k keeper) trusted() TrustedHive {
+	return TrustedHive{Hive: k.hive, Keys: []TrustedKey{{KID: k.kid, PublicKeyHex: k.key.Public().ExportHex()}}}
+}
+
+type tokenOpts struct {
+	claims  map[string]any // overrides
+	iss     string
+	nbf     time.Time
+	exp     time.Time
+	kid     string
+	signKey *paseto.V4AsymmetricSecretKey
+}
+
+func (k keeper) sign(t *testing.T, o tokenOpts) string {
+	t.Helper()
+	c := map[string]any{"use": "run", "hive": k.hive, "colony": "research", "agent": "profile-lane",
+		"agentVersion": "1.2.0", "run": "run-42", "session": "s-1", "attempt": 1}
+	for key, v := range o.claims {
+		if v == nil {
+			delete(c, key)
+		} else {
+			c[key] = v
+		}
+	}
+	raw, _ := json.Marshal(c)
+	kid := k.kid
+	if o.kid != "" {
+		kid = o.kid
+	}
+	footer, _ := json.Marshal(map[string]string{"kid": kid})
+	tok, err := paseto.NewTokenFromClaimsJSON(raw, footer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	iss, nbf, exp := RunTokenIssuer, now, now.Add(time.Hour)
+	if o.iss != "" {
+		iss = o.iss
+	}
+	if !o.nbf.IsZero() {
+		nbf = o.nbf
+	}
+	if !o.exp.IsZero() {
+		exp = o.exp
+	}
+	tok.SetIssuer(iss)
+	tok.SetSubject("run-42")
+	tok.SetIssuedAt(now)
+	tok.SetNotBefore(nbf)
+	tok.SetExpiration(exp)
+	key := k.key
+	if o.signKey != nil {
+		key = *o.signKey
+	}
+	return tok.V4Sign(key, nil)
+}
+
+func TestRunTokenVerify(t *testing.T) {
+	acme := newKeeper("acme", "k1")
+	other := newKeeper("globex", "g1")
+	v, err := NewRunTokens([]TrustedHive{acme.trusted(), other.trusted()}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := v.Verify(acme.sign(t, tokenOpts{}))
+	if err != nil || c.HivedAgent != (store.HivedAgent{Hive: "acme", Colony: "research", Agent: "profile-lane"}) ||
+		c.Run != "run-42" || c.Client() != "hived:profile-lane@1.2.0" || c.OnBehalfOf != "" {
+		t.Fatalf("valid token = %+v, %v", c, err)
+	}
+	if c, err := v.Verify(acme.sign(t, tokenOpts{claims: map[string]any{"onBehalfOf": "ada"}})); err != nil || c.OnBehalfOf != "ada" {
+		t.Errorf("onBehalfOf = %+v, %v", c, err)
+	}
+	stranger := paseto.NewV4AsymmetricSecretKey()
+	now := time.Now()
+	tok := acme.sign(t, tokenOpts{})
+	tests := map[string]string{
+		"unknown kid":                  acme.sign(t, tokenOpts{kid: "k9"}),
+		"signed by another key":        acme.sign(t, tokenOpts{signKey: &stranger}),
+		"other hive's key, acme claim": other.sign(t, tokenOpts{claims: map[string]any{"hive": "acme"}}),
+		"wrong issuer":                 acme.sign(t, tokenOpts{iss: "mindd"}),
+		"operator token":               acme.sign(t, tokenOpts{claims: map[string]any{"use": "operator"}}),
+		"bootstrap token":              acme.sign(t, tokenOpts{claims: map[string]any{"use": "bootstrap"}}),
+		"no agent":                     acme.sign(t, tokenOpts{claims: map[string]any{"agent": nil}}),
+		"no run":                       acme.sign(t, tokenOpts{claims: map[string]any{"run": nil}}),
+		"expired beyond skew":          acme.sign(t, tokenOpts{nbf: now.Add(-2 * time.Hour), exp: now.Add(-61 * time.Second)}),
+		"not yet valid beyond skew":    acme.sign(t, tokenOpts{nbf: now.Add(2 * time.Minute)}),
+		"tampered":                     tok[:len(tok)-8] + "AAAAAAAA",
+		"too large":                    RunTokenPrefix + strings.Repeat("A", maxRunTokenBytes),
+		"not a run token":              "stwd_abc",
+	}
+	for name, tok := range tests {
+		if _, err := v.Verify(tok); err == nil {
+			t.Errorf("%s: accepted", name)
+		} else if strings.Contains(err.Error(), tok) {
+			t.Errorf("%s: error echoes the token", name)
+		}
+	}
+	for name, o := range map[string]tokenOpts{
+		"expired within skew":       {nbf: now.Add(-2 * time.Hour), exp: now.Add(-30 * time.Second)},
+		"not yet valid within skew": {nbf: now.Add(30 * time.Second)},
+		"no agent version":          {claims: map[string]any{"agentVersion": nil}},
+	} {
+		if _, err := v.Verify(acme.sign(t, o)); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	var none *RunTokens
+	if _, err := none.Verify(tok); err == nil {
+		t.Error("no trusted issuers: accepted")
+	}
+}
+
+func TestNewRunTokensRefusesBadConfig(t *testing.T) {
+	k := newKeeper("acme", "k1")
+	for name, hs := range map[string][]TrustedHive{
+		"bad hive":     {{Hive: "../x", Keys: k.trusted().Keys}},
+		"no keys":      {{Hive: "acme"}},
+		"bad key":      {{Hive: "acme", Keys: []TrustedKey{{KID: "k1", PublicKeyHex: "abcd"}}}},
+		"kid twice":    {k.trusted(), {Hive: "globex", Keys: k.trusted().Keys}},
+		"hive twice":   {k.trusted(), {Hive: "acme", Keys: []TrustedKey{{KID: "k2", PublicKeyHex: k.trusted().Keys[0].PublicKeyHex}}}},
+		"kid is empty": {{Hive: "acme", Keys: []TrustedKey{{PublicKeyHex: k.trusted().Keys[0].PublicKeyHex}}}},
+	} {
+		if _, err := NewRunTokens(hs, nil); err == nil {
+			t.Errorf("%s: accepted", name)
+		} else if strings.Contains(err.Error(), k.trusted().Keys[0].PublicKeyHex) {
+			t.Errorf("%s: error echoes the key", name)
+		}
+	}
+}
+
+// A run token authenticates as its binding, in the binding's state, with
+// the Run as session and the agent as client (spec/access.md).
+func TestSharedKeysWithRunTokens(t *testing.T) {
+	s := openStore(t)
+	acme := newKeeper("acme", "k1")
+	runs, err := NewRunTokens([]TrustedHive{acme.trusted()}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := UserOwnerID("https://idp", "ada")
+	if _, err := s.UpsertUser(ctx, store.User{OwnerID: owner, Issuer: "https://idp", Subject: "ada", Name: "Ada"}); err != nil {
+		t.Fatal(err)
+	}
+	auth := SharedKeys{Runs: runs}
+	tok := acme.sign(t, tokenOpts{})
+	check := func(name string, cred string, want KeyCheck, wantOwner string) Authentication {
+		t.Helper()
+		a, err := auth.Authenticate(ctx, s, cred, "")
+		if err != nil || a.Check != want || a.OwnerID != wantOwner {
+			t.Errorf("%s: %+v, %v; want %s for %q", name, a, err, want, wantOwner)
+		}
+		return a
+	}
+	check("unbound", tok, KeyUnknown, "")
+
+	h, _ := NewBindingHash()
+	agent := store.HivedAgent{Hive: "acme", Colony: "research", Agent: "profile-lane"}
+	k, err := s.CreateKey(ctx, owner, store.ClientKey{AgentID: "mind-profile", KeyHash: h, Fingerprint: Fingerprint(h),
+		Status: store.KeyApproved, Origin: store.KeyOriginHived, Client: "hived", Hived: &agent})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := check("bound", tok, KeyApproved, owner)
+	if a.Key == nil || a.Key.ID != k.ID || a.Key.AgentID != "mind-profile" || a.Client != "hived:profile-lane@1.2.0" || a.SessionID != "run-42" {
+		t.Errorf("bound: %+v", a)
+	}
+	check("onBehalfOf the bound user", acme.sign(t, tokenOpts{claims: map[string]any{"onBehalfOf": "ada"}}), KeyApproved, owner)
+	check("onBehalfOf another user", acme.sign(t, tokenOpts{claims: map[string]any{"onBehalfOf": "bo"}}), KeyUnknown, "")
+	check("other colony", acme.sign(t, tokenOpts{claims: map[string]any{"colony": "ops"}}), KeyUnknown, "")
+	check("stdio agent mismatch", tok, KeyApproved, owner) // HTTP: the binding decides the agent
+	if a, _ := auth.Authenticate(ctx, s, tok, "someone-else"); a.Check != KeyWrongAgent {
+		t.Errorf("named another agent: %s", a.Check)
+	}
+	check("no run tokens configured", tok, KeyApproved, owner)
+	if a, _ := (SharedKeys{}).Authenticate(ctx, s, tok, ""); a.Check != KeyUnknown {
+		t.Errorf("without trusted issuers: %s", a.Check)
+	}
+	if a, _ := (OwnerKeys{OwnerID: owner}).Authenticate(ctx, s, tok, ""); a.Check != KeyUnknown {
+		t.Errorf("local mode: %s", a.Check)
+	}
+
+	if _, err := s.SetUserDisabled(ctx, owner, true); err != nil {
+		t.Fatal(err)
+	}
+	check("disabled user", tok, KeyRevoked, owner)
+	if _, err := s.SetUserDisabled(ctx, owner, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RevokeKey(ctx, owner, k.ID); err != nil {
+		t.Fatal(err)
+	}
+	check("revoked binding", tok, KeyRevoked, owner)
+}

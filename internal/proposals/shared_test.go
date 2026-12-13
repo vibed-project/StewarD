@@ -45,7 +45,7 @@ func TestSharedProposals(t *testing.T) {
 		return e
 	}
 	org, team, own := mk("org", profile.OrgScope()), mk("team:platform", profile.TeamScope()), mk(owner, profile.UserScope())
-	svc := NewShared(st)
+	svc := NewShared(st, nil)
 
 	p, err := svc.Propose(ctx, caller, Input{Kind: store.ProposeCreate, Reason: "seen twice",
 		Draft: draft(profile.UserScope(), profile.CategoryPreference, "lang", "German.")})

@@ -39,6 +39,23 @@ type Config struct {
 	TrustedIssuers []TrustedIssuer `yaml:"trusted_issuers"`
 }
 
+// RunTokens returns the verifier of hiveD run tokens, or nil when no
+// trusted issuers are configured.
+func (c Config) RunTokens() (*identity.RunTokens, error) {
+	if len(c.TrustedIssuers) == 0 {
+		return nil, nil
+	}
+	hives := make([]identity.TrustedHive, 0, len(c.TrustedIssuers))
+	for _, ti := range c.TrustedIssuers {
+		h := identity.TrustedHive{Hive: ti.Hive}
+		for _, k := range ti.Keys {
+			h.Keys = append(h.Keys, identity.TrustedKey{KID: k.KID, PublicKeyHex: k.PublicKeyHex})
+		}
+		hives = append(hives, h)
+	}
+	return identity.NewRunTokens(hives, nil)
+}
+
 // TLS names the certificate files; omit it when an ingress terminates TLS.
 type TLS struct {
 	CertFile string `yaml:"cert_file"`

@@ -37,7 +37,7 @@ or the spec must be changed in the same commit.
 | `internal/contracts` | Typed entries: templates, custom schemas, checks, comparators (pure) |
 | `internal/ledger` | Access events, hash chain, verify (pure) |
 | `internal/grants` | Grants, scope patterns, grant filter (pure) |
-| `internal/identity` | Caller, client keys, key files, authenticators (local and shared), user owner ids, roles from groups |
+| `internal/identity` | Caller, client keys, key files, authenticators (local and shared), hiveD run tokens (PASETO), user owner ids, roles from groups |
 | `internal/auth` | Shared mode: OIDC login (code + PKCE), server-side sessions |
 | `internal/oidcfake` | A fake OIDC provider for tests only |
 | `internal/config` | `serve --config` file: modes, shared-mode settings, secrets by reference |

@@ -74,8 +74,10 @@ export interface ClientKey {
   agent_id: string;
   fingerprint: string;
   status: "pending" | "approved" | "revoked";
-  origin: "stdio" | "issued";
+  origin: "stdio" | "issued" | "hived";
   client: string;
+  /** Only for origin hived: the hiveD agent this key binds (ADR-0015). */
+  hived?: { hive: string; colony: string; agent: string };
   created_at: string;
   approved_at?: string;
   revoked_at?: string;
@@ -168,6 +170,8 @@ export interface Me {
   user?: User;
   /** Shared mode: the team ids of the role mapping. */
   teams?: string[];
+  /** Shared mode: the hiveD hives whose run tokens StewarD trusts. */
+  hives?: string[];
 }
 
 /** Whose entries a view works on: the user's own, the org's or a team's. */

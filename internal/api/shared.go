@@ -26,6 +26,9 @@ type Shared struct {
 	// Roles maps OIDC groups to teams and roles; its team ids are the
 	// teams /v1/teams/{team} knows.
 	Roles identity.RoleConfig
+	// Runs holds the trusted hiveD issuers; nil when none are configured
+	// (ADR-0015).
+	Runs *identity.RunTokens
 }
 
 // NewShared returns the shared-mode REST handler: every route acts for
@@ -53,6 +56,7 @@ func NewShared(st store.Store, cfg Shared) (*Handler, error) {
 	h.mux.HandleFunc("GET /v1/teams/{team}/entries/{id}/versions/{version}", h.space(h.teamSpace, h.getSpaceVersion))
 	h.mux.HandleFunc("PUT /v1/teams/{team}/entries/{id}", h.space(h.teamSpace, h.updateSpace))
 	h.mux.HandleFunc("DELETE /v1/teams/{team}/entries/{id}", h.space(h.teamSpace, h.deleteSpace))
+	h.mux.HandleFunc("POST /v1/agents/hived", h.bindHived)
 	h.mux.HandleFunc("GET /v1/users", h.orgAdmin(h.listUsers))
 	h.mux.HandleFunc("POST /v1/users/{owner_id}/disable", h.orgAdmin(h.setDisabled(true)))
 	h.mux.HandleFunc("POST /v1/users/{owner_id}/enable", h.orgAdmin(h.setDisabled(false)))
@@ -206,7 +210,8 @@ func (h *Handler) me(w http.ResponseWriter, r *http.Request) {
 		teams = append(teams, id)
 	}
 	slices.Sort(teams)
-	writeJSON(w, http.StatusOK, map[string]any{"mode": "shared", "user": viewUser(userOf(r)), "teams": teams})
+	writeJSON(w, http.StatusOK, map[string]any{"mode": "shared", "user": viewUser(userOf(r)), "teams": teams,
+		"hives": h.shared.Runs.Hives()})
 }
 
 func (h *Handler) orgAdmin(next http.HandlerFunc) http.HandlerFunc {
@@ -444,4 +449,32 @@ func GuardShared(publicURL string, next http.Handler) (http.Handler, error) {
 		}
 		inner.ServeHTTP(w, r)
 	}), nil
+}
+
+// bindHived binds a hiveD agent to the signed-in user (ADR-0015).
+func (h *Handler) bindHived(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		AgentID string `json:"agent_id"`
+		Hive    string `json:"hive"`
+		Colony  string `json:"colony"`
+		Agent   string `json:"agent"`
+	}
+	if err := decode(r, &in); err != nil {
+		writeErr(w, err)
+		return
+	}
+	if !h.shared.Runs.Trusts(in.Hive) {
+		writeError(w, http.StatusBadRequest, "invalid", fmt.Sprintf("no trusted issuer is configured for hive %q", in.Hive))
+		return
+	}
+	k, err := h.consent(r).BindHived(r.Context(), in.AgentID, store.HivedAgent{Hive: in.Hive, Colony: in.Colony, Agent: in.Agent})
+	if errors.Is(err, store.ErrDuplicateKey) {
+		writeError(w, http.StatusConflict, "conflict", "this hiveD agent is already bound; it must be revoked first")
+		return
+	}
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, k)
 }

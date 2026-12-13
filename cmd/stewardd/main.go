@@ -245,11 +245,15 @@ func serveShared(ctx context.Context, cfg config.Config, log *slog.Logger) error
 	if err != nil {
 		return err
 	}
-	apiHandler, err := api.NewShared(st, api.Shared{Login: login, Roles: roles})
+	runs, err := cfg.RunTokens()
 	if err != nil {
 		return err
 	}
-	mcpSrv, err := mcpserver.New(resolve.NewShared(st), proposals.NewShared(st), mcpserver.HTTPCaller())
+	apiHandler, err := api.NewShared(st, api.Shared{Login: login, Roles: roles, Runs: runs})
+	if err != nil {
+		return err
+	}
+	mcpSrv, err := mcpserver.New(resolve.NewShared(st, runs), proposals.NewShared(st, runs), mcpserver.HTTPCaller())
 	if err != nil {
 		return err
 	}

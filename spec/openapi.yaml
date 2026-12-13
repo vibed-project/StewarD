@@ -867,6 +867,7 @@ components:
         mode: { enum: [local, shared] }
         user: { $ref: "#/components/schemas/User", description: Shared mode only }
         teams: { type: array, items: { type: string }, description: "Shared mode only: the team ids of the role mapping, sorted" }
+        hives: { type: array, items: { type: string }, description: "Shared mode only: the hiveD hives with a trusted issuer, sorted (ADR-0015)" }
     User:
       type: object
       required: [owner_id, name, team_id, roles, disabled, created_at, last_login_at]

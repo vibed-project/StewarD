@@ -17,9 +17,12 @@ import (
 // team's.
 type Owners struct {
 	Local string
+	// Runs verifies hiveD run tokens in shared mode (ADR-0015); nil
+	// when no trusted issuers are configured.
+	Runs *identity.RunTokens
 }
 
-// Shared is the Owners of the shared service.
+// Shared is the Owners of the shared service without run tokens.
 var Shared = Owners{}
 
 // IsShared reports whether o is shared mode.
@@ -28,9 +31,21 @@ func (o Owners) IsShared() bool { return o.Local == "" }
 // Authenticator returns how credentials are checked in this mode.
 func (o Owners) Authenticator() identity.Authenticator {
 	if o.IsShared() {
-		return identity.SharedKeys{}
+		return identity.SharedKeys{Runs: o.Runs}
 	}
 	return identity.OwnerKeys{OwnerID: o.Local}
+}
+
+// asReported is the caller as the ledger records it: a run token's
+// agent and Run replace what the caller reported (ADR-0015).
+func asReported(c identity.Caller, a identity.Authentication) identity.Caller {
+	if a.Client != "" {
+		c.Client = a.Client
+	}
+	if a.SessionID != "" {
+		c.SessionID = a.SessionID
+	}
+	return c
 }
 
 // owner is whose request it is: the local owner, or in shared mode the

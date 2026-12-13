@@ -61,6 +61,7 @@ func Run(t *testing.T, h Harness) {
 		{"ProposalLifecycle", testProposalLifecycle},
 		{"FindKeyByHashAcrossOwners", testFindKeyByHashAcrossOwners},
 		{"ScopeMustFitOwner", testScopeMustFitOwner},
+		{"HivedBindings", testHivedBindings},
 		{"Users", testUsers},
 		{"Sessions", testSessions},
 		{"LoginStates", testLoginStates},
@@ -946,5 +947,65 @@ func testScopeMustFitOwner(t *testing.T, h Harness) {
 	}
 	if _, err := s.CreateEntry(ctx, "local", restricted); err != nil {
 		t.Errorf("local mode holds any scope: %v", err)
+	}
+}
+
+// A hiveD agent has at most one binding that is not revoked, across
+// owners; FindBinding prefers it and otherwise returns the newest.
+func testHivedBindings(t *testing.T, h Harness) {
+	s := h.Open(t)
+	agent := store.HivedAgent{Hive: "acme", Colony: "research", Agent: "profile-lane"}
+	bind := func(owner string, c byte) (store.ClientKey, error) {
+		a := agent
+		return s.CreateKey(ctx, owner, store.ClientKey{AgentID: "mind-profile", KeyHash: hexOf(c, 64), Fingerprint: hexOf(c, 16),
+			Status: store.KeyApproved, Origin: store.KeyOriginHived, Client: "hived", Hived: &a})
+	}
+	if _, err := s.FindBinding(ctx, agent); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("unbound: %v", err)
+	}
+	a, err := bind("user:a", 'a')
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.FindBinding(ctx, agent)
+	if err != nil || got.ID != a.ID || got.OwnerID != "user:a" || got.Hived == nil || *got.Hived != agent || got.Origin != store.KeyOriginHived {
+		t.Fatalf("find = %+v, %v", got, err)
+	}
+	if k, _ := s.GetKey(ctx, "user:a", a.ID); k.Hived == nil || *k.Hived != agent {
+		t.Errorf("GetKey lost the binding: %+v", k)
+	}
+	if _, err := bind("user:b", 'b'); !errors.Is(err, store.ErrDuplicateKey) {
+		t.Errorf("second active binding: %v", err)
+	}
+	other := agent
+	other.Agent = "other"
+	if _, err := s.CreateKey(ctx, "user:b", store.ClientKey{AgentID: "x", KeyHash: hexOf('c', 64), Fingerprint: hexOf('c', 16),
+		Status: store.KeyApproved, Origin: store.KeyOriginHived, Client: "hived", Hived: &other}); err != nil {
+		t.Errorf("another agent: %v", err)
+	}
+	for name, k := range map[string]store.ClientKey{
+		"hived without agent": {AgentID: "x", KeyHash: hexOf('d', 64), Fingerprint: hexOf('d', 16), Status: store.KeyApproved, Origin: store.KeyOriginHived},
+		"issued with agent":   {AgentID: "x", KeyHash: hexOf('d', 64), Fingerprint: hexOf('d', 16), Status: store.KeyApproved, Origin: store.KeyOriginIssued, Hived: &other},
+		"bad hive":            {AgentID: "x", KeyHash: hexOf('d', 64), Fingerprint: hexOf('d', 16), Status: store.KeyApproved, Origin: store.KeyOriginHived, Hived: &store.HivedAgent{Hive: "../x", Colony: "c", Agent: "a"}},
+	} {
+		if _, err := s.CreateKey(ctx, "user:b", k); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+	if _, err := s.RevokeKey(ctx, "user:a", a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.FindBinding(ctx, agent); err != nil || got.ID != a.ID || got.Status != store.KeyRevoked {
+		t.Errorf("after revoke = %+v, %v", got, err)
+	}
+	b, err := bind("user:b", 'e')
+	if err != nil {
+		t.Fatalf("rebind after revoke: %v", err)
+	}
+	if got, err := s.FindBinding(ctx, agent); err != nil || got.ID != b.ID || got.OwnerID != "user:b" {
+		t.Errorf("after rebind = %+v, %v", got, err)
+	}
+	if ks, _ := s.ListKeys(ctx, "user:a", ""); len(ks) != 1 || ks[0].Hived == nil {
+		t.Errorf("list = %+v", ks)
 	}
 }

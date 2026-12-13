@@ -31,7 +31,7 @@ func setupShared(t *testing.T) sharedFixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	return sharedFixture{st: st, svc: NewShared(st)}
+	return sharedFixture{st: st, svc: NewShared(st, nil)}
 }
 
 // user creates a user in team ("" for none) with an agent "claude-code"

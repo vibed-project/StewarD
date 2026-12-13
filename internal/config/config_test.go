@@ -43,6 +43,21 @@ func TestParseShared(t *testing.T) {
 	}
 }
 
+func TestRunTokens(t *testing.T) {
+	c, err := Parse([]byte(shared))
+	if err != nil {
+		t.Fatal(err)
+	}
+	runs, err := c.RunTokens()
+	if err != nil || !runs.Trusts("acme") || runs.Trusts("globex") {
+		t.Errorf("run tokens = %v, %v", runs, err)
+	}
+	c.TrustedIssuers = nil
+	if runs, err := c.RunTokens(); runs != nil || err != nil || runs.Trusts("acme") {
+		t.Errorf("without issuers = %v, %v", runs, err)
+	}
+}
+
 func TestParseDefaultsToLocal(t *testing.T) {
 	for _, in := range []string{"", "mode: local\n", "listen: 127.0.0.1:9000\n", "listen: \"[::1]:9000\"\n"} {
 		c, err := Parse([]byte(in))

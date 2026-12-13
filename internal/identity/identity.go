@@ -17,7 +17,8 @@ import (
 // MaxClientLen caps the self-reported client and session strings.
 const MaxClientLen = 128
 
-// maxKeyLen caps a presented key before it is parsed; longer is malformed.
+// maxKeyLen caps a presented key before it is parsed; longer is
+// malformed. A hiveD run token may be up to maxRunTokenBytes.
 const maxKeyLen = 256
 
 // Caller is the party a resolve is for, as the transport saw it. Whether
@@ -49,7 +50,7 @@ func (c Caller) Validate() error {
 			p = append(p, fmt.Sprintf("%s is longer than %d characters", name, MaxClientLen))
 		}
 	}
-	if len(c.Key) > maxKeyLen {
+	if len(c.Key) > maxKeyLen && !(IsRunToken(c.Key) && len(c.Key) <= maxRunTokenBytes) {
 		p = append(p, "key is too long")
 	}
 	if len(p) > 0 {

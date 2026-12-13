@@ -1,6 +1,7 @@
 package api
 
 import (
+	"aidanwoods.dev/go-paseto"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -35,7 +36,10 @@ type sharedAPI struct {
 	srv *httptest.Server
 }
 
-func setupSharedAPI(t *testing.T) sharedAPI {
+func setupSharedAPI(t *testing.T) sharedAPI { return setupSharedAPIWith(t, nil) }
+
+// setupSharedAPIWith trusts the hiveD issuers of runs.
+func setupSharedAPIWith(t *testing.T, runs *identity.RunTokens) sharedAPI {
 	t.Helper()
 	idp := oidcfake.New("steward", "s3cret")
 	t.Cleanup(idp.Close)
@@ -49,7 +53,7 @@ func setupSharedAPI(t *testing.T) sharedAPI {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, err := NewShared(st, Shared{Login: login, Roles: sharedRoles})
+	h, err := NewShared(st, Shared{Login: login, Roles: sharedRoles, Runs: runs})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +168,8 @@ func TestSharedLoginMeAndLogout(t *testing.T) {
 	me := f.json(t, "GET", "/v1/me", ada, "", 200)
 	u, _ := me["user"].(map[string]any)
 	if me["mode"] != "shared" || u["name"] != "ada" || u["team_id"] != "platform" ||
-		u["owner_id"] != identity.UserOwnerID(f.idp.URL, "ada") || len(u["roles"].([]any)) != 2 || fmt.Sprint(me["teams"]) != "[data platform]" {
+		u["owner_id"] != identity.UserOwnerID(f.idp.URL, "ada") || len(u["roles"].([]any)) != 2 || fmt.Sprint(me["teams"]) != "[data platform]" ||
+		fmt.Sprint(me["hives"]) != "[]" {
 		t.Errorf("me = %v", me)
 	}
 	cy := f.signIn(t, "cy")
@@ -219,7 +224,7 @@ func TestSharedUsersAreIsolated(t *testing.T) {
 
 	// A key issued by ada belongs to ada: her agent reads her profile.
 	k := f.json(t, "POST", "/v1/agents", ada, `{"agent_id":"claude-code"}`, 201)
-	v, err := resolve.NewShared(f.st).Resolve(ctx, identity.Caller{AgentID: "x", AgentFromKey: true, Key: k["key"].(string)}, "task")
+	v, err := resolve.NewShared(f.st, nil).Resolve(ctx, identity.Caller{AgentID: "x", AgentFromKey: true, Key: k["key"].(string)}, "task")
 	if err != nil || v.OwnerID != identity.UserOwnerID(f.idp.URL, "ada") || len(v.Entries) != 1 || v.Entries[0].Value.Text != "Terse." {
 		t.Fatalf("resolve with ada's key = %+v, %v", v, err)
 	}
@@ -315,7 +320,7 @@ func TestSharedDisableUser(t *testing.T) {
 		t.Errorf("disable = %v", u)
 	}
 	f.json(t, "GET", "/v1/me", bo, "", 401)
-	if v, _ := resolve.NewShared(f.st).Resolve(ctx, identity.Caller{AgentID: "x", AgentFromKey: true, Key: k}, "t"); v.Access.Decision != "denied" {
+	if v, _ := resolve.NewShared(f.st, nil).Resolve(ctx, identity.Caller{AgentID: "x", AgentFromKey: true, Key: k}, "t"); v.Access.Decision != "denied" {
 		t.Errorf("disabled user's agent: %s", v.Access.Decision)
 	}
 	if resp := f.callback(t, oidcfake.Identity{Subject: "bo", Groups: []string{"team-data"}}); resp.StatusCode != 403 {
@@ -401,5 +406,103 @@ func TestLocalMeAndNoSharedRoutes(t *testing.T) {
 		if w.Header().Get(ModeHeader) != "local" {
 			t.Errorf("%s: mode header %q", path, w.Header().Get(ModeHeader))
 		}
+	}
+}
+
+// runToken signs a run token as hiveD's Keeper does (ADR-0015).
+func runToken(t *testing.T, key paseto.V4AsymmetricSecretKey, kid string, claims map[string]any) string {
+	t.Helper()
+	c := map[string]any{"use": "run", "hive": "acme", "colony": "research", "agent": "profile-lane",
+		"agentVersion": "1.2.0", "run": "run-42", "session": "s-1", "attempt": 1}
+	for k, v := range claims {
+		c[k] = v
+	}
+	raw, _ := json.Marshal(c)
+	footer, _ := json.Marshal(map[string]string{"kid": kid})
+	tok, err := paseto.NewTokenFromClaimsJSON(raw, footer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	tok.SetIssuer(identity.RunTokenIssuer)
+	tok.SetSubject("run-42")
+	tok.SetNotBefore(now)
+	tok.SetExpiration(now.Add(time.Hour))
+	return tok.V4Sign(key, nil)
+}
+
+// A user binds a hiveD agent; its run tokens then read that user's
+// profile, and the ledger names the Run (ADR-0015).
+func TestSharedBindHived(t *testing.T) {
+	key := paseto.NewV4AsymmetricSecretKey()
+	runs, err := identity.NewRunTokens([]identity.TrustedHive{{Hive: "acme",
+		Keys: []identity.TrustedKey{{KID: "k1", PublicKeyHex: key.Public().ExportHex()}}}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := setupSharedAPIWith(t, runs)
+	ada, bo := f.signIn(t, "ada", "team-platform"), f.signIn(t, "bo", "team-data")
+	if hs := f.json(t, "GET", "/v1/me", ada, "", 200)["hives"].([]any); len(hs) != 1 || hs[0] != "acme" {
+		t.Errorf("me.hives = %v", hs)
+	}
+	f.json(t, "POST", "/v1/entries", ada, `{"scope":"user","category":"style","key":"tone","value":{"text":"Terse."}}`, 201)
+	svc := resolve.NewShared(f.st, runs)
+	caller := identity.Caller{AgentID: "x", AgentFromKey: true, Key: runToken(t, key, "k1", nil), Client: "reported", SessionID: "reported"}
+	if v, _ := svc.Resolve(ctx, caller, "task"); v.Access.Decision != "denied" || v.OwnerID != "" {
+		t.Errorf("before binding: %+v", v)
+	}
+
+	bind := `{"agent_id":"mind-profile","hive":"acme","colony":"research","agent":"profile-lane"}`
+	k := f.json(t, "POST", "/v1/agents/hived", ada, bind, 201)
+	if k["origin"] != "hived" || k["status"] != "approved" || k["agent_id"] != "mind-profile" ||
+		k["hived"].(map[string]any)["agent"] != "profile-lane" {
+		t.Errorf("binding = %v", k)
+	}
+	if m := f.json(t, "POST", "/v1/agents/hived", bo, bind, 409); errCode(m) != "conflict" {
+		t.Errorf("bo binds the same agent: %v", m)
+	}
+	if m := f.json(t, "POST", "/v1/agents/hived", ada, `{"agent_id":"a","hive":"globex","colony":"c","agent":"a"}`, 400); errCode(m) != "invalid" {
+		t.Errorf("untrusted hive: %v", m)
+	}
+	if m := f.json(t, "POST", "/v1/agents/hived", ada, `{"agent_id":"a b","hive":"acme","colony":"c","agent":"a"}`, 400); errCode(m) != "invalid" {
+		t.Errorf("bad agent id: %v", m)
+	}
+
+	v, err := svc.Resolve(ctx, caller, "task")
+	if err != nil || v.Access.Decision != "delivered" || v.OwnerID != identity.UserOwnerID(f.idp.URL, "ada") ||
+		v.AgentID != "mind-profile" || len(v.Entries) != 1 || v.Entries[0].Value.Text != "Terse." {
+		t.Fatalf("resolve with a run token = %+v, %v", v, err)
+	}
+	evs := f.json(t, "GET", "/v1/ledger", ada, "", 200)["events"].([]any)
+	if len(evs) != 1 {
+		t.Fatalf("ada's ledger = %v", evs)
+	}
+	ev := evs[0].(map[string]any)
+	if ev["client"] != "hived:profile-lane@1.2.0" || ev["session_id"] != "run-42" || ev["identity_verified"] != true {
+		t.Errorf("event = %v", ev)
+	}
+	if as := f.json(t, "GET", "/v1/agents", ada, "", 200)["agents"].([]any); len(as) != 1 {
+		t.Errorf("ada's agents = %v", as)
+	}
+
+	// onBehalfOf another user: refused; the bound user: delivered.
+	other := caller
+	other.Key = runToken(t, key, "k1", map[string]any{"onBehalfOf": "bo"})
+	if v, _ := svc.Resolve(ctx, other, "task"); v.Access.Decision != "denied" {
+		t.Errorf("onBehalfOf bo: %s", v.Access.Decision)
+	}
+	other.Key = runToken(t, key, "k1", map[string]any{"onBehalfOf": "ada"})
+	if v, _ := svc.Resolve(ctx, other, "task"); v.Access.Decision != "delivered" {
+		t.Errorf("onBehalfOf ada: %s", v.Access.Decision)
+	}
+
+	// Revoked: denied, and the agent can be bound again, here by bo.
+	f.json(t, "POST", "/v1/agents/mind-profile/revoke", ada, "", 200)
+	if v, _ := svc.Resolve(ctx, caller, "task"); v.Access.Decision != "denied" {
+		t.Errorf("after revoke: %s", v.Access.Decision)
+	}
+	f.json(t, "POST", "/v1/agents/hived", bo, bind, 201)
+	if v, _ := svc.Resolve(ctx, caller, "task"); v.Access.Decision != "delivered" || v.OwnerID != identity.UserOwnerID(f.idp.URL, "bo") {
+		t.Errorf("after rebinding to bo: %+v", v)
 	}
 }

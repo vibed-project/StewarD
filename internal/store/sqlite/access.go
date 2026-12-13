@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	keyColumns     = `id, owner_id, agent_id, key_hash, fingerprint, status, origin, client, created_at, approved_at, revoked_at, last_used_at`
+	keyColumns     = `id, owner_id, agent_id, key_hash, fingerprint, status, origin, client, created_at, approved_at, revoked_at, last_used_at, hived_hive, hived_colony, hived_agent`
 	grantColumns   = `id, owner_id, agent_id, categories, scopes, include_restricted, expires_at, created_at, revoked_at`
 	requestColumns = `id, owner_id, agent_id, key_id, categories, reason, status, created_at, decided_at`
 )
@@ -33,6 +33,10 @@ func (s *Store) GetKeyByHash(ctx context.Context, ownerID, keyHash string) (stor
 
 func (s *Store) FindKeyByHash(ctx context.Context, keyHash string) (store.ClientKey, error) {
 	return s.reader().FindKeyByHash(ctx, keyHash)
+}
+
+func (s *Store) FindBinding(ctx context.Context, a store.HivedAgent) (store.ClientKey, error) {
+	return s.reader().FindBinding(ctx, a)
 }
 
 func (s *Store) ListKeys(ctx context.Context, ownerID, agentID string) ([]store.ClientKey, error) {
@@ -116,6 +120,16 @@ func (t *tx) FindKeyByHash(ctx context.Context, keyHash string) (store.ClientKey
 	return k, err
 }
 
+func (t *tx) FindBinding(ctx context.Context, a store.HivedAgent) (store.ClientKey, error) {
+	k, err := scanKey(t.q.QueryRowContext(ctx, `SELECT `+keyColumns+` FROM client_keys
+		WHERE origin = 'hived' AND hived_hive = ? AND hived_colony = ? AND hived_agent = ?
+		ORDER BY status = 'revoked', created_at DESC, id DESC LIMIT 1`, a.Hive, a.Colony, a.Agent))
+	if errors.Is(err, sql.ErrNoRows) {
+		return store.ClientKey{}, store.ErrNotFound
+	}
+	return k, err
+}
+
 func (t *tx) oneKey(ctx context.Context, cond, ownerID, arg string) (store.ClientKey, error) {
 	k, err := scanKey(t.q.QueryRowContext(ctx, `SELECT `+keyColumns+` FROM client_keys WHERE owner_id = ? AND `+cond, ownerID, arg))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -150,6 +164,10 @@ func (t *tx) CreateKey(ctx context.Context, ownerID string, k store.ClientKey) (
 	if !profile.ValidID(k.AgentID) {
 		return store.ClientKey{}, fmt.Errorf("sqlite: create key: agent id %q is malformed", k.AgentID)
 	}
+	if (k.Origin == store.KeyOriginHived) != (k.Hived != nil) ||
+		k.Hived != nil && (!profile.ValidID(k.Hived.Hive) || !profile.ValidID(k.Hived.Colony) || !profile.ValidID(k.Hived.Agent)) {
+		return store.ClientKey{}, fmt.Errorf("%s: create key: a hived binding needs a valid hive, colony and agent, and only it", "sqlite")
+	}
 	if len(k.KeyHash) != 64 || len(k.Fingerprint) != 16 {
 		return store.ClientKey{}, errors.New("sqlite: create key: key_hash must be 64 and fingerprint 16 hex characters")
 	}
@@ -163,9 +181,9 @@ func (t *tx) CreateKey(ctx context.Context, ownerID string, k store.ClientKey) (
 	default:
 		return store.ClientKey{}, fmt.Errorf("sqlite: create key: status %q must be pending or approved", k.Status)
 	}
-	if _, err := t.q.ExecContext(ctx, `INSERT INTO client_keys (`+keyColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	if _, err := t.q.ExecContext(ctx, `INSERT INTO client_keys (`+keyColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		k.ID, k.OwnerID, k.AgentID, k.KeyHash, k.Fingerprint, string(k.Status), string(k.Origin), k.Client,
-		formatTime(now), optTime(k.ApprovedAt), nil, nil); err != nil {
+		formatTime(now), optTime(k.ApprovedAt), nil, nil, hivedArgs(k.Hived)[0], hivedArgs(k.Hived)[1], hivedArgs(k.Hived)[2]); err != nil {
 		if isUniqueViolation(err) {
 			return store.ClientKey{}, store.ErrDuplicateKey
 		}
@@ -221,10 +239,14 @@ func scanKey(r scanner) (store.ClientKey, error) {
 		status, origin         string
 		created                string
 		approved, revoked, use sql.NullString
+		hive, colony, agent    sql.NullString
 	)
 	if err := r.Scan(&k.ID, &k.OwnerID, &k.AgentID, &k.KeyHash, &k.Fingerprint, &status, &origin, &k.Client,
-		&created, &approved, &revoked, &use); err != nil {
+		&created, &approved, &revoked, &use, &hive, &colony, &agent); err != nil {
 		return store.ClientKey{}, err
+	}
+	if hive.Valid {
+		k.Hived = &store.HivedAgent{Hive: hive.String, Colony: colony.String, Agent: agent.String}
 	}
 	k.Status, k.Origin = store.KeyStatus(status), store.KeyOrigin(origin)
 	var err error
@@ -469,4 +491,12 @@ func parseOpt(s sql.NullString) (*time.Time, error) {
 		return nil, err
 	}
 	return &t, nil
+}
+
+// hivedArgs are the hived_* column values: NULL unless a binding.
+func hivedArgs(a *store.HivedAgent) [3]any {
+	if a == nil {
+		return [3]any{nil, nil, nil}
+	}
+	return [3]any{a.Hive, a.Colony, a.Agent}
 }

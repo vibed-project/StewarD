@@ -50,7 +50,7 @@ func server(t *testing.T) (url, key string) {
 		Key: "tone", Value: profile.Value{Text: "Terse in this repo."}, Sensitivity: profile.SensitivityNormal, Source: profile.SourceUser}); err != nil {
 		t.Fatal(err)
 	}
-	srv, err := mcpserver.New(resolve.NewShared(st), proposals.NewShared(st), mcpserver.HTTPCaller())
+	srv, err := mcpserver.New(resolve.NewShared(st, nil), proposals.NewShared(st, nil), mcpserver.HTTPCaller())
 	if err != nil {
 		t.Fatal(err)
 	}

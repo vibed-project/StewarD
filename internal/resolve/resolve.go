@@ -83,9 +83,10 @@ func New(st store.Store, ownerID string) *Service {
 	return &Service{store: st, owners: Owners{Local: ownerID}, Now: time.Now}
 }
 
-// NewShared returns a shared-mode Service backed by st.
-func NewShared(st store.Store) *Service {
-	return &Service{store: st, owners: Shared, Now: time.Now}
+// NewShared returns a shared-mode Service backed by st; runs verifies
+// hiveD run tokens, or is nil.
+func NewShared(st store.Store, runs *identity.RunTokens) *Service {
+	return &Service{store: st, owners: Owners{Runs: runs}, Now: time.Now}
 }
 
 // Owners returns the Service's ownership mode.
@@ -109,6 +110,7 @@ func (s *Service) Resolve(ctx context.Context, caller identity.Caller, purpose s
 		if err != nil {
 			return err
 		}
+		caller := d.caller
 		draft := ledger.Draft{
 			OwnerID:          d.owner,
 			AgentID:          d.agentID,
@@ -177,7 +179,8 @@ func (s *Service) Resolve(ctx context.Context, caller identity.Caller, purpose s
 
 // decision is what decide found out about a caller.
 type decision struct {
-	owner    string // whose ledger records it; "" in shared mode without a known key
+	owner    string          // whose ledger records it; "" in shared mode without a known key
+	caller   identity.Caller // as recorded (asReported)
 	agentID  string
 	verified bool
 	key      *store.ClientKey // the presented key, if registered
@@ -196,7 +199,7 @@ func (s *Service) decide(ctx context.Context, tx store.Tx, c identity.Caller) (d
 		return decision{}, err
 	}
 	check, key := a.Check, a.Key
-	d := decision{owner: s.owners.owner(a), agentID: c.AgentID, key: key}
+	d := decision{owner: s.owners.owner(a), caller: asReported(c, a), agentID: c.AgentID, key: key}
 	if key != nil {
 		d.access.KeyFingerprint = key.Fingerprint
 		if c.AgentFromKey {
@@ -313,6 +316,8 @@ func schemaOrNil(raw json.RawMessage) json.RawMessage {
 // proposing and checking require (ADR-0011, ADR-0012).
 type Authorized struct {
 	OwnerID string // whose key and grant
+	// Caller is the caller as the ledger records it (asReported).
+	Caller  identity.Caller
 	AgentID string
 	Key     store.ClientKey
 	Grant   grants.Grant
@@ -344,7 +349,7 @@ func Authorize(ctx context.Context, tx store.Tx, owners Owners, caller identity.
 	if g == nil || !g.Active(now) {
 		return Authorized{}, fmt.Errorf("%w: the user has not granted this agent access", ErrNotAllowed)
 	}
-	return Authorized{OwnerID: ownerID, AgentID: key.AgentID, Key: *key, Grant: *g}, nil
+	return Authorized{OwnerID: ownerID, Caller: asReported(caller, a), AgentID: key.AgentID, Key: *key, Grant: *g}, nil
 }
 
 // Visible reports whether e is an entry the authorized caller could

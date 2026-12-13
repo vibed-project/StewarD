@@ -25,14 +25,17 @@ type Authentication struct {
 	Key *store.ClientKey
 	// OwnerID is whose key it is; "" when the credential is unknown.
 	OwnerID string
+	// Client and SessionID, when set, replace what the caller reported:
+	// a run token names its agent and Run (ADR-0015).
+	Client, SessionID string
 }
 
 // Authenticator turns the credential an agent presented into a
 // registered client key and its owner. If agentID is not empty the key
 // must belong to that agent (stdio); if it is empty the key decides the
 // agent (HTTP). Local mode has one owner (OwnerKeys); shared mode finds
-// the owner from the key (SharedKeys, ADR-0014). hiveD run tokens get an
-// Authenticator of their own (ADR-0015).
+// the owner from the key or the hiveD run token's binding (SharedKeys,
+// ADR-0014, ADR-0015).
 type Authenticator interface {
 	Authenticate(ctx context.Context, r Reader, credential, agentID string) (Authentication, error)
 }
@@ -46,27 +49,78 @@ func (o OwnerKeys) Authenticate(ctx context.Context, r Reader, credential, agent
 	})
 }
 
-// SharedKeys authenticates client keys of any user: shared mode. The
-// owner is the key's owner. A disabled user's keys count as revoked; a
-// key whose owner is not a user is unknown.
-type SharedKeys struct{}
+// SharedKeys authenticates client keys of any user, and run tokens if
+// Runs is set: shared mode. The owner is the key's or binding's owner. A
+// disabled user's keys count as revoked; a key whose owner is not a user
+// is unknown.
+type SharedKeys struct {
+	Runs *RunTokens
+}
 
-func (SharedKeys) Authenticate(ctx context.Context, r Reader, credential, agentID string) (Authentication, error) {
+func (s SharedKeys) Authenticate(ctx context.Context, r Reader, credential, agentID string) (Authentication, error) {
+	if IsRunToken(credential) {
+		return s.authenticateRun(ctx, r, credential, agentID)
+	}
 	a, err := authenticateKey(ctx, credential, agentID, func(h string) (store.ClientKey, error) {
 		return r.FindKeyByHash(ctx, h)
 	})
 	if err != nil || a.Key == nil {
 		return a, err
 	}
+	_, a, err = ofUser(ctx, r, a)
+	return a, err
+}
+
+// ofUser applies the owner's state: unknown if the owner is no user,
+// revoked if the user is disabled.
+func ofUser(ctx context.Context, r Reader, a Authentication) (store.User, Authentication, error) {
 	u, err := r.GetUser(ctx, a.OwnerID)
+	if errors.Is(err, store.ErrNotFound) {
+		return store.User{}, Authentication{Check: KeyUnknown}, nil
+	}
+	if err != nil {
+		return store.User{}, Authentication{}, err
+	}
+	if u.Disabled && a.Check != KeyWrongAgent {
+		a.Check = KeyRevoked
+	}
+	return u, a, nil
+}
+
+// authenticateRun maps a verified run token to its binding (ADR-0015).
+// A token that fails a check, has no binding, or names another user in
+// onBehalfOf is unknown.
+func (s SharedKeys) authenticateRun(ctx context.Context, r Reader, token, agentID string) (Authentication, error) {
+	c, err := s.Runs.Verify(token)
+	if err != nil {
+		return Authentication{Check: KeyUnknown}, nil
+	}
+	k, err := r.FindBinding(ctx, c.HivedAgent)
 	if errors.Is(err, store.ErrNotFound) {
 		return Authentication{Check: KeyUnknown}, nil
 	}
 	if err != nil {
 		return Authentication{}, err
 	}
-	if u.Disabled && a.Check != KeyWrongAgent {
+	a := Authentication{Key: &k, OwnerID: k.OwnerID, Client: c.Client(), SessionID: c.Run}
+	switch {
+	case agentID != "" && k.AgentID != agentID:
+		a.Check = KeyWrongAgent
+	case k.Status == store.KeyRevoked:
 		a.Check = KeyRevoked
+	case k.Status == store.KeyPending:
+		a.Check = KeyPending
+	case k.Status == store.KeyApproved:
+		a.Check = KeyApproved
+	default:
+		return Authentication{}, fmt.Errorf("identity: binding %s has unknown status %q", k.ID, k.Status)
+	}
+	u, a, err := ofUser(ctx, r, a)
+	if err != nil || a.Key == nil {
+		return a, err
+	}
+	if c.OnBehalfOf != "" && c.OnBehalfOf != u.Subject {
+		return Authentication{Check: KeyUnknown}, nil
 	}
 	return a, nil
 }

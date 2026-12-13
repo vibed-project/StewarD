@@ -28,7 +28,8 @@ get their own profile.
   `(hive, colony, agent)` as one of their agents. The binding is a
   client key with origin `hived` and no secret; it is approved and
   granted like any key, and appears in the user's agent list. A hiveD
-  agent can be bound by one user only.
+  agent can be bound by one user at a time; after a revocation it can
+  be bound again.
 - **The owner comes from the binding.** A verified token selects the
   binding for its `(hive, colony, agent)`, and through it the owner,
   key and grant. The access event records `session_id = run` and
@@ -56,7 +57,8 @@ hiveD agrees on the claim.
   another service, and a Keeper outage would block reads.
 
 ## Consequences
-- The identity package gets an authenticator per credential kind
-  (client key, run token); resolve, grants and the ledger do not change.
+- The shared-mode authenticator accepts both credential kinds (client
+  key, run token); a run token only replaces the event's client and
+  session id. Resolve, grants and the ledger do not change otherwise.
 - The CHANGELOG and docs say plainly that multi-user hiveD agents need
   the hiveD claim.

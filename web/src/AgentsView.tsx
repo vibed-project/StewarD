@@ -228,7 +228,7 @@ export function AgentsView({ onChanged }: { onChanged: () => void }) {
                         <td>
                           <span className={"chip status-" + k.status}>{k.status}</span>
                         </td>
-                        <td className="small">{k.origin === "issued" ? "issued by you" : "created on first connect"}</td>
+                        <td className="small">{keyOrigin(k)}</td>
                         <td className="small">{k.last_used_at ? "used " + formatTime(k.last_used_at) : "never used"}</td>
                         <td>
                           {k.status !== "revoked" && (
@@ -254,11 +254,90 @@ export function AgentsView({ onChanged }: { onChanged: () => void }) {
       </section>
 
       <IssueKey onIssued={() => void load()} />
+      <BindHived onBound={() => void load()} />
     </div>
   );
 }
 
 /** Creates an approved key for a client that connects over HTTP. */
+function keyOrigin(k: ClientKey): string {
+  switch (k.origin) {
+    case "issued":
+      return "issued by you";
+    case "hived":
+      return k.hived ? `hiveD ${k.hived.hive}/${k.hived.colony}/${k.hived.agent}` : "hiveD";
+    default:
+      return "created on first connect";
+  }
+}
+
+const ID = /^[A-Za-z0-9_.:-]{1,128}$/;
+
+/** Binds a hiveD agent's run tokens to this user (ADR-0015); shown only
+ * when the server trusts a hive. */
+function BindHived({ onBound }: { onBound: () => void }) {
+  const hives = useSession().hives ?? [];
+  const [hive, setHive] = useState("");
+  const [colony, setColony] = useState("");
+  const [agent, setAgent] = useState("");
+  const [agentId, setAgentId] = useState("");
+  const [error, setError] = useState("");
+  const [bound, setBound] = useState("");
+  if (hives.length === 0) return null;
+  const h = hive || hives[0] || "";
+  const valid = [colony, agent, agentId].every((v) => ID.test(v.trim()));
+
+  return (
+    <section>
+      <h2>Bind a hiveD agent</h2>
+      <p className="muted small">
+        A hiveD agent needs no key: its Keeper signs a run token for each Run, and StewarD checks it. Bind the agent to
+        you, and its Runs read your profile under the agent id you choose; each read lands in your ledger with the Run.
+        An agent can be bound to one person at a time.
+      </p>
+      <form
+        className="form-row"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (!valid) return;
+          try {
+            const k = await api.bindHived(agentId.trim(), h, colony.trim(), agent.trim());
+            setBound(`${h}/${colony.trim()}/${agent.trim()} is bound to ${k.agent_id}.`);
+            setColony("");
+            setAgent("");
+            setAgentId("");
+            setError("");
+            onBound();
+          } catch (err) {
+            setBound("");
+            setError(errorMessage(err));
+          }
+        }}
+      >
+        {hives.length > 1 ? (
+          <select value={h} onChange={(e) => setHive(e.target.value)} aria-label="hive">
+            {hives.map((x) => (
+              <option key={x}>{x}</option>
+            ))}
+          </select>
+        ) : (
+          <span className="small">
+            hive <code>{h}</code>
+          </span>
+        )}
+        <input placeholder="colony" value={colony} onChange={(e) => setColony(e.target.value)} aria-label="colony" />
+        <input placeholder="hiveD agent" value={agent} onChange={(e) => setAgent(e.target.value)} aria-label="hiveD agent" />
+        <input placeholder="agent id here" value={agentId} onChange={(e) => setAgentId(e.target.value)} aria-label="agent id" />
+        <button type="submit" disabled={!valid}>
+          Bind
+        </button>
+        {error && <span className="small error-text">{error}</span>}
+        {bound && <span className="small">{bound}</span>}
+      </form>
+    </section>
+  );
+}
+
 function IssueKey({ onIssued }: { onIssued: () => void }) {
   const shared = useSession().mode === "shared";
   const [agentId, setAgentId] = useState("");

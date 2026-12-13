@@ -28,7 +28,16 @@ type KeyOrigin string
 const (
 	KeyOriginStdio  KeyOrigin = "stdio"  // minted on first connect
 	KeyOriginIssued KeyOrigin = "issued" // created by the user
+	KeyOriginHived  KeyOrigin = "hived"  // a hiveD agent binding, no secret (ADR-0015)
 )
+
+// HivedAgent names a hiveD agent by the hive, colony and agent claims of
+// its run tokens (ADR-0015).
+type HivedAgent struct {
+	Hive   string `json:"hive"`
+	Colony string `json:"colony"`
+	Agent  string `json:"agent"`
+}
 
 // ClientKey is one agent credential. The key itself is never stored.
 type ClientKey struct {
@@ -44,6 +53,8 @@ type ClientKey struct {
 	ApprovedAt  *time.Time `json:"approved_at,omitempty"`
 	RevokedAt   *time.Time `json:"revoked_at,omitempty"`
 	LastUsedAt  *time.Time `json:"last_used_at,omitempty"`
+	// Hived is set exactly for origin hived.
+	Hived *HivedAgent `json:"hived,omitempty"`
 }
 
 // RequestStatus is an access request's state.
@@ -79,6 +90,10 @@ type AccessReader interface {
 	// unique across owners. Shared mode uses it to find the owner from a
 	// presented key (ADR-0014).
 	FindKeyByHash(ctx context.Context, keyHash string) (ClientKey, error)
+	// FindBinding returns the binding of a hiveD agent across owners: the
+	// one that is not revoked, else the newest. ErrNotFound if it was
+	// never bound.
+	FindBinding(ctx context.Context, a HivedAgent) (ClientKey, error)
 	// ListKeys returns keys oldest first; agentID "" lists all agents.
 	ListKeys(ctx context.Context, ownerID, agentID string) ([]ClientKey, error)
 
@@ -97,7 +112,9 @@ type AccessReader interface {
 // AccessWriter changes client keys, grants and access requests.
 type AccessWriter interface {
 	// CreateKey stores k with a new id and created_at. Status and origin
-	// must be set; a reused key hash gives ErrDuplicateKey.
+	// must be set, and Hived exactly for origin hived. A reused key hash,
+	// or a second binding of a hiveD agent that is not revoked, gives
+	// ErrDuplicateKey.
 	CreateKey(ctx context.Context, ownerID string, k ClientKey) (ClientKey, error)
 	// ApproveKey moves a pending key to approved (ErrInvalidState otherwise).
 	ApproveKey(ctx context.Context, ownerID, id string) (ClientKey, error)

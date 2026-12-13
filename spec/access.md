@@ -71,7 +71,9 @@ never registers a key.
 ### hiveD run tokens (ADR-0015)
 
 A bearer value starting with `v4.public.` is a run token, accepted only
-in shared mode with `trusted_issuers` configured.
+in shared mode with `trusted_issuers` configured. It may be up to 8 KiB
+(other keys up to 256 bytes); a longer one is malformed. StewarD
+verifies it against the configured keys and fetches nothing.
 
 | Check | Required |
 |---|---|
@@ -81,14 +83,25 @@ in shared mode with `trusted_issuers` configured.
 | `use` | `run` |
 | `hive` | the configured hive |
 | `exp`, `nbf` | `nbf <= now + 60 s`, `now - 60 s < exp` |
+| `colony`, `agent`, `run` | present; `colony` and `agent` match `profile.ValidID` |
 | binding | an `approved` key with origin `hived` and `hived = {hive, colony, agent}` from the claims |
 | `onBehalfOf` (optional) | if present, equals the binding owner's OIDC `sub` |
 
 A token failing a check is an unknown credential, except a matching but
 `pending` or `revoked` binding, which is treated like a key in that
 state. The access event records the binding's key id, `session_id =
-run` and `client = "hived:<agent>@<agentVersion>"`. One `(hive, colony,
-agent)` can be bound by one user only (409 `conflict`).
+run` and `client = "hived:<agent>@<agentVersion>"` (`hived:<agent>`
+without a version), in place of what the client reported.
+
+A user binds a hiveD agent with `POST /v1/agents/hived` (or the Agents
+page): an approved key with origin `hived`, and the default grant if the
+agent has none. The hive must have a trusted issuer (else 400
+`invalid`). A binding holds no secret: its `key_hash` is random, so no
+presented key matches it, and a token finds its binding by
+`(hive, colony, agent)`. At most one binding of a hiveD agent is not
+revoked, across all users (409 `conflict`); once it is revoked, the
+agent can be bound again, by anyone. A token whose agent has only
+revoked bindings is checked against the newest.
 
 ## Grant
 
