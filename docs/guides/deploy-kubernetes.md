@@ -11,13 +11,20 @@ and an OIDC provider; the chart deploys StewarD only.
 
 ## The image
 
-There is no published image yet. Build it from the repository with
-podman:
+The chart runs `ghcr.io/vibed-project/stewardd` at its own
+`appVersion` (0.1.0 for this chart) unless you set `image.repository`
+and `image.tag`. Each release publishes it for linux/amd64 and
+linux/arm64, signed with cosign
+([check the signature](../install.md#container-image)). Install the
+chart from the same release's tag:
 
 ```sh
-make image   # tags localhost/stewardd:<version>, the git version
-podman push localhost/stewardd:<version> registry.example.org/stewardd:<version>
+git clone --branch v0.1.0 --depth 1 https://github.com/vibed-project/StewarD.git
 ```
+
+To run your own build instead, `make image` builds
+`localhost/stewardd:<version>`; push it to your registry and set
+`image.repository` and `image.tag`.
 
 The image
 ([`Containerfile`](https://github.com/vibed-project/StewarD/blob/main/Containerfile))
@@ -47,9 +54,6 @@ writable path. The web UI is built in.
 A minimal `values.yaml`:
 
 ```yaml
-image:
-  repository: registry.example.org/stewardd
-  tag: "<version>"
 publicURL: https://steward.example.org
 database:
   existingSecret: steward-db        # key "url"
@@ -307,7 +311,9 @@ A changed configuration rolls the pods.
 
 ## Upgrades
 
-Install the new image tag with `helm upgrade`. Migrations run when the
+Check out the new release's tag and run `helm upgrade` with the chart
+from it; the chart's `appVersion` selects the matching image. If you
+pin `image.tag`, change it too. Migrations run when the
 new pods start; they are forward only, so take a database backup first
 (see [Data, backups and upgrades](../operations/data.md)).
 

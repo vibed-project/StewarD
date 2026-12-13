@@ -1,6 +1,28 @@
 # Changelog
 
-## Unreleased — M6 (in progress: CI and a first release)
+Versions follow ADR-0018: while the major version is 0, the export
+format, the ledger hash rule, the MCP tools and earlier databases stay
+compatible; the REST API, `steward.yaml`, Helm values, CLI text and the
+web UI may change in a minor version.
+
+## Unreleased
+
+## 0.1.0 — 2026-12-13
+
+The first release. StewarD keeps one profile per user (how agents
+should work for you, what you expect, what they must never do), gives
+it only to agents you approved, and records every read in a hash-chained
+ledger you can verify. It runs on your machine (local mode, SQLite) or
+as a shared service for an organization (Postgres, OIDC sign-in, Helm
+chart), and your data goes with you: export, import, forget, erase.
+
+Install: `stewardd` for Linux and macOS (amd64, arm64) below, or the
+image `ghcr.io/vibed-project/stewardd:0.1.0`. See docs/install.md.
+
+Not yet: several users per hiveD agent (waits for hiveD's `onBehalfOf`
+claim), automatic approval rules, the HCP mapping, encryption at rest.
+
+### M6: CI and a first release
 
 Releases and what they keep: ADR-0018, docs/operations/data.md.
 
@@ -28,8 +50,11 @@ Releases and what they keep: ADR-0018, docs/operations/data.md.
   SBOM, and the image for linux/amd64 and linux/arm64, signed with
   cosign keyless; `make dist` and `make image-release` build the same
   locally. The Containerfile cross-compiles instead of emulating.
+- **Install from a release.** docs/install.md downloads and checks the
+  archive; the Helm chart defaults to `ghcr.io/vibed-project/stewardd`
+  at its `appVersion`; the Kubernetes and upgrade guides follow.
 
-## Unreleased — M5 (your data)
+### M5: your data
 
 Take your data with you, or remove it for good. ADR-0017, spec/export.md,
 docs/guides/export-your-data.md, docs/guides/move-to-shared.md.
@@ -100,7 +125,7 @@ one, reads for the one user who bound it. The HCP mapping stays a stub.
   SQLite it rebuilds the ledger table with its rows, hashes and
   append-only triggers.
 
-## Unreleased — M4 (shared service)
+### M4: shared service
 
 One StewarD serves an organization: people sign in through OIDC, each
 keeps their own profile, agents and ledger, and admins maintain org and
@@ -137,14 +162,14 @@ spec/shared-mode.md, docs/guides/shared-mode.md, docs/guides/deploy-kubernetes.m
   Helm chart `deploy/helm/steward`, with a NetworkPolicy and a
   hardened pod; `make kind-smoke` runs it in kind with Postgres and Dex.
 
-### Fixed
+#### Fixed
 
 - **`propose_update` without `sensitivity`.** A suggestion that left out
   `sensitivity` was refused as "unknown sensitivity", although the tool's
   schema marks it optional. It now defaults to `normal` for a new entry
   and to the entry's current sensitivity for an update.
 
-## Unreleased — M3 (proposals and typed contracts)
+### M3: proposals and typed contracts
 
 An agent proposal appears as a diff, and approval creates a versioned
 entry with provenance. ADR-0009/0010/0011/0012, spec/templates.md,
@@ -177,7 +202,7 @@ spec/proposals.md.
   (three columns when the entry changed since), check records and a
   reads/checks filter in the ledger.
 
-## Unreleased — M2 (consent and identity)
+### M2: consent and identity
 
 A new agent gets nothing until you approve it, and revoking stops its
 next read. ADR-0006/0007/0008, spec/access.md, docs/operations/security.md.
@@ -207,7 +232,7 @@ next read. ADR-0006/0007/0008, spec/access.md, docs/operations/security.md.
 - Writes within one process are queued, so a revocation is never starved
   by concurrent reads.
 
-## Unreleased — M1 (local MVP)
+### M1: local MVP
 
 - Profile entries in five categories (style, preference, expectation,
   boundary, context) with user, workspace and agent scopes; org and team

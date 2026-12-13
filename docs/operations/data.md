@@ -69,12 +69,13 @@ it.
 
 ## Upgrade
 
-There are no releases yet; you upgrade by building a newer commit.
+Upgrade to a newer [release](https://github.com/vibed-project/StewarD/releases),
+or build a newer commit.
 
 **Local mode:**
 
 1. Back up the database.
-2. Build and install the new `stewardd` ([Install](../install.md)).
+2. Download or build the new `stewardd` ([Install](../install.md)).
 3. Restart `stewardd serve` and your MCP clients.
 
 Database migrations run automatically when `stewardd` opens the

@@ -2,7 +2,7 @@
 # (ADR-0013). Postgres and the OIDC issuer are external.
 
 image:
-  repository: localhost/stewardd
+  repository: ghcr.io/vibed-project/stewardd
   # Defaults to the chart's appVersion.
   tag: ""
   pullPolicy: IfNotPresent

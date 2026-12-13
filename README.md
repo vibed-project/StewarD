@@ -11,7 +11,7 @@ this context asks StewarD for it, and StewarD records each read in an
 append-only, hash-chained ledger, so you can always see which agent read
 what, when, and for what purpose.
 
-> **Status: pre-alpha.** M1 (local MVP), M2 (consent and identity) and
+> **Status: pre-alpha, first release 0.1.0.** M1 (local MVP), M2 (consent and identity) and
 > M3 (proposals and typed contracts) are complete for one user on one
 > machine: per-client keys you approve, grants per agent, typed
 > expectations and boundaries, and agents that suggest changes you
@@ -44,9 +44,13 @@ model.
 
 ## Quickstart
 
+Download `stewardd` for your platform from the
+[latest release](https://github.com/vibed-project/StewarD/releases)
+([Install](docs/install.md) shows how to check it), or build it with
+`make build` (needs podman; no host Go). Then:
+
 ```sh
-make build                      # builds bin/stewardd (needs podman; no host Go)
-cp bin/stewardd ~/.local/bin/   # or anywhere on your PATH
+cp stewardd ~/.local/bin/       # or anywhere on your PATH
 stewardd serve                  # UI, REST API and MCP on http://127.0.0.1:7474
 stewardd ui                     # in another terminal: prints the link that logs you in
 ```
@@ -190,7 +194,7 @@ UI and REST API (`admin.token`) sits next to it; client keys are in
   reports honestly, is up to the agent.
 - **Shared mode** serves one organization per deployment and one team
   per user, and its operator can read every profile (no encryption at
-  rest). There is no published image yet: `make image` builds it.
+  rest). The image is `ghcr.io/vibed-project/stewardd`.
 - **One user per hiveD agent.** A bound hiveD agent reads the profile
   of the user who bound it on every Run. Several users per agent need
   hiveD's `onBehalfOf` claim and come in M6.
