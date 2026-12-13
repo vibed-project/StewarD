@@ -3,13 +3,34 @@ import { api, errorMessage } from "./api";
 import { formatTime } from "./format";
 import { draftFrom, emptyDraft, EntryForm, formLabel, toInput, TypedSummary } from "./EntryForm";
 import type { Draft } from "./EntryForm";
-import { CATEGORIES, CATEGORY_HINT, CATEGORY_LABEL, isEditableScope, SOURCE_PREFIX } from "./types";
-import type { Entry } from "./types";
+import { readableSpaces, useSession } from "./session";
+import { CATEGORIES, CATEGORY_HINT, CATEGORY_LABEL, isEditableScope, OWN, SOURCE_PREFIX } from "./types";
+import type { Entry, Space } from "./types";
 
 const SCOPE_RANK: Record<string, number> = { org: 1, team: 2, user: 3, workspace: 4, agent: 5 };
 const scopeRank = (s: string) => SCOPE_RANK[s.split(":")[0] ?? ""] ?? 9;
 
-export function ProfileView({ onShowReads }: { onShowReads: (entryId: string) => void }) {
+/**
+ * The entries of one space. The own profile (space OWN) also shows, read-only,
+ * the org and team entries the user's agents receive in shared mode.
+ */
+export function ProfileView({
+  space = OWN,
+  canWrite = true,
+  intro,
+  onShowReads,
+}: {
+  space?: Space;
+  canWrite?: boolean;
+  intro?: string;
+  onShowReads?: (entryId: string) => void;
+}) {
+  const me = useSession();
+  const own = space.kind === "own";
+  const spaceKey = JSON.stringify(space);
+  const inherited = useMemo(() => (own ? readableSpaces(me).filter((s) => s.kind !== "own") : []), [own, me]);
+  // What this view writes: the user's scopes in their profile, else the space's one scope.
+  const writable = (scope: string) => canWrite && (own ? isEditableScope(scope) : scope === space.kind);
   const [entries, setEntries] = useState<Entry[] | null>(null);
   const [error, setError] = useState("");
   const [scopeFilter, setScopeFilter] = useState("all");
@@ -17,12 +38,14 @@ export function ProfileView({ onShowReads }: { onShowReads: (entryId: string) =>
 
   const load = useCallback(async () => {
     try {
-      setEntries(await api.listEntries());
+      const lists = await Promise.all([api.listEntries(space), ...inherited.map((s) => api.listEntries(s))]);
+      setEntries(lists.flat());
       setError("");
     } catch (e) {
       setError(errorMessage(e));
     }
-  }, []);
+    // spaceKey stands for space, which callers build anew on each render.
+  }, [spaceKey, inherited]);
 
   useEffect(() => {
     void load();
@@ -41,9 +64,9 @@ export function ProfileView({ onShowReads }: { onShowReads: (entryId: string) =>
       const input = toInput(editing.draft);
       if (editing.id) {
         const cur = entries?.find((e) => e.id === editing.id);
-        await api.updateEntry(editing.id, { ...input, version: cur?.version });
+        await api.updateEntry(editing.id, { ...input, version: cur?.version }, space);
       } else {
-        await api.createEntry(input);
+        await api.createEntry(input, space);
       }
       setEditing(null);
       await load();
@@ -54,7 +77,7 @@ export function ProfileView({ onShowReads }: { onShowReads: (entryId: string) =>
 
   const remove = async (e: Entry) => {
     try {
-      await api.deleteEntry(e.id, e.version);
+      await api.deleteEntry(e.id, e.version, space);
       await load();
     } catch (err) {
       setError(errorMessage(err));
@@ -65,23 +88,26 @@ export function ProfileView({ onShowReads }: { onShowReads: (entryId: string) =>
 
   return (
     <div className="profile">
-      <div className="toolbar">
-        <label>
-          Scope{" "}
-          <select value={scopeFilter} onChange={(e) => setScopeFilter(e.target.value)}>
-            <option value="all">All scopes</option>
-            {scopes.map((s) => (
-              <option key={s} value={s}>
-                {s}
-              </option>
-            ))}
-          </select>
-        </label>
-        <span className="muted small">
-          Order, weakest to strongest: org → team → user → workspace → agent. For the same key, the stronger scope wins,
-          except boundaries, which always add up.
-        </span>
-      </div>
+      {intro && <p className="muted">{intro}</p>}
+      {own && (
+        <div className="toolbar">
+          <label>
+            Scope{" "}
+            <select value={scopeFilter} onChange={(e) => setScopeFilter(e.target.value)}>
+              <option value="all">All scopes</option>
+              {scopes.map((s) => (
+                <option key={s} value={s}>
+                  {s}
+                </option>
+              ))}
+            </select>
+          </label>
+          <span className="muted small">
+            Order, weakest to strongest: org → team → user → workspace → agent. For the same key, the stronger scope wins,
+            except boundaries, which always add up.
+          </span>
+        </div>
+      )}
 
       {error && (
         <div className="banner error" role="alert">
@@ -101,9 +127,14 @@ export function ProfileView({ onShowReads }: { onShowReads: (entryId: string) =>
           <section key={cat} className={`category cat-${cat}`}>
             <div className="category-head">
               <h2>{CATEGORY_LABEL[cat]}</h2>
-              <button className="secondary" onClick={() => setEditing({ id: null, draft: emptyDraft(cat) })}>
-                Add
-              </button>
+              {canWrite && (
+                <button
+                  className="secondary"
+                  onClick={() => setEditing({ id: null, draft: emptyDraft(cat, space.kind === "own" ? "user" : space.kind) })}
+                >
+                  Add
+                </button>
+              )}
             </div>
             <p className="muted small">{CATEGORY_HINT[cat]}</p>
             {creatingHere && editing && (
@@ -117,7 +148,15 @@ export function ProfileView({ onShowReads }: { onShowReads: (entryId: string) =>
                     <EntryForm draft={editing.draft} onChange={(d) => setEditing({ ...editing, draft: d })} onSave={save} onCancel={() => setEditing(null)} />
                   </li>
                 ) : (
-                  <EntryRow key={e.id} entry={e} onEdit={() => setEditing({ id: e.id, draft: draftFrom(e) })} onDelete={() => remove(e)} onShowReads={() => onShowReads(e.id)} />
+                  <EntryRow
+                    key={e.id}
+                    entry={e}
+                    editable={writable(e.scope)}
+                    shared={me.mode === "shared"}
+                    onEdit={() => setEditing({ id: e.id, draft: draftFrom(e) })}
+                    onDelete={() => remove(e)}
+                    onShowReads={onShowReads && (() => onShowReads(e.id))}
+                  />
                 ),
               )}
             </ul>
@@ -128,10 +167,17 @@ export function ProfileView({ onShowReads }: { onShowReads: (entryId: string) =>
   );
 }
 
-function EntryRow(props: { entry: Entry; onEdit: () => void; onDelete: () => void; onShowReads: () => void }) {
-  const { entry: e } = props;
+function EntryRow(props: {
+  entry: Entry;
+  editable: boolean;
+  shared: boolean;
+  onEdit: () => void;
+  onDelete: () => void;
+  onShowReads?: () => void;
+}) {
+  const { entry: e, editable } = props;
   const [confirming, setConfirming] = useState(false);
-  const editable = isEditableScope(e.scope);
+  const setBy = e.scope === "org" ? "your org's admins" : e.scope === "team" ? "your team's admins" : "you";
   return (
     <li className="entry">
       <div className="entry-text">{e.value.text}</div>
@@ -149,12 +195,14 @@ function EntryRow(props: { entry: Entry; onEdit: () => void; onDelete: () => voi
         <span className="muted small" title={`created ${formatTime(e.created_at)}`}>
           v{e.version} · {formatTime(e.updated_at)}
         </span>
-        {e.sensitivity === "restricted" && <span className="muted small">never delivered in local mode</span>}
+        {e.sensitivity === "restricted" && <span className="muted small">delivered only where a grant allows restricted entries</span>}
       </div>
       <div className="entry-actions">
-        <button className="link" onClick={props.onShowReads}>
-          Who read this
-        </button>
+        {props.onShowReads && (
+          <button className="link" onClick={props.onShowReads}>
+            Who read this
+          </button>
+        )}
         {editable ? (
           confirming ? (
             <>
@@ -177,7 +225,7 @@ function EntryRow(props: { entry: Entry; onEdit: () => void; onDelete: () => voi
             </>
           )
         ) : (
-          <span className="muted small">Set by your {e.scope}; read-only here</span>
+          <span className="muted small">{props.shared ? `Set by ${setBy}; read-only here` : `Set by your ${e.scope}; read-only here`}</span>
         )}
       </div>
     </li>

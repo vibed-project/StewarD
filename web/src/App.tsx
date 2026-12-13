@@ -1,21 +1,28 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, UNAUTHORIZED_EVENT } from "./api";
+import { api, serverMode, UNAUTHORIZED_EVENT } from "./api";
 import { AgentsView } from "./AgentsView";
 import { LedgerView } from "./LedgerView";
-import { Login, takeLoginToken } from "./Login";
+import { Login, SharedLogin, takeLoginToken } from "./Login";
 import { ProfileView } from "./ProfileView";
 import { ProposalsView } from "./ProposalsView";
+import { SessionContext } from "./session";
+import { isOrgAdmin, isTeamAdmin } from "./types";
+import type { Me } from "./types";
+import { UsersView } from "./UsersView";
 
-type Tab = "profile" | "proposals" | "agents" | "ledger";
+type Tab = "profile" | "proposals" | "agents" | "ledger" | "org" | "team" | "users";
 type Auth = "checking" | "in" | "out" | "failed";
 
 export function App() {
   const [auth, setAuth] = useState<Auth>("checking");
+  const [me, setMe] = useState<Me>({ mode: "local" });
   const [tab, setTab] = useState<Tab>("profile");
   // Selecting "who read this" on an entry jumps to the ledger filtered by it.
   const [entryFilter, setEntryFilter] = useState<string>("");
   const [waiting, setWaiting] = useState(0);
   const [suggestions, setSuggestions] = useState(0);
+  // Org admins may read any team; others see their own.
+  const [team, setTeam] = useState("");
 
   const refreshWaiting = useCallback(async () => {
     try {
@@ -25,6 +32,13 @@ export function App() {
     } catch {
       // A 401 switches to the login screen through the event below.
     }
+  }, []);
+
+  const signedIn = useCallback(async () => {
+    const m = await api.me();
+    setMe(m);
+    setTeam(m.user?.team_id ?? m.teams?.[0] ?? "");
+    setAuth("in");
   }, []);
 
   useEffect(() => {
@@ -41,39 +55,51 @@ export function App() {
         }
       }
       try {
-        await api.agents();
-        setAuth("in");
+        await signedIn();
       } catch {
+        setMe({ mode: serverMode ?? "local" });
         setAuth((a) => (a === "checking" ? "out" : a));
       }
     })();
     return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
-  }, []);
+  }, [signedIn]);
 
   useEffect(() => {
     if (auth === "in") void refreshWaiting();
   }, [auth, tab, refreshWaiting]);
 
+  const shared = me.mode === "shared";
+  const user = me.user;
+  const teamChoices = isOrgAdmin(user) ? (me.teams ?? []) : user?.team_id ? [user.team_id] : [];
+  const tabs: { id: Tab; label: string; badge?: number }[] = [
+    { id: "profile", label: shared ? "My profile" : "Profile" },
+    { id: "proposals", label: "Suggestions", badge: suggestions },
+    { id: "agents", label: "Agents", badge: waiting },
+    { id: "ledger", label: "Who read what" },
+    ...(shared ? [{ id: "org" as Tab, label: "Organization" }] : []),
+    ...(shared && teamChoices.length > 0 ? [{ id: "team" as Tab, label: "Team" }] : []),
+    ...(shared && isOrgAdmin(user) ? [{ id: "users" as Tab, label: "Users" }] : []),
+  ];
+
   const header = (
     <header className="topbar">
       <div className="brand">
         <span className="logo" aria-hidden="true">◆</span> StewarD
-        <span className="mode">local</span>
+        <span className="mode">{shared ? "shared" : "local"}</span>
+        {auth === "in" && user && <span className="who">{user.name}</span>}
       </div>
       {auth === "in" && (
         <nav className="tabs" role="tablist">
-          <button role="tab" aria-selected={tab === "profile"} className={tab === "profile" ? "active" : ""} onClick={() => setTab("profile")}>
-            Profile
-          </button>
-          <button role="tab" aria-selected={tab === "proposals"} className={tab === "proposals" ? "active" : ""} onClick={() => setTab("proposals")}>
-            Suggestions {suggestions > 0 && <span className="badge" aria-label={`${suggestions} waiting`}>{suggestions}</span>}
-          </button>
-          <button role="tab" aria-selected={tab === "agents"} className={tab === "agents" ? "active" : ""} onClick={() => setTab("agents")}>
-            Agents {waiting > 0 && <span className="badge" aria-label={`${waiting} waiting`}>{waiting}</span>}
-          </button>
-          <button role="tab" aria-selected={tab === "ledger"} className={tab === "ledger" ? "active" : ""} onClick={() => setTab("ledger")}>
-            Who read what
-          </button>
+          {tabs.map((t) => (
+            <button key={t.id} role="tab" aria-selected={tab === t.id} className={tab === t.id ? "active" : ""} onClick={() => setTab(t.id)}>
+              {t.label}{" "}
+              {!!t.badge && (
+                <span className="badge" aria-label={`${t.badge} waiting`}>
+                  {t.badge}
+                </span>
+              )}
+            </button>
+          ))}
           <button
             className="link"
             onClick={async () => {
@@ -84,7 +110,7 @@ export function App() {
               }
             }}
           >
-            Log out
+            {shared ? "Sign out" : "Log out"}
           </button>
         </nav>
       )}
@@ -98,45 +124,91 @@ export function App() {
     return (
       <div className="app">
         {header}
-        <main>
-          <Login failed={auth === "failed"} onLoggedIn={() => setAuth("in")} />
-        </main>
+        <main>{shared ? <SharedLogin /> : <Login failed={auth === "failed"} onLoggedIn={() => void signedIn()} />}</main>
       </div>
     );
   }
   return (
-    <div className="app">
-      {header}
-      <main>
-        {waiting > 0 && tab !== "agents" && (
-          <div className="banner warn" role="status">
-            {waiting === 1 ? "One decision is" : `${waiting} decisions are`} waiting for you.
-            <button className="link" onClick={() => setTab("agents")}>
-              Review
-            </button>
-          </div>
-        )}
-        {suggestions > 0 && tab !== "proposals" && (
-          <div className="banner warn" role="status">
-            {suggestions === 1 ? "An agent suggests" : `Agents suggest ${suggestions}`} {suggestions === 1 ? "a change" : "changes"} to your
-            profile.
-            <button className="link" onClick={() => setTab("proposals")}>
-              Review
-            </button>
-          </div>
-        )}
-        {tab === "profile" && (
-          <ProfileView
-            onShowReads={(id) => {
-              setEntryFilter(id);
-              setTab("ledger");
-            }}
-          />
-        )}
-        {tab === "proposals" && <ProposalsView onChanged={() => void refreshWaiting()} />}
-        {tab === "agents" && <AgentsView onChanged={() => void refreshWaiting()} />}
-        {tab === "ledger" && <LedgerView entryFilter={entryFilter} onClearEntryFilter={() => setEntryFilter("")} />}
-      </main>
-    </div>
+    <SessionContext.Provider value={me}>
+      <div className="app">
+        {header}
+        <main>
+          {waiting > 0 && tab !== "agents" && (
+            <div className="banner warn" role="status">
+              {waiting === 1 ? "One decision is" : `${waiting} decisions are`} waiting for you.
+              <button className="link" onClick={() => setTab("agents")}>
+                Review
+              </button>
+            </div>
+          )}
+          {suggestions > 0 && tab !== "proposals" && (
+            <div className="banner warn" role="status">
+              {suggestions === 1 ? "An agent suggests" : `Agents suggest ${suggestions}`} {suggestions === 1 ? "a change" : "changes"} to your
+              profile.
+              <button className="link" onClick={() => setTab("proposals")}>
+                Review
+              </button>
+            </div>
+          )}
+          {tab === "profile" && (
+            <ProfileView
+              intro={
+                shared
+                  ? "Your own entries, plus what your org and team set for everyone (read-only here). Your entries override theirs for the same key, except boundaries, which always add up."
+                  : undefined
+              }
+              onShowReads={(id) => {
+                setEntryFilter(id);
+                setTab("ledger");
+              }}
+            />
+          )}
+          {tab === "proposals" && <ProposalsView onChanged={() => void refreshWaiting()} />}
+          {tab === "agents" && <AgentsView onChanged={() => void refreshWaiting()} />}
+          {tab === "ledger" && <LedgerView entryFilter={entryFilter} onClearEntryFilter={() => setEntryFilter("")} />}
+          {tab === "org" && (
+            <ProfileView
+              key="org"
+              space={{ kind: "org" }}
+              canWrite={isOrgAdmin(user)}
+              intro={
+                isOrgAdmin(user)
+                  ? "Org entries reach every user's agents, subject to each user's grants. They cannot be restricted."
+                  : "What your org sets for everyone's agents. Org admins edit these."
+              }
+            />
+          )}
+          {tab === "team" && team && (
+            <>
+              {teamChoices.length > 1 && (
+                <div className="toolbar">
+                  <label>
+                    Team{" "}
+                    <select value={team} onChange={(e) => setTeam(e.target.value)}>
+                      {teamChoices.map((t) => (
+                        <option key={t} value={t}>
+                          {t}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+              )}
+              <ProfileView
+                key={"team:" + team}
+                space={{ kind: "team", team }}
+                canWrite={isTeamAdmin(user, team)}
+                intro={
+                  isTeamAdmin(user, team)
+                    ? `Entries for everyone in team ${team}. They cannot be restricted.`
+                    : `What team ${team} sets for its members' agents. Team admins edit these.`
+                }
+              />
+            </>
+          )}
+          {tab === "users" && <UsersView />}
+        </main>
+      </div>
+    </SessionContext.Provider>
   );
 }

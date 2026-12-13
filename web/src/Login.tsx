@@ -60,3 +60,21 @@ export function Login({ onLoggedIn, failed }: { onLoggedIn: () => void; failed: 
     </section>
   );
 }
+
+/** Shared mode: sign in through the organization's identity provider. */
+export function SharedLogin() {
+  return (
+    <section className="login">
+      <h2>Sign in to StewarD</h2>
+      <p>
+        StewarD keeps your profile for AI agents: what they may know about you, and a record of every read. Sign in with
+        your organization account.
+      </p>
+      <p>
+        <a className="button" href="/v1/auth/login">
+          Sign in
+        </a>
+      </p>
+    </section>
+  );
+}

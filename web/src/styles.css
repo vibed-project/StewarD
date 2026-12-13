@@ -46,12 +46,12 @@
 body { margin: 0; background: var(--bg); color: var(--text); }
 .app { max-width: 960px; margin: 0 auto; padding: 0 20px 64px; }
 
-.topbar { display: flex; align-items: center; justify-content: space-between; padding: 18px 0; border-bottom: 1px solid var(--line); margin-bottom: 20px; }
+.topbar { display: flex; flex-wrap: wrap; row-gap: 10px; align-items: center; justify-content: space-between; padding: 18px 0; border-bottom: 1px solid var(--line); margin-bottom: 20px; }
 .brand { font-weight: 650; font-size: 1.15rem; display: flex; align-items: center; gap: 8px; }
 .logo { color: var(--accent); }
 .mode { font-size: 0.75rem; font-weight: 500; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; }
-.tabs { display: flex; gap: 4px; }
-.tabs button { background: none; border: none; color: var(--muted); padding: 6px 12px; border-radius: 6px; font: inherit; cursor: pointer; }
+.tabs { display: flex; flex-wrap: wrap; gap: 4px; }
+.tabs button { white-space: nowrap; background: none; border: none; color: var(--muted); padding: 6px 12px; border-radius: 6px; font: inherit; cursor: pointer; }
 .tabs button.active { background: var(--panel); color: var(--text); box-shadow: 0 0 0 1px var(--line); }
 
 h2 { font-size: 1.05rem; margin: 0; }
@@ -152,3 +152,6 @@ textarea.code, .typed-summary pre { font-family: ui-monospace, SFMono-Regular, M
 .diff tr.changed td.new { background: var(--ok-bg); }
 .diff td.strike { text-decoration: line-through; color: var(--muted); }
 .diff .pre { white-space: pre-wrap; }
+a.button { display: inline-block; text-decoration: none; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: var(--accent-text); padding: 5px 12px; }
+.users tr.disabled td { color: var(--muted); }
+.who { font-size: 0.85rem; font-weight: 500; color: var(--muted); margin-left: 8px; white-space: nowrap; }

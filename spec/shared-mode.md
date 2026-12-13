@@ -126,7 +126,22 @@ kind (400 `invalid`). `org` and `team` entries must not be `restricted`.
 - An org admin cannot disable themself (409 `conflict`). Disabling a
   user ends their sessions at once.
 
-## Resolve
+## Web UI
+
+The UI reads `GET /v1/me` and the `X-Steward-Mode` header to choose
+between the admin-token login (local) and "Sign in" through
+`/v1/auth/login` (shared). In shared mode it shows:
+
+- My profile: the user's own entries, with the org's and their team's
+  entries read-only beside them, and who sets those.
+- Suggestions, Agents, Who read what: as in local mode, for the user's
+  own agents and ledger. Keys are issued here; there are no pending keys.
+- Organization: org entries, editable by org admins.
+- Team: the user's team, editable by its admins; org admins choose any
+  team to read.
+- Users (org admins): the user list, disable and enable.
+
+
 
 For an agent of user `u`, the candidate entries are the non-deleted
 entries of `u`, of `org` and of `team:<u.team_id>` (if any). The grant

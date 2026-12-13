@@ -4,7 +4,9 @@ import type { Category, Entry, EntryDraft, EntryInput, Sensitivity, TemplateName
 // The entry form and the typed editor (spec/templates.md). Used by the
 // profile and by the proposals inbox, where the user edits an agent's draft.
 
-type ScopeKind = "user" | "workspace" | "agent";
+type ScopeKind = "user" | "workspace" | "agent" | "org" | "team";
+/** Org and team entries have one scope each and are never restricted (spec/shared-mode.md). */
+const isSharedKind = (k: ScopeKind) => k === "org" || k === "team";
 export type Form = "free" | TemplateName | "custom";
 
 interface Item {
@@ -38,8 +40,8 @@ const blankTyped = {
   dataText: "{}",
 };
 
-export const emptyDraft = (category: Category): Draft => ({
-  scopeKind: "user",
+export const emptyDraft = (category: Category, scopeKind: ScopeKind = "user"): Draft => ({
+  scopeKind,
   scopeId: "",
   category,
   key: "",
@@ -56,7 +58,7 @@ export function draftFrom(e: Source): Draft {
   const [kind, ...rest] = e.scope.split(":");
   const d: Draft = {
     ...emptyDraft(e.category),
-    scopeKind: (kind === "workspace" || kind === "agent" ? kind : "user") as ScopeKind,
+    scopeKind: (kind === "workspace" || kind === "agent" || kind === "org" || kind === "team" ? kind : "user") as ScopeKind,
     scopeId: rest.join(":"),
     key: e.key ?? "",
     text: e.value.text,
@@ -111,9 +113,13 @@ function parseJSON(text: string, what: string): unknown {
 
 /** Builds the API input. Throws an Error with a readable message if the draft is incomplete. */
 export function toInput(d: Draft): EntryInput {
-  const scope = d.scopeKind === "user" ? "user" : `${d.scopeKind}:${d.scopeId.trim()}`;
+  const bare = d.scopeKind === "user" || isSharedKind(d.scopeKind);
+  const scope = bare ? d.scopeKind : `${d.scopeKind}:${d.scopeId.trim()}`;
   if (!d.text.trim()) throw new Error("Write the statement as text first");
-  if (d.scopeKind !== "user" && !/^[A-Za-z0-9_.:-]{1,128}$/.test(d.scopeId.trim())) {
+  if (isSharedKind(d.scopeKind) && d.sensitivity === "restricted") {
+    throw new Error(`${d.scopeKind === "org" ? "Org" : "Team"} entries cannot be restricted`);
+  }
+  if (!bare && !/^[A-Za-z0-9_.:-]{1,128}$/.test(d.scopeId.trim())) {
     throw new Error(`Enter a ${d.scopeKind} id`);
   }
   const input: EntryInput = { scope, category: d.category, value: { text: d.text }, sensitivity: d.sensitivity, schema: null };
@@ -172,7 +178,8 @@ export function EntryForm(props: {
 }) {
   const { draft: d, onChange } = props;
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => onChange({ ...d, [k]: v });
-  const needsId = d.scopeKind !== "user";
+  const shared = isSharedKind(d.scopeKind);
+  const needsId = d.scopeKind !== "user" && !shared;
   const problem = draftProblem(d);
   const forms = formsFor(d.category);
   return (
@@ -193,14 +200,20 @@ export function EntryForm(props: {
         aria-label="Entry text"
       />
       <div className="form-row">
-        <label>
-          Applies to{" "}
-          <select value={d.scopeKind} onChange={(e) => set("scopeKind", e.target.value as ScopeKind)}>
-            <option value="user">All my agents</option>
-            <option value="workspace">One workspace</option>
-            <option value="agent">One agent</option>
-          </select>
-        </label>
+        {shared ? (
+          <span className="small">
+            Applies to <strong>{d.scopeKind === "org" ? "everyone's agents in the org" : "the agents of every team member"}</strong>
+          </span>
+        ) : (
+          <label>
+            Applies to{" "}
+            <select value={d.scopeKind} onChange={(e) => set("scopeKind", e.target.value as ScopeKind)}>
+              <option value="user">All my agents</option>
+              <option value="workspace">One workspace</option>
+              <option value="agent">One agent</option>
+            </select>
+          </label>
+        )}
         {needsId && (
           <input
             placeholder={d.scopeKind === "agent" ? "agent id, e.g. claude-code" : "workspace id"}
@@ -224,7 +237,7 @@ export function EntryForm(props: {
           <select value={d.sensitivity} onChange={(e) => set("sensitivity", e.target.value as Sensitivity)}>
             <option value="normal">normal</option>
             <option value="public">public</option>
-            <option value="restricted">restricted</option>
+            {!shared && <option value="restricted">restricted</option>}
           </select>
         </label>
         {forms.length > 1 && (

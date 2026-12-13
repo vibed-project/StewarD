@@ -22,7 +22,9 @@ info:
     **Transport.** In local mode the API is served on loopback only, and
     requests must address a loopback host (`localhost`, `127.0.0.1`,
     `[::1]`); in shared mode they must address the host of `public_url`.
-    Otherwise the response is 403 `forbidden_host` (DNS-rebinding defence). Cross-origin
+    Otherwise the response is 403 `forbidden_host` (DNS-rebinding defence).
+    Every `/v1` response, 401s included, carries `X-Steward-Mode: local`
+    or `shared`, so a client knows how to sign in before it has a session. Cross-origin
     browser requests with non-safe methods are rejected with 403 (CSRF
     defence). Request bodies must be `application/json`, at most 64 KiB, with
     no unknown fields.
@@ -864,6 +866,7 @@ components:
       properties:
         mode: { enum: [local, shared] }
         user: { $ref: "#/components/schemas/User", description: Shared mode only }
+        teams: { type: array, items: { type: string }, description: "Shared mode only: the team ids of the role mapping, sorted" }
     User:
       type: object
       required: [owner_id, name, team_id, roles, disabled, created_at, last_login_at]

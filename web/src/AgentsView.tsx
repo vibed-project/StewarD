@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, errorMessage } from "./api";
+import { useSession } from "./session";
 import { formatFingerprint, formatTime } from "./format";
 import { GrantEditor, GrantSummary } from "./GrantEditor";
 import { CATEGORY_LABEL } from "./types";
@@ -15,6 +16,7 @@ const STATUS_LABEL: Record<Agent["status"], string> = {
 };
 
 export function AgentsView({ onChanged }: { onChanged: () => void }) {
+  const shared = useSession().mode === "shared";
   const [agents, setAgents] = useState<Agent[] | null>(null);
   const [requests, setRequests] = useState<AccessRequest[]>([]);
   const [error, setError] = useState("");
@@ -72,7 +74,11 @@ export function AgentsView({ onChanged }: { onChanged: () => void }) {
           </button>
         </div>
         {pendingKeys.length === 0 && requests.length === 0 && (
-          <p className="muted empty">Nothing is waiting. New clients appear here the first time they connect.</p>
+          <p className="muted empty">
+            {shared
+              ? "Nothing is waiting. Agents ask here when they want more of your profile than their grant allows."
+              : "Nothing is waiting. New clients appear here the first time they connect."}
+          </p>
         )}
         <ul className="entries">
           {pendingKeys.map((k) =>
@@ -254,6 +260,7 @@ export function AgentsView({ onChanged }: { onChanged: () => void }) {
 
 /** Creates an approved key for a client that connects over HTTP. */
 function IssueKey({ onIssued }: { onIssued: () => void }) {
+  const shared = useSession().mode === "shared";
   const [agentId, setAgentId] = useState("");
   const [issued, setIssued] = useState<{ agent: string; key: string } | null>(null);
   const [error, setError] = useState("");
@@ -261,11 +268,19 @@ function IssueKey({ onIssued }: { onIssued: () => void }) {
 
   return (
     <section>
-      <h2>Connect a client over HTTP</h2>
-      <p className="muted small">
-        Clients you start with <code>stewardd mcp</code> create their own key and show up above. A client that connects to{" "}
-        <code>{location.origin}/mcp</code> needs a key from you instead; it is approved with the default grant.
-      </p>
+      <h2>{shared ? "Connect an agent" : "Connect a client over HTTP"}</h2>
+      {shared ? (
+        <p className="muted small">
+          Create a key for each agent you use. Agents connect to <code>{location.origin}/mcp</code> with it, or through{" "}
+          <code>stewardd mcp --remote</code> if they only speak stdio. The key is approved with the default grant; it reads
+          your profile and your org's and team's entries, and every read lands in your ledger.
+        </p>
+      ) : (
+        <p className="muted small">
+          Clients you start with <code>stewardd mcp</code> create their own key and show up above. A client that connects to{" "}
+          <code>{location.origin}/mcp</code> needs a key from you instead; it is approved with the default grant.
+        </p>
+      )}
       {issued ? (
         <div className="issued">
           <p>
@@ -275,6 +290,15 @@ function IssueKey({ onIssued }: { onIssued: () => void }) {
           <p className="small muted">
             Send it as <code>Authorization: Bearer {issued.key.slice(0, 9)}…</code> with every request to /mcp.
           </p>
+          {shared && (
+            <p className="small muted">
+              For a stdio client, save it in a file only you can read and run{" "}
+              <code>
+                stewardd mcp --remote {location.origin} --key-file ~/.config/steward/keys/{issued.agent}.key
+              </code>
+              .
+            </p>
+          )}
           <div className="form-actions">
             <button className="secondary" onClick={() => void navigator.clipboard?.writeText(issued.key)}>
               Copy

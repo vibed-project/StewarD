@@ -101,7 +101,18 @@ func (h *Handler) proposals(r *http.Request) *proposals.Service {
 	return proposals.New(h.store, h.owner(r))
 }
 
-func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) { h.handler.ServeHTTP(w, r) }
+// ModeHeader names the server mode on every /v1 response, 401s included,
+// so the web UI can offer the right sign-in before it has a session.
+const ModeHeader = "X-Steward-Mode"
+
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	mode := "local"
+	if h.shared != nil {
+		mode = "shared"
+	}
+	w.Header().Set(ModeHeader, mode)
+	h.handler.ServeHTTP(w, r)
+}
 
 // ---- entries
 

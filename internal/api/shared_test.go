@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -156,14 +157,14 @@ func (f sharedAPI) signIn(t *testing.T, sub string, groups ...string) string {
 
 func TestSharedLoginMeAndLogout(t *testing.T) {
 	f := setupSharedAPI(t)
-	if m := f.json(t, "GET", "/v1/me", "", "", 401); errCode(m) != "unauthorized" {
-		t.Errorf("no session: %v", m)
+	if resp := f.req(t, "GET", "/v1/me", "", ""); resp.StatusCode != 401 || resp.Header.Get(ModeHeader) != "shared" {
+		t.Errorf("no session: %d, mode %q", resp.StatusCode, resp.Header.Get(ModeHeader))
 	}
 	ada := f.signIn(t, "ada", "steward-admins", "team-platform-leads")
 	me := f.json(t, "GET", "/v1/me", ada, "", 200)
 	u, _ := me["user"].(map[string]any)
 	if me["mode"] != "shared" || u["name"] != "ada" || u["team_id"] != "platform" ||
-		u["owner_id"] != identity.UserOwnerID(f.idp.URL, "ada") || len(u["roles"].([]any)) != 2 {
+		u["owner_id"] != identity.UserOwnerID(f.idp.URL, "ada") || len(u["roles"].([]any)) != 2 || fmt.Sprint(me["teams"]) != "[data platform]" {
 		t.Errorf("me = %v", me)
 	}
 	cy := f.signIn(t, "cy")
@@ -396,6 +397,9 @@ func TestLocalMeAndNoSharedRoutes(t *testing.T) {
 		}
 		if path == "/v1/me" && strings.TrimSpace(w.Body.String()) != `{"mode":"local"}` {
 			t.Errorf("me = %s", w.Body)
+		}
+		if w.Header().Get(ModeHeader) != "local" {
+			t.Errorf("%s: mode header %q", path, w.Header().Get(ModeHeader))
 		}
 	}
 }

@@ -201,7 +201,12 @@ func (h *Handler) me(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"mode": "local"})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"mode": "shared", "user": viewUser(userOf(r))})
+	teams := []string{}
+	for id := range h.shared.Roles.Teams {
+		teams = append(teams, id)
+	}
+	slices.Sort(teams)
+	writeJSON(w, http.StatusOK, map[string]any{"mode": "shared", "user": viewUser(userOf(r)), "teams": teams})
 }
 
 func (h *Handler) orgAdmin(next http.HandlerFunc) http.HandlerFunc {

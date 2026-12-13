@@ -151,6 +151,32 @@ export const CATEGORY_HINT: Record<Category, string> = {
 };
 
 /** Scopes M1 lets the user write (spec/openapi.yaml). */
+/** A signed-in user of a shared StewarD (spec/shared-mode.md). */
+export interface User {
+  owner_id: string;
+  name: string;
+  team_id: string | null;
+  /** org_admin, team_admin:<team> */
+  roles: string[];
+  disabled: boolean;
+  created_at: string;
+  last_login_at: string;
+}
+
+export interface Me {
+  mode: "local" | "shared";
+  user?: User;
+  /** Shared mode: the team ids of the role mapping. */
+  teams?: string[];
+}
+
+/** Whose entries a view works on: the user's own, the org's or a team's. */
+export type Space = { kind: "own" } | { kind: "org" } | { kind: "team"; team: string };
+export const OWN: Space = { kind: "own" };
+
+export const isOrgAdmin = (u?: User) => !!u?.roles.includes("org_admin");
+export const isTeamAdmin = (u: User | undefined, team: string) => !!u?.roles.includes("team_admin:" + team);
+
 export function isEditableScope(scope: string): boolean {
   return scope === "user" || scope.startsWith("workspace:") || scope.startsWith("agent:");
 }

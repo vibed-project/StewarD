@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, errorMessage } from "./api";
 import { formatTime, shortHash } from "./format";
+import { readableSpaces, useSession } from "./session";
 import { CATEGORY_LABEL } from "./types";
 import type { AccessEvent, Agent, Entry, VerifyResult } from "./types";
 
@@ -171,12 +172,13 @@ function DecisionChip({ ev }: { ev: AccessEvent }) {
 
 function EventRow({ ev, open, onToggle }: { ev: AccessEvent; open: boolean; onToggle: () => void }) {
   const [delivered, setDelivered] = useState<(Entry | { id: string; version: number; missing: true })[] | null>(null);
+  const spaces = readableSpaces(useSession());
 
   useEffect(() => {
     if (!open || delivered) return;
     void Promise.all(
       ev.entries.map((r) =>
-        api.entryVersion(r.id, r.version).catch(() => ({ id: r.id, version: r.version, missing: true as const })),
+        api.entryVersion(r.id, r.version, spaces).catch(() => ({ id: r.id, version: r.version, missing: true as const })),
       ),
     ).then(setDelivered);
   }, [open, delivered, ev.entries]);

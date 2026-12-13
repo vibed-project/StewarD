@@ -10,11 +10,31 @@ import type {
   Proposal,
   ProposalDetail,
   ProposalStatus,
+  Space,
+  Me,
+  User,
   VerifyResult,
 } from "./types";
+import { OWN } from "./types";
 
 /** Fired on any 401 so the app can show the login screen. */
 export const UNAUTHORIZED_EVENT = "steward:unauthorized";
+
+/** The server mode from the last response's X-Steward-Mode header. */
+export let serverMode: "local" | "shared" | null = null;
+
+const enc = encodeURIComponent;
+
+function entriesBase(s: Space): string {
+  switch (s.kind) {
+    case "own":
+      return "/v1/entries";
+    case "org":
+      return "/v1/org/entries";
+    case "team":
+      return `/v1/teams/${enc(s.team)}/entries`;
+  }
+}
 
 export class ApiError extends Error {
   constructor(
@@ -32,6 +52,8 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     headers: body === undefined ? {} : { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
+  const mode = res.headers.get("X-Steward-Mode");
+  if (mode === "local" || mode === "shared") serverMode = mode;
   // Branch on the status code and the JSON error code only; statusText is
   // empty over HTTP/2.
   const text = await res.text();
@@ -52,13 +74,28 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 }
 
 export const api = {
-  listEntries: () => request<{ entries: Entry[] }>("GET", "/v1/entries").then((r) => r.entries),
-  createEntry: (in_: EntryInput) => request<Entry>("POST", "/v1/entries", in_),
-  updateEntry: (id: string, in_: EntryInput) => request<Entry>("PUT", `/v1/entries/${encodeURIComponent(id)}`, in_),
-  deleteEntry: (id: string, version: number) =>
-    request<Entry>("DELETE", `/v1/entries/${encodeURIComponent(id)}?version=${version}`),
-  entryVersion: (id: string, version: number) =>
-    request<Entry>("GET", `/v1/entries/${encodeURIComponent(id)}/versions/${version}`),
+  me: () => request<Me>("GET", "/v1/me"),
+  listEntries: (s: Space = OWN) => request<{ entries: Entry[] }>("GET", entriesBase(s)).then((r) => r.entries),
+  createEntry: (in_: EntryInput, s: Space = OWN) => request<Entry>("POST", entriesBase(s), in_),
+  updateEntry: (id: string, in_: EntryInput, s: Space = OWN) => request<Entry>("PUT", `${entriesBase(s)}/${enc(id)}`, in_),
+  deleteEntry: (id: string, version: number, s: Space = OWN) =>
+    request<Entry>("DELETE", `${entriesBase(s)}/${enc(id)}?version=${version}`),
+  /** The entry at a version, looked up in each space in turn (a read may deliver org and team entries). */
+  entryVersion: async (id: string, version: number, spaces: Space[] = [OWN]): Promise<Entry> => {
+    let last: unknown = new Error("not found");
+    for (const s of spaces) {
+      try {
+        return await request<Entry>("GET", `${entriesBase(s)}/${enc(id)}/versions/${version}`);
+      } catch (e) {
+        last = e;
+        if (!(e instanceof ApiError && e.status === 404)) break;
+      }
+    }
+    throw last;
+  },
+  users: () => request<{ users: User[] }>("GET", "/v1/users").then((r) => r.users),
+  setUserDisabled: (ownerId: string, disabled: boolean) =>
+    request<User>("POST", `/v1/users/${enc(ownerId)}/${disabled ? "disable" : "enable"}`),
   ledger: (f: { agent?: string; entry?: string; kind?: "read" | "check" }) => {
     const q = new URLSearchParams();
     if (f.agent) q.set("agent", f.agent);

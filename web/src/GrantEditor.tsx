@@ -6,8 +6,8 @@ const SCOPE_CHOICES: { pattern: string; label: string; note?: string }[] = [
   { pattern: "user", label: "Entries for all my agents" },
   { pattern: "workspace:*", label: "Workspace entries (any workspace)" },
   { pattern: "agent", label: "Entries written for this agent" },
-  { pattern: "org", label: "Organization defaults", note: "used with the shared service" },
-  { pattern: "team", label: "Team defaults", note: "used with the shared service" },
+  { pattern: "org", label: "Organization defaults", note: "set by your org in shared mode" },
+  { pattern: "team", label: "Team defaults", note: "set by your team in shared mode" },
 ];
 
 /** Converts a stored RFC 3339 time to a datetime-local value and back. */
