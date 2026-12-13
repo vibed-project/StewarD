@@ -1,0 +1,36 @@
+# Lint fixture: every optional part of the chart switched on.
+image:
+  tag: "1.0.0"
+publicURL: https://steward.example.org
+database:
+  existingSecret: steward-db
+oidc:
+  issuer: https://idp.example.org
+  clientID: steward
+  existingSecret: steward-oidc
+  allowedGroups: [steward-users]
+roles:
+  orgAdmin: [steward-admins]
+  teams:
+    platform:
+      members: [team-platform]
+      admins: [team-platform-leads]
+trustedIssuers:
+  - hive: acme
+    keys:
+      - kid: k1
+        publicKeyHex: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+extraCA:
+  configMap: corp-ca
+ingress:
+  enabled: true
+  className: nginx
+  tlsSecret: steward-cert
+networkPolicy:
+  ingressFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: ingress-nginx
+  egressTo:
+    - ipBlock:
+        cidr: 10.0.0.0/8

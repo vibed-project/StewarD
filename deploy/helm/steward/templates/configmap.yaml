@@ -1,0 +1,36 @@
+{{- $cfg := dict
+  "mode" "shared"
+  "listen" (printf ":%d" (int .Values.containerPort))
+  "public_url" (include "steward.publicURL" .)
+  "database" (dict "url_env" "STEWARD_DATABASE_URL")
+  "oidc" (dict
+    "issuer" (required "oidc.issuer is required" .Values.oidc.issuer)
+    "client_id" (required "oidc.clientID is required" .Values.oidc.clientID)
+    "client_secret_file" "/etc/steward/oidc/client-secret"
+    "groups_claim" .Values.oidc.groupsClaim
+    "allowed_groups" .Values.oidc.allowedGroups)
+  "roles" (dict "org_admin" .Values.roles.orgAdmin "teams" .Values.roles.teams)
+-}}
+{{- if .Values.tls.existingSecret }}
+{{- $_ := set $cfg "tls" (dict "cert_file" "/etc/steward/tls/tls.crt" "key_file" "/etc/steward/tls/tls.key") }}
+{{- end }}
+{{- with .Values.trustedIssuers }}
+{{- $issuers := list }}
+{{- range . }}
+{{- $keys := list }}
+{{- range .keys }}
+{{- $keys = append $keys (dict "kid" .kid "public_key_hex" .publicKeyHex) }}
+{{- end }}
+{{- $issuers = append $issuers (dict "hive" .hive "keys" $keys) }}
+{{- end }}
+{{- $_ := set $cfg "trusted_issuers" $issuers }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "steward.fullname" . }}
+  labels:
+    {{- include "steward.labels" . | nindent 4 }}
+data:
+  config.yaml: |
+    {{- toYaml $cfg | nindent 4 }}

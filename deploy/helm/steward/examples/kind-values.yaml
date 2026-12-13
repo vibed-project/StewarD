@@ -1,0 +1,27 @@
+# Values for the kind smoke test (scripts/kind-smoke.sh): Postgres and Dex
+# run in the same namespace; Dex uses a CA the script generates, and the
+# pod serves TLS itself so a port-forward keeps the public URL intact.
+image:
+  repository: localhost/stewardd
+  pullPolicy: Never
+publicURL: https://steward.local:8443
+database:
+  existingSecret: steward-db
+oidc:
+  issuer: https://dex.steward.svc:5556/dex
+  clientID: steward
+  existingSecret: steward-oidc
+roles:
+  orgAdmin: [steward-admins]
+  teams:
+    platform:
+      members: [team-platform]
+tls:
+  existingSecret: steward-tls
+extraCA:
+  configMap: smoke-ca
+service:
+  port: 8443
+containerPort: 8443
+networkPolicy:
+  egressPorts: [5432, 5556]

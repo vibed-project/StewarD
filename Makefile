@@ -32,7 +32,7 @@ vet:
 fmt-check:
 	./scripts/go-in-podman.sh sh -c 'test -z "$$(gofmt -l cmd internal)" || { gofmt -l cmd internal; exit 1; }'
 
-check: fmt-check vet test
+check: fmt-check vet test helm-lint
 
 clean:
 	rm -rf bin
@@ -54,3 +54,18 @@ test-pg:
 .PHONY: test-e2e
 test-e2e:
 	$(GO) test -tags e2e -count=1 -v ./test/e2e/
+
+# Container image (podman) and the Helm chart (ADR-0016, deploy/helm/steward).
+IMAGE ?= localhost/stewardd:$(VERSION)
+.PHONY: image helm-lint kind-smoke
+image:
+	podman build -f Containerfile -t $(IMAGE) \
+		--build-arg VERSION=$(VERSION) --build-arg COMMIT=$(COMMIT) --build-arg BUILD_DATE=$(BUILD_DATE) .
+
+helm-lint:
+	./scripts/helm-lint.sh
+
+# Builds the image and runs the chart in a throwaway kind cluster with
+# Postgres and Dex; KEEP=1 keeps the cluster.
+kind-smoke: image
+	IMAGE=$(IMAGE) ./scripts/kind-smoke.sh

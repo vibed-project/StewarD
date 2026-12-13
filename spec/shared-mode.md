@@ -167,3 +167,34 @@ Both modes serve them.
 ## Housekeeping
 
 Expired sessions and login states are deleted every 10 minutes.
+
+## Deployment
+
+The image (`Containerfile`, `make image`) is a static `stewardd` on
+distroless, running as UID 65532 and needing no writable path; its
+default command is `serve --config /etc/steward/config.yaml`.
+
+The Helm chart `deploy/helm/steward` deploys one release per org with
+external Postgres and an external issuer:
+
+- It renders the configuration above into a ConfigMap from values
+  (`publicURL`, `oidc`, `roles`, `trustedIssuers`). The database URL
+  and the OIDC client secret come from existing Secrets
+  (`database.existingSecret`, `oidc.existingSecret`), never from values.
+- `publicURL` must be `https://host[:port]`; rendering fails otherwise.
+  An optional Ingress uses its host.
+- TLS is terminated by the ingress, or by the pod from a
+  `kubernetes.io/tls` Secret (`tls.existingSecret`).
+- `extraCA.configMap` adds CA certificates to trust, for an issuer with
+  a private CA (`SSL_CERT_DIR`).
+- The pod runs non-root with a read-only root filesystem, no
+  capabilities, the RuntimeDefault seccomp profile and no service
+  account token. Probes use `/healthz` (startup, liveness) and
+  `/readyz` (readiness).
+- A NetworkPolicy (on by default) admits the HTTP port only and allows
+  egress to DNS and the TCP ports in `networkPolicy.egressPorts`
+  (default 443 and 5432), optionally limited to `egressTo` peers.
+
+`make helm-lint` (part of `make check`) lints and renders the chart.
+`make kind-smoke` installs it in a kind cluster with Postgres and Dex
+and signs in, writes an entry, issues a key and resolves over `/mcp`.

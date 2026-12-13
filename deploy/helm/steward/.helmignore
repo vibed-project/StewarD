@@ -1,0 +1,4 @@
+examples/
+*.swp
+.DS_Store
+ci/

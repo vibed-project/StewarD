@@ -1,0 +1,94 @@
+# StewarD shared service (spec/shared-mode.md). One release serves one org
+# (ADR-0013). Postgres and the OIDC issuer are external.
+
+image:
+  repository: localhost/stewardd
+  # Defaults to the chart's appVersion.
+  tag: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+replicaCount: 1
+
+# The URL users and agents use, https://host[:port] with no path. Requests
+# for any other host are refused (403 forbidden_host). Required.
+publicURL: ""
+
+database:
+  # A Secret holding the Postgres URL (postgres://…?sslmode=…). Required.
+  existingSecret: ""
+  key: url
+
+oidc:
+  # Required: an https issuer and a confidential client whose redirect URI
+  # is <publicURL>/v1/auth/callback.
+  issuer: ""
+  clientID: ""
+  # A Secret holding the client secret. Required.
+  existingSecret: ""
+  key: client-secret
+  groupsClaim: groups
+  # Only members of these groups may sign in; empty allows any user.
+  allowedGroups: []
+
+roles:
+  # Groups whose members are org admins.
+  orgAdmin: []
+  # team id → {members: [groups], admins: [groups]}
+  teams: {}
+
+# hiveD Keepers whose run tokens are accepted (ADR-0015):
+# - hive: acme
+#   keys:
+#     - kid: k1
+#       publicKeyHex: "<64 hex characters>"
+trustedIssuers: []
+
+# Serve TLS in the pod from a kubernetes.io/tls Secret. Leave empty when an
+# ingress terminates TLS.
+tls:
+  existingSecret: ""
+
+# Extra CA certificates (PEM) to trust, e.g. for an issuer with a private
+# CA: a ConfigMap whose keys are certificate files.
+extraCA:
+  configMap: ""
+
+containerPort: 7480
+
+service:
+  type: ClusterIP
+  port: 80
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  # The host is taken from publicURL. A Secret for the ingress certificate:
+  tlsSecret: ""
+
+networkPolicy:
+  enabled: true
+  # Peers allowed to reach the HTTP port; empty allows any.
+  ingressFrom: []
+  # Outbound TCP ports, besides DNS: Postgres and the issuer.
+  egressPorts: [443, 5432]
+  # Peers for egress; empty allows any address on egressPorts.
+  egressTo: []
+
+serviceAccount:
+  create: true
+  name: ""
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    memory: 256Mi
+
+podAnnotations: {}
+podLabels: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

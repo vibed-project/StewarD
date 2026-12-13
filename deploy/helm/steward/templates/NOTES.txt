@@ -1,0 +1,8 @@
+StewarD serves {{ include "steward.publicURL" . }} (shared mode, one org).
+
+- Sign in: {{ include "steward.publicURL" . }}/ through {{ .Values.oidc.issuer }}
+- Agents: {{ include "steward.publicURL" . }}/mcp with a key from the Agents page,
+  or `stewardd mcp --remote {{ include "steward.publicURL" . }} --key-file PATH`.
+- Health: /healthz (process), /readyz (database).
+
+Requests for any host other than {{ include "steward.publicHost" . }} are refused.
