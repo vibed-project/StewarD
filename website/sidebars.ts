@@ -34,6 +34,7 @@ const sidebars: SidebarsConfig = {
         'guides/manage-access',
         'guides/typed-entries',
         'guides/review-suggestions',
+        'guides/approval-rules',
         'guides/verify-ledger',
         'guides/export-your-data',
         'guides/shared-mode',

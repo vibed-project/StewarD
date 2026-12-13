@@ -23,7 +23,9 @@ in [shared mode](#shared-mode). To report a vulnerability, see
 | An agent approves itself with the CLI | `agents approve` and `agents add` refuse without a terminal and need the fingerprint or agent id typed |
 | A web page in your browser calls StewarD | Loopback-only Host check (DNS rebinding) and cross-origin protection on the API, MCP and UI |
 | Someone edits or removes ledger records | The hash chain detects it; keep the head hash elsewhere to detect removal of the newest records ([Verify the ledger](../guides/verify-ledger.md)) |
-| An agent rewrites your profile | Agents can only suggest changes; nothing is written until you approve, and approved entries are marked with the proposing agent |
+| An agent rewrites your profile | Agents can only suggest changes; nothing is written until you approve, or an approval rule you set approves it. Approved entries are marked with the proposing agent |
+| An agent writes more through an approval rule than you meant | A rule covers one agent and only new or changed `style`, `preference`, `context` or `expectation` entries that are not restricted, by default only in the agent's own scope, at most its daily number in 24 hours, and never boundaries or deletes. Each change is marked, and Undo puts the entry back ([Approval rules](../guides/approval-rules.md#what-a-rule-cannot-do)) |
+| An agent creates an approval rule for itself | `rules add` refuses without a terminal and needs the agent id typed; the REST API needs the admin token |
 | An agent learns about entries it may not read through proposals or checks | Both only accept entries the agent's grant covers; refusals look the same as for entries that do not exist |
 | Agent results end up in the ledger | `check_outcome` records only the outcome and error count, never the result |
 | Key or token in the database leaks | Only SHA-256 hashes of client keys are stored; the admin token lives in its own 0600 file |
@@ -43,6 +45,14 @@ agents as a different OS user, in a sandbox without access to your
 StewarD files, or connect them to a shared StewarD
 ([shared mode](../guides/shared-mode.md)), where people sign in through OIDC and
 agents use keys issued per user or hiveD run tokens.
+
+**Approval rules trust the agent.** A rule saves what the agent
+suggests, and what an agent suggests can be steered by content it read:
+a web page, a file, an issue (prompt injection). Within the rule's
+limits, that content can then write into your profile, and with the
+`user` scope into what all your agents read. Keep rules to the agent's
+own scope, set an expiry, and check **Approved by your rules** in the
+web UI. StewarD does not inspect what a suggestion says.
 
 Two practical consequences:
 
@@ -74,6 +84,7 @@ provider; agents present a key a user issued, or a hiveD run token.
 | Threat | Protection |
 |---|---|
 | A user, or their agent, reads another user's profile, agents or ledger | Every request acts for one owner, taken from the session or the key; no route takes an owner id. Another user's key id answers 404 |
+| An admin approves suggestions into users' profiles | Approval rules belong to one user, who creates them in their own session; there are no org or team rules, and a rule only applies to that user's own entries |
 | A user's agent reads another team's entries | A resolve reads the user's own entries, the org's and the user's own team's only |
 | A member changes org or team entries | Writing org entries needs the org admin role; writing a team's entries needs that team's admin role. Roles come from the provider's groups |
 | An agent uses its key on the REST API, issues keys or approves itself | `/v1` takes only a session cookie; a client key is accepted at `/mcp` only. Keys are issued by a signed-in user, and nothing registers itself |
@@ -109,6 +120,8 @@ to end against Postgres (`make test-e2e`).
 - **An org admin can erase a disabled user's data.** Disabling and
   erasing are two steps, but both are the org admin's call. The
   `erasures` table keeps who did it.
+- **Approval rules trust the agent**, as in local mode: content an
+  agent read can steer what a user's rule saves into their profile.
 - **StewarD does not enforce anything**, as in local mode: agents
   receive boundaries and expectations and decide what to do with them.
 

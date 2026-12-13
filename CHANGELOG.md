@@ -38,6 +38,9 @@ web UI may change in a minor version.
   lists rule approvals of the last 7 days with Undo, and entries a rule
   wrote say so and offer Undo. The agent-revoke confirmation names the
   rule. `propose_update` tells the agent the user can still undo.
+- **Docs: approval rules.** New guide "Let an agent keep small
+  preferences up to date"; the security page covers what a rule cannot
+  do and the prompt-injection risk; glossary and README updated.
 - **M6 is done** with 0.1.0. Several users per hiveD agent moved out
   again: it still waits for hiveD's `onBehalfOf` claim.
 

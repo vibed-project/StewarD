@@ -129,7 +129,8 @@ new or changed `style`, `preference`, `context` or `expectation`
 entries that are not restricted, by default only in the agent's own
 scope, and at most 10 a day. Before you allow `user` entries, which
 every agent reads, the editor asks you to confirm. **Revoke rule**
-ends it; revoking the agent ends it too.
+ends it; revoking the agent ends it too. The whole walkthrough is in
+[Let an agent keep small preferences up to date](approval-rules.md).
 
 ## Take access away
 
