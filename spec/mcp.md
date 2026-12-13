@@ -16,11 +16,16 @@ Tools: `resolve`, `request_access` (M2), `propose_update` and
     before reporting a task done.
 - Transports: stdio (`stewardd mcp`) and streamable HTTP
   (`stewardd serve`, path `/mcp`).
-- `stewardd mcp --remote <url>` (M4) is a stdio-to-HTTP proxy for
-  clients that only speak stdio. It sends every MCP message to
-  `<url>/mcp` with the key file's key as the bearer, opens no database
-  and never creates a key. The tools and their results are those of the
-  remote service.
+- `stewardd mcp --remote <url> --key-file <path> [--workspace <id>]`
+  (M4) is a stdio-to-HTTP proxy for clients that only speak stdio. It
+  sends every MCP message, in order, to `<url>/mcp` (or to `<url>` if it
+  has a path) with the key file's key as the bearer and the workspace as
+  `X-Steward-Workspace`, opens no database and never creates a key. The
+  URL must be https (http only for localhost); `--agent` and `--db` are
+  refused, since the key decides the agent. The tools and their results
+  are those of the remote service. If the service cannot be reached or
+  refuses the request, a request gets a JSON-RPC error (-32603) saying
+  why, and the reason is also written to stderr.
 - In shared mode ([shared-mode.md](shared-mode.md)) `/mcp` is served on
   the public URL. The Host check uses that URL instead of loopback.
 - Streamable HTTP rejects cross-origin browser requests (Go

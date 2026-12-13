@@ -134,8 +134,10 @@ removal of the newest records is detectable too.
 
 ```
 stewardd serve  [--db PATH] [--addr 127.0.0.1:7474]
+stewardd serve  --config steward.yaml  # shared mode: see spec/shared-mode.md
 stewardd ui     [--db PATH] [--addr 127.0.0.1:7474] [--open]
 stewardd mcp    --agent ID [--workspace ID] [--key-file PATH] [--db PATH]
+stewardd mcp    --remote URL --key-file PATH [--workspace ID]   # shared StewarD
 stewardd agents list [--json]
 stewardd agents approve AGENT          # asks you to type the fingerprint
 stewardd agents add AGENT              # key for an HTTP client, shown once

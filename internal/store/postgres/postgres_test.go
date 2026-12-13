@@ -2,60 +2,27 @@ package postgres
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
-	"net/url"
-	"os"
 	"strings"
 	"sync"
 	"testing"
-
-	"github.com/oklog/ulid/v2"
 
 	"github.com/vibed-project/StewarD/internal/grants"
 	"github.com/vibed-project/StewarD/internal/ledger"
 	"github.com/vibed-project/StewarD/internal/profile"
 	"github.com/vibed-project/StewarD/internal/store"
+	"github.com/vibed-project/StewarD/internal/store/postgres/pgtest"
 	"github.com/vibed-project/StewarD/internal/store/storetest"
 )
 
 // The tests need a Postgres server: `make test-pg` starts one in podman
 // and sets STEWARD_TEST_DATABASE_URL. Without it they are skipped, so
 // `make check` runs without Postgres.
-const urlEnv = "STEWARD_TEST_DATABASE_URL"
+const urlEnv = pgtest.URLEnv
 
 var ctx = context.Background()
 
-// emptySchema creates a schema of its own for one test, dropped at the
-// end, and returns a URL whose connections use it.
-func emptySchema(t *testing.T) string {
-	t.Helper()
-	base := os.Getenv(urlEnv)
-	if base == "" {
-		t.Skip(urlEnv + " is not set; run make test-pg")
-	}
-	admin, err := sql.Open("pgx", base)
-	if err != nil {
-		t.Fatal(err)
-	}
-	name := "st_" + strings.ToLower(ulid.Make().String())
-	if _, err := admin.ExecContext(ctx, `CREATE SCHEMA `+name); err != nil {
-		admin.Close()
-		t.Fatalf("create schema: %v", err)
-	}
-	t.Cleanup(func() {
-		admin.ExecContext(context.Background(), `DROP SCHEMA `+name+` CASCADE`)
-		admin.Close()
-	})
-	u, err := url.Parse(base)
-	if err != nil {
-		t.Fatalf("%s must be a postgres:// URL: %v", urlEnv, err)
-	}
-	q := u.Query()
-	q.Set("search_path", name)
-	u.RawQuery = q.Encode()
-	return u.String()
-}
+func emptySchema(t *testing.T) string { return pgtest.Schema(t) }
 
 func openAt(t *testing.T, dbURL string, clock *storetest.Clock) *Store {
 	t.Helper()

@@ -1,0 +1,251 @@
+// Package config reads stewardd's configuration file
+// (spec/shared-mode.md#configuration). Unknown keys are an error. Secrets
+// are never in the file itself: it names the environment variable or file
+// that holds them, and error messages never include their values.
+package config
+
+import (
+	"bytes"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/url"
+	"os"
+	"strings"
+
+	"go.yaml.in/yaml/v3"
+
+	"github.com/vibed-project/StewarD/internal/identity"
+	"github.com/vibed-project/StewarD/internal/profile"
+)
+
+// Modes.
+const (
+	ModeLocal  = "local"
+	ModeShared = "shared"
+)
+
+// Config is the whole file.
+type Config struct {
+	Mode           string          `yaml:"mode"`
+	Listen         string          `yaml:"listen"`
+	PublicURL      string          `yaml:"public_url"`
+	TLS            *TLS            `yaml:"tls"`
+	Database       Database        `yaml:"database"`
+	OIDC           OIDC            `yaml:"oidc"`
+	Roles          Roles           `yaml:"roles"`
+	TrustedIssuers []TrustedIssuer `yaml:"trusted_issuers"`
+}
+
+// TLS names the certificate files; omit it when an ingress terminates TLS.
+type TLS struct {
+	CertFile string `yaml:"cert_file"`
+	KeyFile  string `yaml:"key_file"`
+}
+
+// Database names where the connection URL is: exactly one of the two.
+type Database struct {
+	URLEnv  string `yaml:"url_env"`
+	URLFile string `yaml:"url_file"`
+}
+
+// OIDC is the login provider.
+type OIDC struct {
+	Issuer           string   `yaml:"issuer"`
+	ClientID         string   `yaml:"client_id"`
+	ClientSecretFile string   `yaml:"client_secret_file"`
+	GroupsClaim      string   `yaml:"groups_claim"`
+	AllowedGroups    []string `yaml:"allowed_groups"`
+}
+
+// Roles maps groups to the org admin role and to teams.
+type Roles struct {
+	OrgAdmin []string              `yaml:"org_admin"`
+	Teams    map[string]TeamGroups `yaml:"teams"`
+}
+
+// TeamGroups are the groups of one team.
+type TeamGroups struct {
+	Members []string `yaml:"members"`
+	Admins  []string `yaml:"admins"`
+}
+
+// TrustedIssuer is a hiveD whose run tokens are accepted (ADR-0015).
+type TrustedIssuer struct {
+	Hive string      `yaml:"hive"`
+	Keys []PublicKey `yaml:"keys"`
+}
+
+// PublicKey is one Ed25519 verification key.
+type PublicKey struct {
+	KID          string `yaml:"kid"`
+	PublicKeyHex string `yaml:"public_key_hex"`
+}
+
+// Load reads and validates the file at path.
+func Load(path string) (Config, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return Config{}, err
+	}
+	c, err := Parse(b)
+	if err != nil {
+		return Config{}, fmt.Errorf("%s: %w", path, err)
+	}
+	return c, nil
+}
+
+// Parse decodes and validates a configuration, filling defaults.
+func Parse(b []byte) (Config, error) {
+	var c Config
+	dec := yaml.NewDecoder(bytes.NewReader(b))
+	dec.KnownFields(true)
+	if err := dec.Decode(&c); err != nil && !errors.Is(err, io.EOF) {
+		return Config{}, err
+	}
+	if c.Mode == "" {
+		c.Mode = ModeLocal
+	}
+	switch c.Mode {
+	case ModeLocal:
+		if c.Listen == "" {
+			c.Listen = "127.0.0.1:7474"
+		}
+		if !Loopback(c.Listen) {
+			return Config{}, fmt.Errorf("listen %q: local mode listens only on a loopback address", c.Listen)
+		}
+		return c, nil
+	case ModeShared:
+	default:
+		return Config{}, fmt.Errorf("mode %q: use local or shared", c.Mode)
+	}
+	if c.Listen == "" {
+		c.Listen = ":7474"
+	}
+	if c.OIDC.GroupsClaim == "" {
+		c.OIDC.GroupsClaim = "groups"
+	}
+	if err := c.validateShared(); err != nil {
+		return Config{}, err
+	}
+	return c, nil
+}
+
+func (c Config) validateShared() error {
+	var errs []error
+	if _, _, err := net.SplitHostPort(c.Listen); err != nil {
+		errs = append(errs, fmt.Errorf("listen %q: %v", c.Listen, err))
+	}
+	if err := checkPublicURL(c.PublicURL); err != nil {
+		errs = append(errs, err)
+	}
+	if c.TLS != nil && (c.TLS.CertFile == "" || c.TLS.KeyFile == "") {
+		errs = append(errs, errors.New("tls: cert_file and key_file are both required"))
+	}
+	if (c.Database.URLEnv == "") == (c.Database.URLFile == "") {
+		errs = append(errs, errors.New("database: set exactly one of url_env and url_file"))
+	}
+	if c.OIDC.Issuer == "" || c.OIDC.ClientID == "" || c.OIDC.ClientSecretFile == "" {
+		errs = append(errs, errors.New("oidc: issuer, client_id and client_secret_file are required"))
+	} else if u, err := url.Parse(c.OIDC.Issuer); err != nil || u.Scheme != "https" && !(u.Scheme == "http" && Loopback(u.Host)) {
+		errs = append(errs, fmt.Errorf("oidc.issuer %q: must be an https URL", c.OIDC.Issuer))
+	}
+	if err := c.RoleConfig().Validate(); err != nil {
+		errs = append(errs, fmt.Errorf("roles: %w", err))
+	}
+	hives := map[string]bool{}
+	for i, ti := range c.TrustedIssuers {
+		if !profile.ValidID(ti.Hive) || hives[ti.Hive] {
+			errs = append(errs, fmt.Errorf("trusted_issuers[%d].hive %q: missing, invalid or repeated", i, ti.Hive))
+		}
+		hives[ti.Hive] = true
+		if len(ti.Keys) == 0 {
+			errs = append(errs, fmt.Errorf("trusted_issuers[%d]: at least one key is required", i))
+		}
+		kids := map[string]bool{}
+		for j, k := range ti.Keys {
+			if k.KID == "" || kids[k.KID] {
+				errs = append(errs, fmt.Errorf("trusted_issuers[%d].keys[%d].kid %q: missing or repeated", i, j, k.KID))
+			}
+			kids[k.KID] = true
+			if b, err := hex.DecodeString(k.PublicKeyHex); err != nil || len(b) != 32 {
+				errs = append(errs, fmt.Errorf("trusted_issuers[%d].keys[%d].public_key_hex: must be 64 hex characters (an Ed25519 public key)", i, j))
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// checkPublicURL requires scheme://host[:port] with no path; http only
+// for a loopback host, since the session cookie is Secure.
+func checkPublicURL(s string) error {
+	u, err := url.Parse(s)
+	if err != nil || u.Host == "" || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.User != nil {
+		return fmt.Errorf("public_url %q: must be https://host[:port] with no path", s)
+	}
+	if u.Scheme != "https" && !(u.Scheme == "http" && Loopback(u.Host)) {
+		return fmt.Errorf("public_url %q: must use https (http only for localhost)", s)
+	}
+	return nil
+}
+
+// PublicBase is public_url without a trailing slash.
+func (c Config) PublicBase() string { return strings.TrimSuffix(c.PublicURL, "/") }
+
+// RoleConfig is the role mapping in identity's form.
+func (c Config) RoleConfig() identity.RoleConfig {
+	rc := identity.RoleConfig{AllowedGroups: c.OIDC.AllowedGroups, OrgAdmin: c.Roles.OrgAdmin}
+	if len(c.Roles.Teams) > 0 {
+		rc.Teams = map[string]identity.TeamGroups{}
+		for id, g := range c.Roles.Teams {
+			rc.Teams[id] = identity.TeamGroups{Members: g.Members, Admins: g.Admins}
+		}
+	}
+	return rc
+}
+
+// DatabaseURL reads the connection URL from the named variable or file.
+func (c Config) DatabaseURL() (string, error) {
+	if c.Database.URLEnv != "" {
+		v := strings.TrimSpace(os.Getenv(c.Database.URLEnv))
+		if v == "" {
+			return "", fmt.Errorf("database: environment variable %s is empty", c.Database.URLEnv)
+		}
+		return v, nil
+	}
+	return readSecret(c.Database.URLFile, "database.url_file")
+}
+
+// ClientSecret reads the OIDC client secret file.
+func (c Config) ClientSecret() (string, error) {
+	return readSecret(c.OIDC.ClientSecretFile, "oidc.client_secret_file")
+}
+
+func readSecret(path, name string) (string, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", name, err)
+	}
+	s := strings.TrimSpace(string(b))
+	if s == "" {
+		return "", fmt.Errorf("%s: %s is empty", name, path)
+	}
+	return s, nil
+}
+
+// Loopback reports whether hostport (or a bare host) names a loopback
+// address or localhost.
+func Loopback(hostport string) bool {
+	host := hostport
+	if h, _, err := net.SplitHostPort(hostport); err == nil {
+		host = h
+	}
+	host = strings.Trim(host, "[]")
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}

@@ -59,6 +59,12 @@ func TestRun(t *testing.T) {
 		{name: "unknown flag", args: []string{"serve", "--bogus"}, wantCode: 2, wantErr: "flag provided but not defined"},
 		{name: "stray argument", args: []string{"mcp", "--agent", "a", "extra"}, wantCode: 2, wantErr: `unexpected argument "extra"`},
 		{name: "mcp bad agent", args: []string{"mcp", "--agent", "../x"}, wantCode: 2, wantErr: "--agent"},
+		{name: "config with addr", args: []string{"serve", "--config", "x.yaml", "--addr", "127.0.0.1:1"}, wantCode: 2, wantErr: "set listen in the configuration file"},
+		{name: "missing config", args: []string{"serve", "--config", "/nonexistent/steward.yaml"}, wantCode: 2, wantErr: "/nonexistent/steward.yaml"},
+		{name: "remote with agent", args: []string{"mcp", "--remote", "https://s.example.org", "--agent", "a"}, wantCode: 2, wantErr: "drop --agent"},
+		{name: "remote over http", args: []string{"mcp", "--remote", "http://s.example.org", "--key-file", "k"}, wantCode: 2, wantErr: "https URL"},
+		{name: "remote needs key file", args: []string{"mcp", "--remote", "https://s.example.org"}, wantCode: 2, wantErr: "--key-file"},
+		{name: "remote missing key file", args: []string{"mcp", "--remote", "https://s.example.org", "--key-file", "/nonexistent/k"}, wantCode: 1, wantErr: "/nonexistent/k"},
 		{name: "ledger without verify", args: []string{"ledger"}, wantCode: 2, wantErr: "stewardd ledger verify"},
 		{name: "half a head", args: []string{"ledger", "verify", "--head-seq", "3"}, wantCode: 2, wantErr: "must be given together"},
 		{name: "verify missing database", args: []string{"ledger", "verify", "--db", "/nonexistent/steward.db"}, wantCode: 1, wantErr: "/nonexistent/steward.db"},
@@ -294,6 +300,21 @@ func TestServe(t *testing.T) {
 	resp.Body.Close()
 	if len(lg.Events) != 1 || lg.Events[0].Client != "smoke-client" || lg.Events[0].Purpose != "smoke test" {
 		t.Errorf("ledger = %+v", lg.Events)
+	}
+
+	// Probes are answered whatever the Host; everything else is guarded.
+	for _, path := range []string{"/healthz", "/readyz"} {
+		req, _ := http.NewRequest("GET", base+path, nil)
+		req.Host = "10.0.0.7:7474"
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != 200 || string(b) != "ok\n" {
+			t.Errorf("%s: %d %q", path, resp.StatusCode, b)
+		}
 	}
 
 	// Guard is applied to everything served.

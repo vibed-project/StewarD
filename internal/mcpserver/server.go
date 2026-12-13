@@ -259,6 +259,15 @@ func HTTPHandler(s *mcp.Server) http.Handler {
 		&mcp.StreamableHTTPOptions{CrossOriginProtection: http.NewCrossOriginProtection()})
 }
 
+// SharedHTTPHandler is HTTPHandler for shared mode. The SDK's localhost
+// rebinding check is off: api.GuardShared checks every Host against the
+// public URL, and behind a local proxy (an ingress sidecar) requests
+// arrive on loopback with the public Host.
+func SharedHTTPHandler(s *mcp.Server) http.Handler {
+	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s },
+		&mcp.StreamableHTTPOptions{CrossOriginProtection: http.NewCrossOriginProtection(), DisableLocalhostProtection: true})
+}
+
 var categoryTitles = []struct {
 	c     profile.Category
 	title string

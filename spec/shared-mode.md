@@ -8,7 +8,10 @@ Normative sources:
 
 ## Configuration
 
-`stewardd serve --config steward.yaml`. Unknown keys are an error.
+`stewardd serve --config steward.yaml`. Unknown keys are an error, and
+so is `--addr` together with `--config`, or `--db` in shared mode. A
+secret's value is read from the named variable or file and never
+logged; a database error does not quote the URL.
 
 ```yaml
 mode: shared                      # local (default) | shared
@@ -139,7 +142,13 @@ proposed. `request_access` stores the request under the key's owner.
 
 ## Health
 
-`GET /healthz` (process up) and `GET /readyz` (database reachable,
-migrations applied, OIDC discovery loaded) answer 200 or 503 with no
-body that names internals. They need no session and are exempt from the
-Host check.
+`GET /healthz` (process up) and `GET /readyz` (database reachable)
+answer 200 `ok` or 503 `not ready`, with no body that names internals.
+They need no session and are exempt from the Host check. Migrations and
+OIDC discovery run before the server listens: if either fails,
+`stewardd serve` exits with an error, so a serving process has both.
+Both modes serve them.
+
+## Housekeeping
+
+Expired sessions and login states are deleted every 10 minutes.

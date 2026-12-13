@@ -33,4 +33,4 @@ podman exec "${NAME}" pg_isready -U steward -d steward -h 127.0.0.1 >/dev/null
 
 STEWARD_PODMAN_NETWORK="${NETWORK}" "${REPO_ROOT}/scripts/go-in-podman.sh" \
 	env "STEWARD_TEST_DATABASE_URL=postgres://steward:steward@${NAME}:5432/steward?sslmode=disable" \
-	go test -count=1 "$@" ./internal/store/postgres/
+	go test -count=1 "$@" ./internal/store/postgres/... ./cmd/stewardd/

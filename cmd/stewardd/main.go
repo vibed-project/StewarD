@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -23,13 +24,17 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/vibed-project/StewarD/internal/api"
+	"github.com/vibed-project/StewarD/internal/auth"
+	"github.com/vibed-project/StewarD/internal/config"
 	"github.com/vibed-project/StewarD/internal/identity"
 	"github.com/vibed-project/StewarD/internal/ledger"
+	"github.com/vibed-project/StewarD/internal/mcpremote"
 	"github.com/vibed-project/StewarD/internal/mcpserver"
 	"github.com/vibed-project/StewarD/internal/profile"
 	"github.com/vibed-project/StewarD/internal/proposals"
 	"github.com/vibed-project/StewarD/internal/resolve"
 	"github.com/vibed-project/StewarD/internal/store"
+	"github.com/vibed-project/StewarD/internal/store/postgres"
 	"github.com/vibed-project/StewarD/internal/store/sqlite"
 	"github.com/vibed-project/StewarD/internal/version"
 	"github.com/vibed-project/StewarD/internal/webui"
@@ -43,9 +48,15 @@ const usage = `stewardd — user-owned profile and consent layer for AI agents
 Usage:
   stewardd serve  [--db PATH] [--addr 127.0.0.1:7474]
       Web UI, REST API (/v1) and MCP over streamable HTTP (/mcp) on loopback.
+  stewardd serve  --config steward.yaml
+      Serve as configured; mode: shared runs the multi-user service on
+      Postgres with OIDC sign-in.
   stewardd mcp    --agent ID [--workspace ID] [--key-file PATH] [--db PATH]
       MCP over stdio for one client. The first run creates the client's key
       and registers it as pending; the user approves it once.
+  stewardd mcp    --remote URL --key-file PATH [--workspace ID]
+      MCP over stdio, relayed to a shared StewarD with a key issued in its
+      web UI.
   stewardd ui     [--db PATH] [--addr 127.0.0.1:7474] [--open]
       Print the link that logs you in to the web UI.
   stewardd agents list | approve AGENT | add AGENT | revoke AGENT [--key FP]
@@ -152,13 +163,31 @@ func parse(fs *flag.FlagSet, args []string) error {
 func cmdServe(ctx context.Context, args []string, stderr io.Writer) error {
 	fs, dbPath := newFlags("serve", stderr)
 	addr := fs.String("addr", "127.0.0.1:7474", "listen address; must be loopback in local mode")
+	cfgPath := fs.String("config", "", "configuration file; required for shared mode (spec/shared-mode.md)")
 	if err := parse(fs, args); err != nil {
 		return err
+	}
+	set := setFlags(fs)
+	log := slog.New(slog.NewTextHandler(stderr, nil))
+	if *cfgPath != "" {
+		if set["addr"] {
+			return usageError{"--addr and --config: set listen in the configuration file"}
+		}
+		cfg, err := config.Load(*cfgPath)
+		if err != nil {
+			return usageError{err.Error()}
+		}
+		if cfg.Mode == config.ModeShared {
+			if set["db"] {
+				return usageError{"--db is for local mode; shared mode uses database in the configuration file"}
+			}
+			return serveShared(ctx, cfg, log)
+		}
+		*addr = cfg.Listen
 	}
 	if err := requireLoopback(*addr); err != nil {
 		return usageError{err.Error()}
 	}
-	log := slog.New(slog.NewTextHandler(stderr, nil))
 
 	st, err := openStore(ctx, *dbPath)
 	if err != nil {
@@ -188,12 +217,117 @@ func cmdServe(ctx context.Context, args []string, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	srv := &http.Server{Handler: api.Guard(mux), ReadHeaderTimeout: 10 * time.Second}
-	url := "http://" + ln.Addr().String()
-	log.Info("stewardd serving", "url", url, "mcp", url+"/mcp", "db", *dbPath, "admin_token", tokenPath, "version", version.Version)
+	base := "http://" + ln.Addr().String()
+	log.Info("stewardd serving", "mode", "local", "url", base, "mcp", base+"/mcp", "db", *dbPath, "admin_token", tokenPath, "version", version.Version)
+	return serveOn(ctx, ln, withHealth(api.Guard(mux), st), nil, log)
+}
 
+// serveShared runs the shared service (spec/shared-mode.md). Its only
+// outbound calls are to the database and the OIDC issuer (ADR-0014).
+func serveShared(ctx context.Context, cfg config.Config, log *slog.Logger) error {
+	dbURL, err := cfg.DatabaseURL()
+	if err != nil {
+		return err
+	}
+	secret, err := cfg.ClientSecret()
+	if err != nil {
+		return err
+	}
+	st, err := postgres.Open(ctx, dbURL, postgres.Options{})
+	if err != nil {
+		// The error may quote the URL, which holds the password.
+		return errors.New("cannot open the database: check database in the configuration and that Postgres is reachable")
+	}
+	defer st.Close()
+	roles := cfg.RoleConfig()
+	login, err := auth.NewLogin(ctx, auth.Config{Issuer: cfg.OIDC.Issuer, ClientID: cfg.OIDC.ClientID, ClientSecret: secret,
+		RedirectURL: cfg.PublicBase() + "/v1/auth/callback", GroupsClaim: cfg.OIDC.GroupsClaim, Roles: roles}, st, time.Now)
+	if err != nil {
+		return err
+	}
+	apiHandler, err := api.NewShared(st, api.Shared{Login: login, Roles: roles})
+	if err != nil {
+		return err
+	}
+	mcpSrv, err := mcpserver.New(resolve.NewShared(st), proposals.NewShared(st), mcpserver.HTTPCaller())
+	if err != nil {
+		return err
+	}
+	mux := http.NewServeMux()
+	mux.Handle("/v1/", apiHandler)
+	mux.Handle("/mcp", mcpserver.SharedHTTPHandler(mcpSrv))
+	mux.Handle("/", webui.Handler())
+	guarded, err := api.GuardShared(cfg.PublicURL, mux)
+	if err != nil {
+		return err
+	}
+	go cleanSessions(ctx, login.Sessions(), log)
+
+	ln, err := net.Listen("tcp", cfg.Listen)
+	if err != nil {
+		return err
+	}
+	log.Info("stewardd serving", "mode", "shared", "listen", ln.Addr().String(), "public_url", cfg.PublicBase(),
+		"mcp", cfg.PublicBase()+"/mcp", "issuer", cfg.OIDC.Issuer, "tls", cfg.TLS != nil, "version", version.Version)
+	return serveOn(ctx, ln, withHealth(guarded, st), cfg.TLS, log)
+}
+
+// sessionCleanupEvery is how often shared mode removes expired sessions
+// and login states.
+const sessionCleanupEvery = 10 * time.Minute
+
+func cleanSessions(ctx context.Context, s auth.Sessions, log *slog.Logger) {
+	t := time.NewTicker(sessionCleanupEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if err := s.Cleanup(ctx); err != nil && ctx.Err() == nil {
+				log.Warn("session cleanup failed", "err", err)
+			}
+		}
+	}
+}
+
+type pinger interface{ Ping(context.Context) error }
+
+// withHealth serves /healthz and /readyz outside the guard: probes
+// address the pod, not the public host (spec/shared-mode.md#health).
+// Their bodies name no internals.
+func withHealth(next http.Handler, db pinger) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		io.WriteString(w, "ok\n")
+	})
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		pctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		if err := db.Ping(pctx); err != nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			io.WriteString(w, "not ready\n")
+			return
+		}
+		io.WriteString(w, "ok\n")
+	})
+	mux.Handle("/", next)
+	return mux
+}
+
+// serveOn serves h on ln (with TLS if configured) until ctx is done.
+func serveOn(ctx context.Context, ln net.Listener, h http.Handler, tls *config.TLS, log *slog.Logger) error {
+	srv := &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second}
 	errc := make(chan error, 1)
-	go func() { errc <- srv.Serve(ln) }()
+	go func() {
+		if tls != nil {
+			errc <- srv.ServeTLS(ln, tls.CertFile, tls.KeyFile)
+		} else {
+			errc <- srv.Serve(ln)
+		}
+	}()
 	select {
 	case err := <-errc:
 		return err
@@ -209,17 +343,20 @@ func cmdServe(ctx context.Context, args []string, stderr io.Writer) error {
 	return nil
 }
 
+// setFlags is the set of flags given on the command line.
+func setFlags(fs *flag.FlagSet) map[string]bool {
+	set := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	return set
+}
+
 // requireLoopback refuses to serve the unauthenticated M1 API beyond this
 // machine.
 func requireLoopback(addr string) error {
-	host, _, err := net.SplitHostPort(addr)
-	if err != nil {
+	if _, _, err := net.SplitHostPort(addr); err != nil {
 		return fmt.Errorf("--addr %q: %v", addr, err)
 	}
-	if strings.EqualFold(host, "localhost") {
-		return nil
-	}
-	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+	if config.Loopback(addr) {
 		return nil
 	}
 	return fmt.Errorf("--addr %q is not a loopback address; local mode has no authentication, so it only listens on 127.0.0.1, ::1 or localhost", addr)
@@ -232,8 +369,16 @@ func cmdMCP(ctx context.Context, args []string, stderr io.Writer) error {
 	agent := fs.String("agent", "", "agent id for this client (required, self-reported)")
 	workspace := fs.String("workspace", "", "workspace id (optional)")
 	keyFile := fs.String("key-file", "", "client key file (default: <config dir>/steward/keys/<agent>.key)")
+	remote := fs.String("remote", "", "URL of a shared StewarD: relay to it instead of opening a database")
 	if err := parse(fs, args); err != nil {
 		return err
+	}
+	if *remote != "" {
+		set := setFlags(fs)
+		if set["agent"] || set["db"] {
+			return usageError{"with --remote the key decides the agent and there is no local database; drop --agent and --db"}
+		}
+		return mcpRemote(ctx, *remote, *keyFile, *workspace, stderr)
 	}
 	if *agent == "" {
 		return usageError{"--agent is required, e.g. stewardd mcp --agent claude-code"}
@@ -267,6 +412,35 @@ func cmdMCP(ctx context.Context, args []string, stderr io.Writer) error {
 		return nil
 	}
 	return err
+}
+
+// mcpRemote relays stdio to a shared StewarD (ADR-0014). The key file
+// holds a key the user issued in the web UI; it is never created here.
+func mcpRemote(ctx context.Context, remote, keyFile, workspace string, stderr io.Writer) error {
+	u, err := url.Parse(remote)
+	if err != nil || u.Host == "" || (u.Scheme != "https" && !(u.Scheme == "http" && config.Loopback(u.Host))) {
+		return usageError{fmt.Sprintf("--remote %q: use the https URL of the shared StewarD (http only for localhost)", remote)}
+	}
+	if u.Path == "" || u.Path == "/" {
+		u.Path = "/mcp"
+	}
+	if keyFile == "" {
+		return usageError{"--remote needs --key-file: a file holding the key the StewarD web UI showed you"}
+	}
+	if workspace != "" && !profile.ValidID(workspace) {
+		return usageError{fmt.Sprintf("--workspace %q: use letters, digits and . _ : - (at most 128)", workspace)}
+	}
+	b, err := os.ReadFile(keyFile)
+	if err != nil {
+		return fmt.Errorf("--key-file: %w", err)
+	}
+	key, err := identity.ParseKey(string(b))
+	if err != nil {
+		return fmt.Errorf("--key-file %s does not hold a StewarD client key (stwd_...)", keyFile)
+	}
+	p := &mcpremote.Proxy{Endpoint: u.String(), Key: key, Workspace: workspace, Errors: stderr,
+		Client: &http.Client{Timeout: 60 * time.Second}}
+	return p.Run(ctx, os.Stdin, os.Stdout)
 }
 
 // stdioKey loads or creates the key file and registers the key as pending

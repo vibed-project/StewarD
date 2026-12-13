@@ -104,6 +104,9 @@ func (s *Store) migrateWithRetry(ctx context.Context, busyTimeout time.Duration)
 // Close closes the database.
 func (s *Store) Close() error { return s.db.Close() }
 
+// Ping checks that the database is usable (readiness).
+func (s *Store) Ping(ctx context.Context) error { return s.db.PingContext(ctx) }
+
 // DB exposes the raw handle. Production code must not use it; tests use it
 // to tamper with rows and to check the append-only triggers.
 func (s *Store) DB() *sql.DB { return s.db }

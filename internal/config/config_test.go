@@ -1,0 +1,130 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const shared = `
+mode: shared
+listen: ":7474"
+public_url: https://steward.example.org
+database:
+  url_env: STEWARD_TEST_DB_URL
+oidc:
+  issuer: https://idp.example.org/realms/acme
+  client_id: steward
+  client_secret_file: /run/secrets/oidc
+  allowed_groups: [steward-users]
+roles:
+  org_admin: [steward-admins]
+  teams:
+    platform:
+      members: [team-platform]
+      admins: [team-platform-leads]
+trusted_issuers:
+  - hive: acme
+    keys:
+      - kid: k1
+        public_key_hex: "` + "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" + `"
+`
+
+func TestParseShared(t *testing.T) {
+	c, err := Parse([]byte(shared))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rc := c.RoleConfig()
+	if c.Mode != ModeShared || c.OIDC.GroupsClaim != "groups" || len(rc.AllowedGroups) != 1 ||
+		rc.Teams["platform"].Admins[0] != "team-platform-leads" || c.PublicBase() != "https://steward.example.org" {
+		t.Errorf("config = %+v", c)
+	}
+}
+
+func TestParseDefaultsToLocal(t *testing.T) {
+	for _, in := range []string{"", "mode: local\n", "listen: 127.0.0.1:9000\n", "listen: \"[::1]:9000\"\n"} {
+		c, err := Parse([]byte(in))
+		if err != nil || c.Mode != ModeLocal || c.Listen == "" {
+			t.Errorf("%q: %+v %v", in, c, err)
+		}
+	}
+}
+
+func TestParseRefusals(t *testing.T) {
+	tests := []struct{ name, edit, want string }{
+		{"unknown key", "mode: shared\n", "field colour not found"},
+		{"local on all interfaces", "", "loopback"},
+		{"no public url", "public_url: https://steward.example.org", "public_url"},
+		{"http public url", "https://steward.example.org", "must use https"},
+		{"public url with path", "https://steward.example.org", "no path"},
+		{"both database sources", "url_env: STEWARD_TEST_DB_URL", "exactly one"},
+		{"no database", "url_env: STEWARD_TEST_DB_URL", "exactly one"},
+		{"no client secret", "client_secret_file: /run/secrets/oidc", "client_secret_file are required"},
+		{"http issuer", "https://idp.example.org/realms/acme", "must be an https URL"},
+		{"group in two teams", "admins: [team-platform-leads]", "roles"},
+		{"bad key", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "64 hex"},
+		{"bad mode", "mode: shared", "use local or shared"},
+	}
+	repl := map[string]string{
+		"unknown key":             "mode: shared\ncolour: blue\n",
+		"local on all interfaces": "mode: local\nlisten: \":7474\"\n",
+		"no public url":           "",
+		"http public url":         "http://steward.example.org",
+		"public url with path":    "https://steward.example.org/steward",
+		"both database sources":   "url_env: STEWARD_TEST_DB_URL\n  url_file: /x",
+		"no database":             "",
+		"no client secret":        "",
+		"http issuer":             "http://idp.example.org/realms/acme",
+		"group in two teams":      "admins: [team-platform-leads]\n    data:\n      members: [team-platform]",
+		"bad key":                 "abcd",
+		"bad mode":                "mode: cluster",
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			in := shared
+			if tt.edit == "" {
+				in = repl[tt.name]
+			} else {
+				if !strings.Contains(in, tt.edit) {
+					t.Fatalf("fixture lacks %q", tt.edit)
+				}
+				in = strings.Replace(in, tt.edit, repl[tt.name], 1)
+			}
+			_, err := Parse([]byte(in))
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("err = %v, want %q", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestSecretsAreReadNotEchoed(t *testing.T) {
+	dir := t.TempDir()
+	secret := filepath.Join(dir, "oidc")
+	if err := os.WriteFile(secret, []byte("s3cret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Parse([]byte(strings.Replace(shared, "/run/secrets/oidc", secret, 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s, err := c.ClientSecret(); err != nil || s != "s3cret" {
+		t.Errorf("secret = %q, %v", s, err)
+	}
+	t.Setenv("STEWARD_TEST_DB_URL", "")
+	if _, err := c.DatabaseURL(); err == nil || !strings.Contains(err.Error(), "STEWARD_TEST_DB_URL is empty") {
+		t.Errorf("empty env: %v", err)
+	}
+	t.Setenv("STEWARD_TEST_DB_URL", "postgres://u:pw@db/steward")
+	if u, err := c.DatabaseURL(); err != nil || u != "postgres://u:pw@db/steward" {
+		t.Errorf("url = %q, %v", u, err)
+	}
+	if err := os.WriteFile(secret, []byte("\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.ClientSecret(); err == nil {
+		t.Error("empty secret file accepted")
+	}
+}
