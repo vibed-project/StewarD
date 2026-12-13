@@ -132,6 +132,8 @@ type Tx interface {
 	AccessWriter
 	ProposalReader
 	ProposalWriter
+	RuleReader
+	RuleWriter
 	UserReader
 	UserWriter
 }

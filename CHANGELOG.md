@@ -14,6 +14,16 @@ web UI may change in a minor version.
   signed. The bundles (`*.sigstore.json`) are on the release; the
   release notes and docs/install.md show how to verify them. Commits
   are GPG-signed from now on.
+- **Approval rules, stored (M7, ADR-0019).** `stewardd rules
+  list|add|revoke` and `GET/POST /v1/rules`, `DELETE /v1/rules/{id}`
+  keep one rule per agent: which suggestions (create/update; style,
+  preference, context, expectation; own agent scope, any workspace or
+  user) may be approved without asking, with a daily cap and an
+  optional expiry. `rules add` needs a terminal. Rules are not applied
+  yet. Revoking an agent revokes its rule. Proposals gain `decided_by`
+  (`user` or `rule:<id>`) and the status `undone`. Migrations: SQLite
+  0008 (rebuilds `proposals`), Postgres 0009; erasing an account
+  deletes its rules.
 - **M6 is done** with 0.1.0. Several users per hiveD agent moved out
   again: it still waits for hiveD's `onBehalfOf` claim.
 

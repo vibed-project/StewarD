@@ -11,6 +11,7 @@ import (
 	"github.com/vibed-project/StewarD/internal/grants"
 	"github.com/vibed-project/StewarD/internal/ledger"
 	"github.com/vibed-project/StewarD/internal/profile"
+	"github.com/vibed-project/StewarD/internal/rules"
 	"github.com/vibed-project/StewarD/internal/store"
 	"github.com/vibed-project/StewarD/internal/store/storetest"
 )
@@ -49,6 +50,14 @@ func fillAccount(t *testing.T, s *Store, owner, subject string) {
 	if _, err := s.ReplaceGrant(ctx, grants.Default("G-"+subject, owner, "codex", s.now())); err != nil {
 		t.Fatal(err)
 	}
+	r, err := rules.New(rules.Input{AgentID: "codex", Kinds: []string{"create"}, Categories: []string{"style"},
+		Scopes: []string{"agent"}}, "R-"+subject, owner, s.now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ReplaceRule(ctx, r); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.CreateRequest(ctx, owner, store.AccessRequest{AgentID: "codex", KeyID: k.ID,
 		Categories: []profile.Category{profile.CategoryStyle}, Reason: "r"}); err != nil {
 		t.Fatal(err)
@@ -74,7 +83,7 @@ func rowsOf(t *testing.T, s *Store, owner string) map[string]int {
 	t.Helper()
 	out := map[string]int{}
 	for _, table := range []string{"users", "sessions", "entries", "entry_versions", "client_keys", "grants",
-		"access_requests", "proposals", "access_events", "imported_ledgers"} {
+		"access_requests", "proposals", "access_events", "imported_ledgers", "rules"} {
 		var n int
 		if err := s.DB().QueryRow(`SELECT COUNT(*) FROM `+table+` WHERE owner_id = $1`, owner).Scan(&n); err != nil {
 			t.Fatal(err)
@@ -93,7 +102,7 @@ func TestEraseAccount(t *testing.T) {
 		fillAccount(t, s, owner, sub)
 	}
 	before := rowsOf(t, s, bo)
-	if len(before) != 10 {
+	if len(before) != 11 {
 		t.Fatalf("fixture misses a table: %v", before)
 	}
 
@@ -109,7 +118,7 @@ func TestEraseAccount(t *testing.T) {
 	if err := erase.EraseAccount(ctx, s, erase.Account{OwnerID: bo, By: cy}); !errors.Is(err, erase.ErrNotDisabled) {
 		t.Fatalf("erase an enabled user: %v", err)
 	}
-	if got := rowsOf(t, s, bo); len(got) != 10 {
+	if got := rowsOf(t, s, bo); len(got) != 11 {
 		t.Errorf("a refused erase changed rows: %v", got)
 	}
 	if _, err := s.SetUserDisabled(ctx, bo, true); err != nil {
@@ -126,7 +135,7 @@ func TestEraseAccount(t *testing.T) {
 	}
 
 	// Cy's data and chain are untouched.
-	if got := rowsOf(t, s, cy); len(got) != 10 {
+	if got := rowsOf(t, s, cy); len(got) != 11 {
 		t.Errorf("cy's rows: %v", got)
 	}
 	if r := verifyStored(t, s, cy); !r.OK || r.Count != 2 {
@@ -160,7 +169,8 @@ func TestEraseKeepsTheTriggers(t *testing.T) {
 	if err := erase.EraseAccount(ctx, s, erase.Account{OwnerID: "user:ada", By: "user:ada"}); err != nil {
 		t.Fatal(err)
 	}
-	for _, q := range []string{`DELETE FROM access_events`, `DELETE FROM grants`, `DELETE FROM imported_ledgers`, `UPDATE imported_ledgers SET events = '[]'`} {
+	for _, q := range []string{`DELETE FROM access_events`, `DELETE FROM grants`, `DELETE FROM imported_ledgers`, `UPDATE imported_ledgers SET events = '[]'`,
+		`DELETE FROM rules`, `UPDATE rules SET daily_cap = 1`} {
 		if _, err := s.DB().Exec(q); err == nil {
 			t.Errorf("%s after an erase: no error", q)
 		}

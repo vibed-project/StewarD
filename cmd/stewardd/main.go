@@ -63,6 +63,10 @@ Usage:
   stewardd agents list | approve AGENT | add AGENT | revoke AGENT [--key FP]
       See and decide which agents may read your profile. approve and add
       ask you to confirm at a terminal.
+  stewardd rules list [AGENT] | add AGENT --categories LIST | revoke AGENT
+      Let an agent's suggestions be approved without asking you (style,
+      preference, context or expectation entries only). add asks you to
+      confirm at a terminal.
   stewardd ledger verify [--db PATH | --file EXPORT] [--head-seq N --head-hash HEX] [--json]
       Recompute the ledger hash chain, or every chain in an export file,
       offline. Exit status 1 if one is broken.
@@ -120,6 +124,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		err = cmdUI(args[1:], stdout, stderr)
 	case "agents":
 		err = cmdAgents(ctx, args[1:], stdout, stderr)
+	case "rules":
+		err = cmdRules(ctx, args[1:], stdout, stderr)
 	case "import":
 		err = cmdImport(ctx, args[1:], stdout, stderr)
 	case "forget":

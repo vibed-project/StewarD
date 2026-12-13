@@ -262,7 +262,7 @@ func (s *Service) Approve(ctx context.Context, id string, edited *store.EntryDra
 			}
 			if cur.Version != p.TargetVersion && !rebase {
 				if p.Status == store.ProposalPending {
-					if p, err = tx.SetProposalStatus(ctx, s.ownerID, id, store.ProposalStale, "", 0, store.ProposalPending); err != nil {
+					if p, err = tx.SetProposalStatus(ctx, s.ownerID, id, store.ProposalStale, "", "", 0, store.ProposalPending); err != nil {
 						return err
 					}
 				}
@@ -278,7 +278,7 @@ func (s *Service) Approve(ctx context.Context, id string, edited *store.EntryDra
 				return err
 			}
 		}
-		p, err = tx.SetProposalStatus(ctx, s.ownerID, id, store.ProposalApproved, written.ID, written.Version,
+		p, err = tx.SetProposalStatus(ctx, s.ownerID, id, store.ProposalApproved, store.DecidedByUser, written.ID, written.Version,
 			store.ProposalPending, store.ProposalStale)
 		return err
 	})
@@ -305,7 +305,7 @@ func (s *Service) Reject(ctx context.Context, id string) (store.Proposal, error)
 	var p store.Proposal
 	err := s.store.InTx(ctx, func(tx store.Tx) error {
 		var err error
-		p, err = tx.SetProposalStatus(ctx, s.ownerID, id, store.ProposalRejected, "", 0, store.ProposalPending, store.ProposalStale)
+		p, err = tx.SetProposalStatus(ctx, s.ownerID, id, store.ProposalRejected, store.DecidedByUser, "", 0, store.ProposalPending, store.ProposalStale)
 		return err
 	})
 	return p, err

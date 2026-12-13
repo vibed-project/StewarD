@@ -17,6 +17,7 @@ import (
 	"github.com/vibed-project/StewarD/internal/grants"
 	"github.com/vibed-project/StewarD/internal/ledger"
 	"github.com/vibed-project/StewarD/internal/profile"
+	"github.com/vibed-project/StewarD/internal/rules"
 	"github.com/vibed-project/StewarD/internal/store"
 )
 
@@ -64,6 +65,8 @@ func Run(t *testing.T, h Harness) {
 		{"GrantsReplaceAndRevoke", testGrantsReplaceAndRevoke},
 		{"AccessRequests", testAccessRequests},
 		{"ProposalLifecycle", testProposalLifecycle},
+		{"RulesReplaceAndRevoke", testRulesReplaceAndRevoke},
+		{"RuleUsage", testRuleUsage},
 		{"FindKeyByHashAcrossOwners", testFindKeyByHashAcrossOwners},
 		{"ScopeMustFitOwner", testScopeMustFitOwner},
 		{"HivedBindings", testHivedBindings},
@@ -848,19 +851,35 @@ func testProposalLifecycle(t *testing.T, h Harness) {
 		t.Errorf("pending list = %+v", l)
 	}
 
-	stale, err := s.SetProposalStatus(ctx, "local", upd2.ID, store.ProposalStale, "", 0, store.ProposalPending)
+	stale, err := s.SetProposalStatus(ctx, "local", upd2.ID, store.ProposalStale, "", "", 0, store.ProposalPending)
 	if err != nil || stale.Status != store.ProposalStale || stale.DecidedAt != nil {
 		t.Fatalf("stale: %+v %v", stale, err)
 	}
-	ap, err := s.SetProposalStatus(ctx, "local", create.ID, store.ProposalApproved, "E9", 1, store.ProposalPending, store.ProposalStale)
-	if err != nil || ap.ResultEntryID != "E9" || ap.ResultVersion != 1 || ap.DecidedAt == nil {
+	ap, err := s.SetProposalStatus(ctx, "local", create.ID, store.ProposalApproved, "rule:R1", "E9", 1, store.ProposalPending, store.ProposalStale)
+	if err != nil || ap.ResultEntryID != "E9" || ap.ResultVersion != 1 || ap.DecidedAt == nil || ap.DecidedBy != "rule:R1" {
 		t.Fatalf("approve: %+v %v", ap, err)
 	}
-	if _, err := s.SetProposalStatus(ctx, "local", create.ID, store.ProposalRejected, "", 0, store.ProposalPending, store.ProposalStale); !errors.Is(err, store.ErrInvalidState) {
+	if _, err := s.SetProposalStatus(ctx, "local", create.ID, store.ProposalRejected, store.DecidedByUser, "", 0, store.ProposalPending, store.ProposalStale); !errors.Is(err, store.ErrInvalidState) {
 		t.Errorf("decide twice: %v", err)
 	}
-	if _, err := s.SetProposalStatus(ctx, "local", upd2.ID, store.ProposalApproved, "", 0, store.ProposalStale); err == nil {
+	if _, err := s.SetProposalStatus(ctx, "local", upd2.ID, store.ProposalApproved, store.DecidedByUser, "", 0, store.ProposalStale); err == nil {
 		t.Error("approved without a result entry")
+	}
+	if _, err := s.SetProposalStatus(ctx, "local", upd2.ID, store.ProposalRejected, "agent", "", 0, store.ProposalStale); err == nil {
+		t.Error("decided_by agent accepted")
+	}
+	// Undo keeps who decided and the entry the rule wrote (ADR-0019).
+	un, err := s.SetProposalStatus(ctx, "local", create.ID, store.ProposalUndone, "", "", 0, store.ProposalApproved)
+	if err != nil || un.Status != store.ProposalUndone || un.DecidedBy != "rule:R1" || un.ResultEntryID != "E9" || un.ResultVersion != 1 ||
+		un.DecidedAt == nil || !un.DecidedAt.Equal(*ap.DecidedAt) {
+		t.Fatalf("undo: %+v %v", un, err)
+	}
+	rej, err := s.SetProposalStatus(ctx, "local", upd2.ID, store.ProposalRejected, store.DecidedByUser, "", 0, store.ProposalStale)
+	if err != nil || rej.DecidedBy != store.DecidedByUser {
+		t.Fatalf("reject: %+v %v", rej, err)
+	}
+	if p, _ := s.GetProposal(ctx, "local", upd1.ID); p.DecidedBy != "" {
+		t.Errorf("superseded proposal has decided_by %q", p.DecidedBy)
 	}
 	if _, err := s.GetProposal(ctx, "other", create.ID); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("other owner: %v", err)
@@ -1254,5 +1273,132 @@ func testImportedLedgers(t *testing.T, h Harness) {
 	}
 	if r := verifyStored(t, s, "user:x"); !r.OK {
 		t.Errorf("verify: %+v", r)
+	}
+}
+
+func newRule(t *testing.T, id, owner, agent string, cats ...string) rules.Rule {
+	t.Helper()
+	r, err := rules.New(rules.Input{AgentID: agent, Kinds: []string{"create", "update"}, Categories: cats,
+		Scopes: []string{"agent", "workspace:*"}, DailyCap: 3}, id, owner, time.Date(2026, 11, 29, 9, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+// Rules are immutable, one unrevoked per agent; a new one revokes the old
+// one in the same transaction (ADR-0019).
+func testRulesReplaceAndRevoke(t *testing.T, h Harness) {
+	s := h.Open(t)
+	exp := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	r1 := newRule(t, "R1", "local", "claude-code", "style")
+	r1.ExpiresAt = &exp
+	got, err := s.ReplaceRule(ctx, r1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, r1) {
+		t.Fatalf("round trip:\n got %+v\nwant %+v", got, r1)
+	}
+	if cur, _ := s.CurrentRule(ctx, "local", "claude-code"); cur == nil || cur.ID != "R1" {
+		t.Fatalf("current = %+v", cur)
+	}
+	r2, err := s.ReplaceRule(ctx, newRule(t, "R2", "local", "claude-code", "style", "preference"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if old, _ := s.GetRule(ctx, "local", "R1"); old.RevokedAt == nil {
+		t.Error("previous rule not revoked")
+	}
+	if cur, _ := s.CurrentRule(ctx, "local", "claude-code"); cur == nil || cur.ID != r2.ID {
+		t.Errorf("current after replace = %+v", cur)
+	}
+	if _, err := s.ReplaceRule(ctx, newRule(t, "R3", "local", "codex", "context")); err != nil {
+		t.Fatal(err)
+	}
+	if all, _ := s.ListRules(ctx, "local", ""); len(all) != 3 || all[0].ID != "R3" {
+		t.Errorf("all newest first = %+v", all)
+	}
+	if mine, _ := s.ListRules(ctx, "local", "claude-code"); len(mine) != 2 || mine[0].ID != "R2" || mine[1].ID != "R1" {
+		t.Errorf("claude-code = %+v", mine)
+	}
+	rv, err := s.RevokeRule(ctx, "local", "R2")
+	if err != nil || rv.RevokedAt == nil {
+		t.Fatalf("revoke: %+v %v", rv, err)
+	}
+	if _, err := s.RevokeRule(ctx, "local", "R2"); !errors.Is(err, store.ErrInvalidState) {
+		t.Errorf("revoke twice: %v", err)
+	}
+	if cur, _ := s.CurrentRule(ctx, "local", "claude-code"); cur != nil {
+		t.Errorf("current after revoke = %+v", cur)
+	}
+	if _, err := s.GetRule(ctx, "other", "R3"); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("other owner: %v", err)
+	}
+	if _, err := s.RevokeRule(ctx, "other", "R3"); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("revoke other owner's: %v", err)
+	}
+	if l, _ := s.ListRules(ctx, "other", ""); len(l) != 0 {
+		t.Errorf("other owner lists %+v", l)
+	}
+	bad := newRule(t, "R4", "local", "claude-code", "style")
+	bad.Categories = []profile.Category{profile.CategoryBoundary}
+	if _, err := s.ReplaceRule(ctx, bad); !errors.Is(err, rules.ErrInvalid) {
+		t.Errorf("boundary rule stored: %v", err)
+	}
+	// A failed replace leaves the agent's rule as it was.
+	if _, err := s.ReplaceRule(ctx, newRule(t, "R5", "local", "codex", "style")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.InTx(ctx, func(tx store.Tx) error {
+		if _, err := tx.ReplaceRule(ctx, newRule(t, "R6", "local", "codex", "style")); err != nil {
+			return err
+		}
+		return errors.New("roll back")
+	}); err == nil {
+		t.Fatal("tx did not fail")
+	}
+	if cur, _ := s.CurrentRule(ctx, "local", "codex"); cur == nil || cur.ID != "R5" {
+		t.Errorf("after rollback current = %+v", cur)
+	}
+}
+
+// RuleUsage counts a rule's approvals since a time and finds the last one.
+func testRuleUsage(t *testing.T, h Harness) {
+	s := h.Open(t)
+	if _, err := s.ReplaceRule(ctx, newRule(t, "R1", "local", "claude-code", "style")); err != nil {
+		t.Fatal(err)
+	}
+	u, err := s.RuleUsage(ctx, "local", "R1", time.Time{})
+	if err != nil || u.Approved != 0 || u.LastUsedAt != nil {
+		t.Fatalf("unused = %+v %v", u, err)
+	}
+	k, _ := s.CreateKey(ctx, "local", newKey("claude-code", 'a', store.KeyApproved))
+	var decided []time.Time
+	for i, by := range []string{"rule:R1", "rule:R1", store.DecidedByUser, "rule:R2"} {
+		p, err := s.CreateProposal(ctx, "local", store.Proposal{AgentID: "claude-code", KeyID: k.ID, Kind: store.ProposeCreate,
+			Draft: draftOf(fmt.Sprint(i)), Reason: "r"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err = s.SetProposalStatus(ctx, "local", p.ID, store.ProposalApproved, by, fmt.Sprintf("E%d", i), 1, store.ProposalPending)
+		if err != nil {
+			t.Fatal(err)
+		}
+		decided = append(decided, *p.DecidedAt)
+	}
+	u, err = s.RuleUsage(ctx, "local", "R1", time.Time{})
+	if err != nil || u.Approved != 2 || u.LastUsedAt == nil || !u.LastUsedAt.Equal(decided[1]) {
+		t.Fatalf("all time = %+v %v, want 2 and last %v", u, err, decided[1])
+	}
+	// Only decisions after since count; the last use is still reported.
+	if u, _ = s.RuleUsage(ctx, "local", "R1", decided[0]); u.Approved != 1 || u.LastUsedAt == nil {
+		t.Errorf("since first = %+v", u)
+	}
+	if u, _ = s.RuleUsage(ctx, "local", "R1", decided[1]); u.Approved != 0 || u.LastUsedAt == nil {
+		t.Errorf("since last = %+v", u)
+	}
+	if u, _ = s.RuleUsage(ctx, "other", "R1", time.Time{}); u.Approved != 0 || u.LastUsedAt != nil {
+		t.Errorf("other owner = %+v", u)
 	}
 }

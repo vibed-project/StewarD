@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/oklog/ulid/v2"
@@ -14,7 +15,7 @@ import (
 	"github.com/vibed-project/StewarD/internal/store"
 )
 
-const proposalColumns = `id, owner_id, agent_id, key_id, kind, target_entry_id, target_version, draft, reason, status, created_at, decided_at, result_entry_id, result_version`
+const proposalColumns = `id, owner_id, agent_id, key_id, kind, target_entry_id, target_version, draft, reason, status, created_at, decided_at, result_entry_id, result_version, decided_by`
 
 func (s *Store) GetProposal(ctx context.Context, ownerID, id string) (store.Proposal, error) {
 	return s.reader().GetProposal(ctx, ownerID, id)
@@ -33,9 +34,9 @@ func (s *Store) CreateProposal(ctx context.Context, ownerID string, p store.Prop
 	return out, err
 }
 
-func (s *Store) SetProposalStatus(ctx context.Context, ownerID, id string, to store.ProposalStatus, resultID string, resultVersion int, from ...store.ProposalStatus) (out store.Proposal, err error) {
+func (s *Store) SetProposalStatus(ctx context.Context, ownerID, id string, to store.ProposalStatus, decidedBy, resultID string, resultVersion int, from ...store.ProposalStatus) (out store.Proposal, err error) {
 	err = s.inTx(ctx, func(t *tx) error {
-		out, err = t.SetProposalStatus(ctx, ownerID, id, to, resultID, resultVersion, from...)
+		out, err = t.SetProposalStatus(ctx, ownerID, id, to, decidedBy, resultID, resultVersion, from...)
 		return err
 	})
 	return out, err
@@ -117,20 +118,23 @@ func (t *tx) CreateProposal(ctx context.Context, ownerID string, p store.Proposa
 	}
 	p.ID, p.OwnerID, p.Status, p.CreatedAt = ulid.Make().String(), ownerID, store.ProposalPending, now
 	p.DecidedAt, p.ResultEntryID, p.ResultVersion = nil, "", 0
-	if _, err := t.q.ExecContext(ctx, `INSERT INTO proposals (`+proposalColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, NULL, NULL, NULL)`,
+	if _, err := t.q.ExecContext(ctx, `INSERT INTO proposals (`+proposalColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, NULL, NULL, NULL, NULL)`,
 		p.ID, ownerID, p.AgentID, p.KeyID, string(p.Kind), target, version, draft, p.Reason, formatTime(now)); err != nil {
 		return store.Proposal{}, fmt.Errorf("sqlite: create proposal: %w", err)
 	}
 	return p, nil
 }
 
-func (t *tx) SetProposalStatus(ctx context.Context, ownerID, id string, to store.ProposalStatus, resultID string, resultVersion int, from ...store.ProposalStatus) (store.Proposal, error) {
+func (t *tx) SetProposalStatus(ctx context.Context, ownerID, id string, to store.ProposalStatus, decidedBy, resultID string, resultVersion int, from ...store.ProposalStatus) (store.Proposal, error) {
 	p, err := t.GetProposal(ctx, ownerID, id)
 	if err != nil {
 		return store.Proposal{}, err
 	}
 	if !slices.Contains(from, p.Status) {
 		return store.Proposal{}, fmt.Errorf("%w: proposal %s is %s", store.ErrInvalidState, id, p.Status)
+	}
+	if decidedBy != "" && decidedBy != store.DecidedByUser && !strings.HasPrefix(decidedBy, "rule:") {
+		return store.Proposal{}, fmt.Errorf("sqlite: decided_by %q: want user or rule:<id>", decidedBy)
 	}
 	if (to == store.ProposalApproved) != (resultID != "") {
 		return store.Proposal{}, errors.New("sqlite: an approved proposal needs the resulting entry, other states none")
@@ -139,12 +143,25 @@ func (t *tx) SetProposalStatus(ctx context.Context, ownerID, id string, to store
 	if resultID != "" {
 		rid, rver = resultID, resultVersion
 	}
+	if to == store.ProposalUndone { // keeps the entry the rule wrote
+		rid, rver = p.ResultEntryID, p.ResultVersion
+	}
+	var by any = p.DecidedBy
+	if decidedBy != "" {
+		by = decidedBy
+	}
+	if by == "" {
+		by = nil
+	}
 	var decided any = formatTime(t.now())
 	if to == store.ProposalStale {
 		decided = nil // still open for a decision
 	}
-	if _, err := t.q.ExecContext(ctx, `UPDATE proposals SET status = ?, decided_at = ?, result_entry_id = ?, result_version = ?
-		WHERE owner_id = ? AND id = ?`, string(to), decided, rid, rver, ownerID, id); err != nil {
+	if to == store.ProposalUndone {
+		decided = optTime(p.DecidedAt) // when the rule decided; its daily cap counts that
+	}
+	if _, err := t.q.ExecContext(ctx, `UPDATE proposals SET status = ?, decided_at = ?, result_entry_id = ?, result_version = ?, decided_by = ?
+		WHERE owner_id = ? AND id = ?`, string(to), decided, rid, rver, by, ownerID, id); err != nil {
 		return store.Proposal{}, fmt.Errorf("sqlite: update proposal: %w", err)
 	}
 	return t.GetProposal(ctx, ownerID, id)
@@ -158,14 +175,16 @@ func scanProposal(r scanner) (store.Proposal, error) {
 		version, resultVer   sql.NullInt64
 		created              string
 		decided, resultEntry sql.NullString
+		decidedBy            sql.NullString
 	)
 	if err := r.Scan(&p.ID, &p.OwnerID, &p.AgentID, &p.KeyID, &kind, &target, &version, &draft, &p.Reason, &status,
-		&created, &decided, &resultEntry, &resultVer); err != nil {
+		&created, &decided, &resultEntry, &resultVer, &decidedBy); err != nil {
 		return store.Proposal{}, err
 	}
 	p.Kind, p.Status = store.ProposalKind(kind), store.ProposalStatus(status)
 	p.TargetEntryID, p.TargetVersion = target.String, int(version.Int64)
 	p.ResultEntryID, p.ResultVersion = resultEntry.String, int(resultVer.Int64)
+	p.DecidedBy = decidedBy.String
 	if draft.Valid {
 		var d store.EntryDraft
 		if err := json.Unmarshal([]byte(draft.String), &d); err != nil {

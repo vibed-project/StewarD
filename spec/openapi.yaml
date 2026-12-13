@@ -612,7 +612,7 @@ paths:
     parameters:
       - { name: agent_id, in: path, required: true, schema: { type: string } }
     post:
-      summary: Revoke all of the agent's keys and its active grant
+      summary: Revoke all of the agent's keys, its active grant and its approval rule
       responses:
         "200":
           description: The agent after revocation

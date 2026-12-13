@@ -61,8 +61,11 @@ complete. M6 added CI on every PR, the release workflow, compatibility
 rules for 0.x, verification of imported ledgers and their import
 records, and the refusal of a newer database. M7 is in progress:
 approval rules for agent suggestions and undo, decided in ADR-0019 and
-specified in [spec/proposals.md](spec/proposals.md#approval-rules); not
-implemented yet. M5:
+specified in [spec/proposals.md](spec/proposals.md#approval-rules).
+Rules are stored (`internal/rules`, store `RuleReader`/`RuleWriter`,
+migrations SQLite 0008 and Postgres 0009, `stewardd rules`,
+`/v1/rules`) and proposals record `decided_by`; applying rules at
+propose time, undo and the UI are not implemented yet. M5:
 export, import, forget and erase are decided in ADR-0017 and specified
 in [spec/export.md](spec/export.md). Export (`internal/export`,
 `stewardd export`, `POST /v1/export`), offline verification

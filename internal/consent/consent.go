@@ -1,9 +1,11 @@
 // Package consent holds the user's decisions about agents: approving and
-// revoking client keys, issuing keys, setting and revoking grants, and
-// deciding access requests. The REST API and the CLI both use it, so the
-// rules in ADR-0007 live in one place. Every operation is one transaction.
+// revoking client keys, issuing keys, setting and revoking grants,
+// deciding access requests, and setting and revoking approval rules. The
+// REST API and the CLI both use it, so the rules in ADR-0007 and ADR-0019
+// live in one place. Every operation is one transaction.
 //
-// Normative references: spec/access.md, docs/adr/ADR-0006, ADR-0007.
+// Normative references: spec/access.md, spec/proposals.md,
+// docs/adr/ADR-0006, ADR-0007, ADR-0019.
 package consent
 
 import (
@@ -146,8 +148,8 @@ func (s *Service) RevokeKey(ctx context.Context, keyID string) (k store.ClientKe
 	return k, err
 }
 
-// RevokeAgent revokes all of the agent's keys and its grant. An agent with
-// no keys and no grant is ErrNotFound.
+// RevokeAgent revokes all of the agent's keys, its grant and its approval
+// rule. An agent with no keys and no grant is ErrNotFound.
 func (s *Service) RevokeAgent(ctx context.Context, agentID string) error {
 	return s.store.InTx(ctx, func(tx store.Tx) error {
 		keys, err := tx.ListKeys(ctx, s.ownerID, agentID)
@@ -170,6 +172,15 @@ func (s *Service) RevokeAgent(ctx context.Context, agentID string) error {
 		}
 		if g != nil {
 			if _, err := tx.RevokeGrant(ctx, s.ownerID, g.ID); err != nil {
+				return err
+			}
+		}
+		r, err := tx.CurrentRule(ctx, s.ownerID, agentID)
+		if err != nil {
+			return err
+		}
+		if r != nil {
+			if _, err := tx.RevokeRule(ctx, s.ownerID, r.ID); err != nil {
 				return err
 			}
 		}

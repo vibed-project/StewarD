@@ -9,9 +9,9 @@ import (
 
 var _ store.AccountEraser = (*tx)(nil)
 
-// EraseOwner implements store.AccountEraser. The ledger and grants are
-// deleted by steward_erase_owner, the only path their triggers let
-// through (migration 0007).
+// EraseOwner implements store.AccountEraser. The ledger, grants, imported
+// ledgers and rules are deleted by steward_erase_owner, the only path
+// their triggers let through (migrations 0007 to 0009).
 func (t *tx) EraseOwner(ctx context.Context, ownerID, erasedBy string, keepUser bool) error {
 	if err := t.lock(ctx, ownerID, true); err != nil {
 		return err
