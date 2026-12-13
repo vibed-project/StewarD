@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# helm-lint.sh — lint and render deploy/helm/steward with the kind values
-# and with every option on. Uses the host helm, else a helm container.
+# helm-lint.sh — lint and render deploy/helm/steward with the kind values,
+# with every option on and with a shared Gateway API Gateway, then check the
+# Ingress and Gateway API switches. Uses the host helm, else a helm container.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -13,7 +14,7 @@ else
 	helm() { podman run --rm -v "${REPO_ROOT}:/src:Z" -w /src docker.io/alpine/helm:3.19.0 "$@"; }
 fi
 
-for values in "${CHART}/examples/kind-values.yaml" "${CHART}/ci/all-values.yaml"; do
+for values in "${CHART}/examples/kind-values.yaml" "${CHART}"/ci/*-values.yaml; do
 	helm lint --strict "${CHART}" -f "${values}"
 	helm template lint "${CHART}" -f "${values}" >/dev/null
 done
@@ -26,5 +27,42 @@ fi
 if helm template lint "${CHART}" -f "${CHART}/ci/all-values.yaml" --set publicURL=http://steward.example.org >/dev/null 2>&1; then
 	echo "helm-lint: an http publicURL should fail" >&2
 	exit 1
+fi
+
+fail() { echo "helm-lint: $*" >&2; exit 1; }
+render() { helm template lint "${CHART}" "$@"; }
+has() { grep -qx -- "$1" <<<"$2"; }
+
+# Gateway API off by default: no HTTPRoute or Gateway.
+out="$(render -f "${CHART}/examples/kind-values.yaml")"
+has "kind: HTTPRoute" "${out}" && fail "gateway off: rendered an HTTPRoute"
+has "kind: Gateway" "${out}" && fail "gateway off: rendered a Gateway"
+has "kind: Ingress" "${out}" && fail "ingress off: rendered an Ingress"
+
+# On, attached to a shared Gateway: the route, no Gateway of its own.
+out="$(render -f "${CHART}/ci/gateway-values.yaml")"
+has "kind: HTTPRoute" "${out}" || fail "gateway on: no HTTPRoute"
+has "kind: Gateway" "${out}" && fail "gateway on: rendered a Gateway without create"
+has "    - name: eg" "${out}" || fail "gateway on: parentRefs not rendered"
+has '    - "steward.example.org"' "${out}" || fail "gateway on: hostname is not publicURL's host"
+has "kind: Ingress" "${out}" && fail "gateway on: rendered an Ingress"
+
+# The guard: enabled without parentRefs or create fails with a clear message.
+if err="$(render -f "${CHART}/ci/gateway-values.yaml" --set gateway.parentRefs=null 2>&1)"; then
+	fail "gateway without parentRefs should fail"
+fi
+grep -q "gateway.enabled needs gateway.parentRefs" <<<"${err}" || fail "gateway guard: unexpected error: ${err}"
+
+# Create: a Gateway of the release's own, with an HTTPS listener, and the
+# route attached to it; the Ingress still renders next to it.
+out="$(render -f "${CHART}/ci/all-values.yaml")"
+has "kind: Gateway" "${out}" || fail "gateway create: no Gateway"
+has "  gatewayClassName: example" "${out}" || fail "gateway create: gatewayClassName not set"
+has "      protocol: HTTPS" "${out}" || fail "gateway create: no HTTPS listener"
+has "      port: 443" "${out}" || fail "gateway create: listener port is not 443"
+has "      name: lint-steward" "${out}" || fail "gateway create: route not attached to the Gateway"
+has "kind: Ingress" "${out}" || fail "ingress on: no Ingress"
+if render -f "${CHART}/ci/all-values.yaml" --set gateway.create.gatewayClassName= >/dev/null 2>&1; then
+	fail "gateway create without gatewayClassName should fail"
 fi
 echo "helm-lint: ok"

@@ -1,0 +1,38 @@
+{{- if and .Values.gateway.enabled .Values.gateway.create.enabled }}
+{{- $port := (urlParse (include "steward.publicURL" .)).host | splitList ":" | rest | first | default "" }}
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: {{ include "steward.fullname" . }}
+  labels:
+    {{- include "steward.labels" . | nindent 4 }}
+  {{- with .Values.gateway.create.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  gatewayClassName: {{ required "gateway.create.gatewayClassName is required with gateway.create.enabled" .Values.gateway.create.gatewayClassName }}
+  listeners:
+    {{- if .Values.gateway.create.tlsSecret }}
+    - name: https
+      protocol: HTTPS
+      port: {{ $port | default "443" | int }}
+      hostname: {{ include "steward.publicHost" . | quote }}
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - kind: Secret
+            name: {{ .Values.gateway.create.tlsSecret }}
+      allowedRoutes:
+        namespaces:
+          from: Same
+    {{- else }}
+    - name: http
+      protocol: HTTP
+      port: 80
+      hostname: {{ include "steward.publicHost" . | quote }}
+      allowedRoutes:
+        namespaces:
+          from: Same
+    {{- end }}
+{{- end }}

@@ -70,9 +70,38 @@ ingress:
   # The host is taken from publicURL. A Secret for the ingress certificate:
   tlsSecret: ""
 
+# Gateway API (gateway.networking.k8s.io/v1): an HTTPRoute for publicURL's
+# host, for any conformant implementation (Envoy Gateway, for example).
+# Needs the Gateway API CRDs in the cluster. Can be used instead of, or
+# next to, the Ingress.
+gateway:
+  enabled: false
+  # The Gateway(s) the route attaches to, as HTTPRoute parentRefs, e.g.
+  # - name: eg
+  #   namespace: envoy-gateway-system
+  #   sectionName: https
+  # Required unless create.enabled.
+  parentRefs: []
+  # Defaults to publicURL's host. Requests for any other host are refused
+  # by StewarD (403 forbidden_host) anyway.
+  hostnames: []
+  annotations: {}
+  # Create a Gateway for this release only, for simple installs. Its
+  # listener uses publicURL's host; the route attaches to it.
+  create:
+    enabled: false
+    gatewayClassName: ""
+    # A kubernetes.io/tls Secret in the release namespace: HTTPS listener on
+    # publicURL's port (443 by default). Empty: HTTP listener on port 80,
+    # for TLS terminated in front of the Gateway.
+    tlsSecret: ""
+    annotations: {}
+
 networkPolicy:
   enabled: true
-  # Peers allowed to reach the HTTP port; empty allows any.
+  # Peers allowed to reach the HTTP port; empty allows any. To admit only
+  # your ingress or Gateway API controller, select the namespace its proxy
+  # pods run in, e.g. envoy-gateway-system for Envoy Gateway.
   ingressFrom: []
   # Outbound TCP ports, besides DNS: Postgres and the issuer.
   egressPorts: [443, 5432]

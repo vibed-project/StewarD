@@ -5,6 +5,16 @@
 Take your data with you, or remove it for good. ADR-0017, spec/export.md,
 docs/guides/export-your-data.md.
 
+- **Gateway API in the Helm chart.** `gateway.enabled` renders an
+  `HTTPRoute` (`gateway.networking.k8s.io/v1`) for `publicURL`'s host,
+  attached to `gateway.parentRefs` or to a Gateway the chart creates
+  (`gateway.create.gatewayClassName`, optional `tlsSecret`). It works
+  with any conformant implementation; the deploy guide uses Envoy
+  Gateway. Off by default; the Ingress does not change. The docs, CI
+  values and examples no longer use the retired ingress-nginx
+  controller, and `networkPolicy.ingressFrom` is documented as
+  matching whichever controller forwards to StewarD.
+
 - **Export.** `stewardd export [--out FILE]`, `POST /v1/export` and
   **Export all my data** in the web UI write one `steward-export/1`
   JSON file: every entry version, keys without hashes, grants,

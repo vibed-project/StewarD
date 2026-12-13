@@ -1,4 +1,6 @@
-# Lint fixture: every optional part of the chart switched on.
+# Lint fixture: every optional part of the chart switched on, the Ingress and
+# the Gateway API route with a Gateway of its own (ci/gateway-values.yaml
+# attaches to a shared Gateway instead).
 image:
   tag: "1.0.0"
 publicURL: https://steward.example.org
@@ -25,13 +27,24 @@ extraCA:
   configMap: corp-ca
 ingress:
   enabled: true
-  className: nginx
+  className: example
   tlsSecret: steward-cert
+gateway:
+  enabled: true
+  hostnames: [steward.example.org]
+  annotations:
+    example.org/owner: platform
+  create:
+    enabled: true
+    gatewayClassName: example
+    tlsSecret: steward-cert
+    annotations:
+      example.org/owner: platform
 networkPolicy:
   ingressFrom:
     - namespaceSelector:
         matchLabels:
-          kubernetes.io/metadata.name: ingress-nginx
+          kubernetes.io/metadata.name: envoy-gateway-system
   egressTo:
     - ipBlock:
         cidr: 10.0.0.0/8

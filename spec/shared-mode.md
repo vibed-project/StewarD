@@ -187,8 +187,11 @@ external Postgres and an external issuer:
   and the OIDC client secret come from existing Secrets
   (`database.existingSecret`, `oidc.existingSecret`), never from values.
 - `publicURL` must be `https://host[:port]`; rendering fails otherwise.
-  An optional Ingress uses its host.
-- TLS is terminated by the ingress, or by the pod from a
+  An optional Gateway API HTTPRoute (`gateway`, attached to the
+  `gateway.parentRefs` Gateways or to a Gateway the chart creates with
+  `gateway.create`) and an optional Ingress use its host. Rendering
+  fails if `gateway.enabled` has neither parentRefs nor create.
+- TLS is terminated by the Gateway or the ingress, or by the pod from a
   `kubernetes.io/tls` Secret (`tls.existingSecret`).
 - `extraCA.configMap` adds CA certificates to trust, for an issuer with
   a private CA (`SSL_CERT_DIR`).
