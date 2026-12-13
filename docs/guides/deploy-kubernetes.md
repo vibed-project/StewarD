@@ -1,9 +1,9 @@
 ---
-sidebar_position: 8
-title: Deploying shared mode
+sidebar_position: 7
+title: Deploy on Kubernetes
 ---
 
-# Deploying shared mode
+# Deploy on Kubernetes
 
 How to run a [shared StewarD](shared-mode.md) on Kubernetes with the
 Helm chart. One release serves one organization. You provide Postgres
@@ -70,12 +70,51 @@ ingress:
   tlsSecret: steward-tls
 ```
 
+To see the configuration file the chart will generate before you
+install:
+
+```sh
+helm template steward deploy/helm/steward -n steward -f values.yaml \
+  --show-only templates/configmap.yaml
+```
+
+```yaml
+data:
+  config.yaml: |
+    database:
+      url_env: STEWARD_DATABASE_URL
+    listen: :7480
+    mode: shared
+    oidc:
+      allowed_groups:
+      - steward-users
+      client_id: steward
+      client_secret_file: /etc/steward/oidc/client-secret
+      extra_scopes: []
+      groups_claim: groups
+      issuer: https://idp.example.org/realms/acme
+    public_url: https://steward.example.org
+    roles:
+      org_admin:
+      - steward-admins
+      teams:
+        platform:
+          admins:
+          - team-platform-leads
+          members:
+          - team-platform
+```
+
+Then install, and wait for the pod to be ready:
+
 ```sh
 helm install steward deploy/helm/steward -n steward -f values.yaml
+kubectl -n steward rollout status deployment/steward
+curl https://steward.example.org/readyz
 ```
 
 The chart turns these values into the configuration file described in
-[Shared mode](shared-mode.md#configuration). Rendering fails if a
+[Configuration and environment](../reference/configuration.md#configuration-file). Rendering fails if a
 required value is missing or `publicURL` is not `https://host[:port]`.
 All values, with comments:
 [`values.yaml`](https://github.com/vibed-project/StewarD/blob/main/deploy/helm/steward/values.yaml).
@@ -117,7 +156,8 @@ A changed configuration rolls the pods.
 ## Upgrades
 
 Install the new image tag with `helm upgrade`. Migrations run when the
-new pods start; they are forward only, so take a database backup first.
+new pods start; they are forward only, so take a database backup first
+(see [Data, backups and upgrades](../operations/data.md)).
 
 ## Trying it on kind
 

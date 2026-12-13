@@ -74,11 +74,27 @@ placeholder packages or tools that return "not implemented".
 Every PR that adds or changes user-visible behaviour (a `feat`, or a
 `fix` that changes how something is used, configured, deployed or what
 it outputs) updates the website docs in `docs/` in the same PR. If no
-docs change is needed, say why in the PR description. Pages in `docs/`
-keep Docusaurus front matter (`title`, `sidebar_position`), link to each
-other and to `docs/adr/` with relative paths, and link to `spec/` and
-other files outside `docs/` with full GitHub URLs. Document only what
-`main` does; mark unfinished milestones as preview.
+docs change is needed, say why in the PR description.
+
+- **Structure.** `docs/` follows four kinds of page: Get started
+  (`intro`, `install`, `quickstart`), `concepts/` (what things are and
+  why), `guides/` (one task each, with copy-pasteable steps and the
+  output to expect) and `reference/` (every command, flag, tool, route
+  and key), plus `operations/`. Put a new page in the folder whose kind
+  it is.
+- **Sidebar.** [website/sidebars.ts](website/sidebars.ts) is the
+  sidebar on vibed.run, which vendors it. Add every new page there, or
+  it will not be in the navigation. ADRs in `docs/adr/` stay out of the
+  sidebar; `reference/design-decisions.md` links to them.
+- **Front matter and links.** Pages keep Docusaurus front matter
+  (`title`, `sidebar_position`; `_category_.json` per folder), link to
+  each other with relative paths, and link to `spec/`, `docs/adr/` and
+  other files outside the user docs with full GitHub URLs. Explain
+  behaviour in the docs instead of pointing readers at ADR numbers.
+- **Examples.** Show real commands, requests and output from a build of
+  `main` (run `stewardd` against a throwaway `--db` or
+  `XDG_DATA_HOME`), and keep ids consistent within a page. Document only
+  what `main` does; mark unfinished milestones as preview.
 
 ## Rules
 

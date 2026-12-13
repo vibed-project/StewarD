@@ -5,7 +5,7 @@
 One StewarD serves an organization: people sign in through OIDC, each
 keeps their own profile, agents and ledger, and admins maintain org and
 team entries. Local mode does not change. ADR-0013/0014/0015/0016,
-spec/shared-mode.md, docs/shared-mode.md, docs/deploying.md.
+spec/shared-mode.md, docs/guides/shared-mode.md, docs/guides/deploy-kubernetes.md.
 
 - **Shared mode.** `stewardd serve --config steward.yaml` with
   `mode: shared`: Postgres, an OIDC provider, a public URL that every
@@ -73,7 +73,7 @@ spec/proposals.md.
 ## Unreleased — M2 (consent and identity)
 
 A new agent gets nothing until you approve it, and revoking stops its
-next read. ADR-0006/0007/0008, spec/access.md, docs/security-model.md.
+next read. ADR-0006/0007/0008, spec/access.md, docs/operations/security.md.
 
 - **Client keys.** `stewardd mcp` creates a key file on first start
   (`--key-file` to choose it) and registers the key as waiting; HTTP

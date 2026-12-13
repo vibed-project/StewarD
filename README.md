@@ -13,7 +13,7 @@ what, when, and for what purpose.
 > M3 (proposals and typed contracts) are complete for one user on one
 > machine: per-client keys you approve, grants per agent, typed
 > expectations and boundaries, and agents that suggest changes you
-> approve. M4 adds [shared mode](docs/shared-mode.md): one StewarD for an
+> approve. M4 adds [shared mode](docs/guides/shared-mode.md): one StewarD for an
 > organization, with Postgres, OIDC sign-in, org and team entries, hiveD
 > agents and a Helm chart. See [Limits](#limits).
 
@@ -31,9 +31,12 @@ what, when, and for what purpose.
 
 StewarD works on its own with any MCP client.
 
-**Documentation:** [docs/](docs/intro.md) (quickstart, entries and
-suggestions, connecting clients, the ledger, the security model, shared
-mode, deploying).
+**Documentation:** [docs/](docs/intro.md), also on
+[vibed.run](https://vibed.run/steward/): install and quickstart,
+concepts, how-to guides (connecting clients, managing access, typed
+expectations, suggestions, the ledger, shared mode, Kubernetes, hiveD),
+reference (CLI, MCP tools, HTTP API, configuration) and the security
+model.
 
 ## Quickstart
 
@@ -53,7 +56,7 @@ Open the link `stewardd ui` printed, and add a few entries, for example:
 | style | One agent: `codex` | Detailed reviews with file and line references. |
 | expectation | All my agents | Done means tests pass and docs are updated. |
 
-Then connect your agents; see [docs/connecting-clients.md](docs/connecting-clients.md).
+Then connect your agents; see [docs/guides/connect-clients.md](docs/guides/connect-clients.md).
 The short version for Claude Code:
 
 ```sh
@@ -136,14 +139,14 @@ records is detectable:
 stewardd ledger verify
 ```
 
-See [docs/ledger.md](docs/ledger.md) for keeping the head hash so that
+See [docs/guides/verify-ledger.md](docs/guides/verify-ledger.md) for keeping the head hash so that
 removal of the newest records is detectable too.
 
 ## Commands
 
 ```
 stewardd serve  [--db PATH] [--addr 127.0.0.1:7474]
-stewardd serve  --config steward.yaml  # shared mode: see docs/shared-mode.md
+stewardd serve  --config steward.yaml  # shared mode: see docs/guides/shared-mode.md
 stewardd ui     [--db PATH] [--addr 127.0.0.1:7474] [--open]
 stewardd mcp    --agent ID [--workspace ID] [--key-file PATH] [--db PATH]
 stewardd mcp    --remote URL --key-file PATH [--workspace ID]   # shared StewarD
@@ -169,8 +172,8 @@ UI and REST API (`admin.token`) sits next to it; client keys are in
   from borrowing an approved agent's name, and stop agents from approving
   themselves through the API or the CLI. They do not stop code running
   as you that reads the key files, the token or the database directly.
-  Separate OS users, or [shared mode](docs/shared-mode.md), give real
-  separation. See [docs/security-model.md](docs/security-model.md).
+  Separate OS users, or [shared mode](docs/guides/shared-mode.md), give real
+  separation. See [docs/operations/security.md](docs/operations/security.md).
 - **One key file per agent name by default.** Two installs started with
   the same `--agent` share a key unless you give each its own
   `--key-file`.
