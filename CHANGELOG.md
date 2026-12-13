@@ -57,6 +57,11 @@ docs/guides/export-your-data.md.
   the body. Postgres migration 0007 adds the `erasures` table and
   `steward_erase_owner`, the only path the ledger and grant triggers
   let a delete through.
+- **mindD profile lane, specified.** `spec/mindd-profile-lane.md`: how
+  mindD reads a user's profile with the forwarded hiveD run token and
+  maps entries to `PROFILE` items (boundaries kept apart, nothing
+  stored in mindD, one ledger record per read). No StewarD code
+  changes; mindD implements it.
 - **Migration 0006** (both drivers) allows the new record kinds; on
   SQLite it rebuilds the ledger table with its rows, hashes and
   append-only triggers.

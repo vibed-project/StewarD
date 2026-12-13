@@ -16,5 +16,6 @@ commit.
 | [export.md](export.md), [export.schema.json](export.schema.json) | Export document, offline verification, import, forget, erase | M5: export, verification, import, forget and erase implemented |
 | [mcp.md](mcp.md) | MCP resources and tools | M4 |
 | [resolved-view.schema.json](resolved-view.schema.json) | Resolve output (MCP, REST) | M3 |
+| [mindd-profile-lane.md](mindd-profile-lane.md) | How mindD's profile lane reads profiles and maps them to `PROFILE` items | M5: specified (mindD implements it) |
 | [hcp-mapping.md](hcp-mapping.md) | Human Context Protocol alignment | Stub |
 | [openapi.yaml](openapi.yaml) | REST API | M4 (draft) |
