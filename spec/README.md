@@ -16,7 +16,7 @@ draft and may change in a minor release.
 | [access.md](access.md) | Client keys, grants, resolve decision, access requests, admin token, hiveD run tokens | M4 |
 | [shared-mode.md](shared-mode.md) | Shared service: configuration, owners, users, login, sessions, roles | M4 |
 | [templates.md](templates.md) | Typed entries: templates, custom schemas, checks, comparators | M3 |
-| [proposals.md](proposals.md) | Agent proposals and their approval | M3 |
+| [proposals.md](proposals.md) | Agent proposals, their approval, approval rules and undo | M3; rules M7 (specified) |
 | [ledger.md](ledger.md) | `AccessEvent`, hash chain, verification, owner events | M3; owner events `export`, `forget` M5 |
 | [export.md](export.md), [export.schema.json](export.schema.json) | Export document, offline verification, import, forget, erase | M5: export, verification, import, forget and erase implemented |
 | [mcp.md](mcp.md) | MCP resources and tools | M4 |

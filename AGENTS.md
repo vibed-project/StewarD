@@ -59,7 +59,10 @@ or the spec must be changed in the same commit.
 M1–M5 and M6 (CI and the first release, 0.1.0, ADR-0018) are
 complete. M6 added CI on every PR, the release workflow, compatibility
 rules for 0.x, verification of imported ledgers and their import
-records, and the refusal of a newer database. M5:
+records, and the refusal of a newer database. M7 is in progress:
+approval rules for agent suggestions and undo, decided in ADR-0019 and
+specified in [spec/proposals.md](spec/proposals.md#approval-rules); not
+implemented yet. M5:
 export, import, forget and erase are decided in ADR-0017 and specified
 in [spec/export.md](spec/export.md). Export (`internal/export`,
 `stewardd export`, `POST /v1/export`), offline verification

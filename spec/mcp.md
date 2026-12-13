@@ -124,9 +124,12 @@ Annotations: `readOnlyHint: false`, `destructiveHint: false`,
 
 - Rules and statuses: [proposals.md](proposals.md). The caller needs an
   approved key and an active grant.
-- Stores a proposal for the user and writes no entry.
-- `structuredContent`: `{ "proposal_id", "status": "pending", "message" }`.
-  The text content repeats the message and the proposal id.
+- Stores a proposal for the user. It writes no entry unless one of the
+  user's approval rules approves it at once ([proposals.md](proposals.md#approval-rules)).
+- `structuredContent`: `{ "proposal_id", "status", "message" }` with
+  `status` `pending` or `approved`; when approved, also `entry_id` and
+  `version` of the written entry. The text content repeats the message
+  and the proposal id.
 - Refusals are tool errors, store nothing and reveal no entry content.
   A target the caller cannot see gets the same error as one that does
   not exist.

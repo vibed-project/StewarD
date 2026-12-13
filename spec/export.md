@@ -21,7 +21,7 @@ One JSON object, UTF-8, served as `application/json`.
 | grants | array of Grant ([access.md](access.md)) | `space = user` only. Revoked and expired grants included |
 | keys | array of ClientKey record ([access.md](access.md)) | `space = user` only. Never `key_hash`; the fingerprint is kept |
 | access_requests | array of access request ([access.md](access.md)) | `space = user` only |
-| proposals | array of Proposal record ([proposals.md](proposals.md)) | `space = user` only. Drafts of forgotten entries are absent |
+| proposals | array of Proposal record ([proposals.md](proposals.md)) | `space = user` only. Drafts of forgotten entries are absent. `decided_by` shows approvals by a rule |
 | ledger | Chain | `space = user` only. The owner's own chain |
 | imported_ledgers | array of Chain | `space = user` only. Chains brought in by earlier imports, oldest first |
 
@@ -121,6 +121,10 @@ files:
 Steps 1–6 are one transaction. Keys, grants, access requests and
 proposals in the file are not imported.
 
+Approval rules ([proposals.md](proposals.md#approval-rules)) are not
+part of `steward-export/1`: its top level is closed. Like grants, they
+would not be imported.
+
 | Interface | |
 |---|---|
 | `POST /v1/import` | Body: the file (`application/json`, at most 256 MiB). `client: rest`. `200 {from, entries, versions, skipped: [{id, version, scope}], ledgers, import_head?, event}`; `400 invalid`; `409 conflict`; `413 too_large` |
@@ -194,7 +198,8 @@ entry.
   store that cannot erase (SQLite) is 501 `unsupported`.
 - Both remove, in one transaction holding the owner's lock, every row
   with that `owner_id`: entries, entry versions, keys and hiveD
-  bindings, grants, access requests, proposals, sessions, the ledger
+  bindings, grants, approval rules, access requests, proposals,
+  sessions, the ledger
   and (from commit 5 on) imported chains. Org and team entries stay.
 - An `erasures` row records `owner_id`, `erased_at` and `erased_by`
   (an owner id). It holds no content. There is no API to read it: it
