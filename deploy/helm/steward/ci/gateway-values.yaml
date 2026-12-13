@@ -1,0 +1,22 @@
+# Lint fixture: the Gateway API route on a shared Gateway (here Envoy
+# Gateway's), without the Ingress.
+image:
+  tag: "1.0.0"
+publicURL: https://steward.example.org
+database:
+  existingSecret: steward-db
+oidc:
+  issuer: https://idp.example.org
+  clientID: steward
+  existingSecret: steward-oidc
+gateway:
+  enabled: true
+  parentRefs:
+    - name: eg
+      namespace: envoy-gateway-system
+      sectionName: https
+networkPolicy:
+  ingressFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: envoy-gateway-system
