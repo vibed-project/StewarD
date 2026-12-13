@@ -112,6 +112,12 @@ export const api = {
   updateEntry: (id: string, in_: EntryInput, s: Space = OWN) => request<Entry>("PUT", `${entriesBase(s)}/${enc(id)}`, in_),
   deleteEntry: (id: string, version: number, s: Space = OWN) =>
     request<Entry>("DELETE", `${entriesBase(s)}/${enc(id)}?version=${version}`),
+  /** Removes the entry and every version for good (spec/export.md, Forget). */
+  forgetEntry: (id: string, version: number, s: Space = OWN) =>
+    request<{ forgotten: { id: string; version: number }; scrubbed: boolean }>(
+      "DELETE",
+      `${entriesBase(s)}/${enc(id)}?version=${version}&forget=true`,
+    ),
   /** The entry at a version, looked up in each space in turn (a read may deliver org and team entries). */
   entryVersion: async (id: string, version: number, spaces: Space[] = [OWN]): Promise<Entry> => {
     let last: unknown = new Error("not found");
@@ -128,7 +134,7 @@ export const api = {
   users: () => request<{ users: User[] }>("GET", "/v1/users").then((r) => r.users),
   setUserDisabled: (ownerId: string, disabled: boolean) =>
     request<User>("POST", `/v1/users/${enc(ownerId)}/${disabled ? "disable" : "enable"}`),
-  ledger: (f: { agent?: string; entry?: string; kind?: "read" | "check" | "export" }) => {
+  ledger: (f: { agent?: string; entry?: string; kind?: "read" | "check" | "export" | "forget" }) => {
     const q = new URLSearchParams();
     if (f.agent) q.set("agent", f.agent);
     if (f.entry) q.set("entry", f.entry);

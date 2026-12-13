@@ -2,7 +2,7 @@
 
 ## Unreleased — M5 (in progress: your data)
 
-Take your data with you. ADR-0017, spec/export.md,
+Take your data with you, or remove it for good. ADR-0017, spec/export.md,
 docs/guides/export-your-data.md.
 
 - **Export.** `stewardd export [--out FILE]`, `POST /v1/export` and
@@ -16,6 +16,13 @@ docs/guides/export-your-data.md.
   `agent_id: "@owner"` and `kind: "export"`. `GET /v1/ledger?kind=export`
   lists them; `kind=check` now lists only checks. The agent list leaves
   them out. Earlier records keep their hashes.
+- **Forget an entry.** **Forget** in the web UI, `stewardd forget ID`
+  (terminal only) and `DELETE /v1/entries/{id}?version=N&forget=true`
+  remove an entry, live or deleted, with every version and the
+  suggestions about it. The ledger keeps its references and gains a
+  `forget` record. SQLite now runs with `secure_delete` and empties its
+  write-ahead log afterwards. Org and team admins forget space entries
+  the same way, without a ledger record.
 - **Migration 0006** (both drivers) allows the new record kinds; on
   SQLite it rebuilds the ledger table with its rows, hashes and
   append-only triggers.

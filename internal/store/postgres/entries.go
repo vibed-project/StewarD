@@ -35,6 +35,11 @@ func (s *Store) ListEntryVersions(ctx context.Context, ownerID string) ([]profil
 	return s.reader().ListEntryVersions(ctx, ownerID)
 }
 
+func (s *Store) ForgetEntry(ctx context.Context, ownerID, id string, expectedVersion int) (out profile.Entry, err error) {
+	err = s.inTx(ctx, func(t *tx) error { out, err = t.ForgetEntry(ctx, ownerID, id, expectedVersion); return err })
+	return out, err
+}
+
 func (s *Store) CreateEntry(ctx context.Context, ownerID string, e profile.Entry) (out profile.Entry, err error) {
 	err = s.inTx(ctx, func(t *tx) error { out, err = t.CreateEntry(ctx, ownerID, e); return err })
 	return out, err
@@ -226,6 +231,32 @@ func (t *tx) DeleteEntry(ctx context.Context, ownerID, id string, expectedVersio
 		return profile.Entry{}, err
 	}
 	return t.GetEntry(ctx, ownerID, id)
+}
+
+func (t *tx) ForgetEntry(ctx context.Context, ownerID, id string, expectedVersion int) (profile.Entry, error) {
+	if err := t.lock(ctx, ownerID, true); err != nil {
+		return profile.Entry{}, err
+	}
+	cur, err := t.GetEntry(ctx, ownerID, id)
+	if err != nil {
+		return profile.Entry{}, err
+	}
+	if cur.Version != expectedVersion {
+		return profile.Entry{}, fmt.Errorf("%w: entry %s is at version %d, expected %d", store.ErrConflict, id, cur.Version, expectedVersion)
+	}
+	for _, d := range []struct {
+		q    string
+		args []any
+	}{
+		{`DELETE FROM proposals WHERE owner_id = ? AND (target_entry_id = ? OR result_entry_id = ?)`, []any{ownerID, id, id}},
+		{`DELETE FROM entry_versions WHERE owner_id = ? AND entry_id = ?`, []any{ownerID, id}},
+		{`DELETE FROM entries WHERE owner_id = ? AND id = ?`, []any{ownerID, id}},
+	} {
+		if _, err := t.q.ExecContext(ctx, d.q, d.args...); err != nil {
+			return profile.Entry{}, fmt.Errorf("postgres: forget entry: %w", err)
+		}
+	}
+	return cur, nil
 }
 
 // liveAt returns the entry if it exists, is not deleted, and is at

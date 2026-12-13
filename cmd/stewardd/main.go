@@ -66,6 +66,9 @@ Usage:
   stewardd ledger verify [--db PATH | --file EXPORT] [--head-seq N --head-hash HEX] [--json]
       Recompute the ledger hash chain, or every chain in an export file,
       offline. Exit status 1 if one is broken.
+  stewardd forget ENTRY_ID [--db PATH]
+      Remove an entry and every version of it for good. Asks you to
+      confirm at a terminal.
   stewardd export [--db PATH] [--out FILE]
       Write all your data (every entry version, agents, grants, suggestions
       and the ledger) as one JSON file, to stdout or a new FILE.
@@ -113,6 +116,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		err = cmdUI(args[1:], stdout, stderr)
 	case "agents":
 		err = cmdAgents(ctx, args[1:], stdout, stderr)
+	case "forget":
+		err = cmdForget(ctx, args[1:], stdout, stderr)
 	case "export":
 		err = cmdExport(ctx, args[1:], stdout, stderr)
 	case "ledger":

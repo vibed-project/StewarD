@@ -16,6 +16,7 @@ prints a summary; every command takes `-h` for its flags.
 | [`agents`](#agents) | Lists, approves, adds and revokes agents |
 | [`ledger verify`](#ledger-verify) | Recomputes the ledger hash chain, in the database or in an export file |
 | [`export`](#export) | Writes all your data as one JSON file |
+| [`forget`](#forget) | Removes one entry and every version of it for good |
 | `version` | Prints version, commit and build date |
 
 **Exit status:** 0 on success, 1 on an error (and when
@@ -23,7 +24,7 @@ prints a summary; every command takes `-h` for its flags.
 unknown flag.
 
 **`--db PATH`** is accepted by `serve`, `mcp`, `ui`, `agents`,
-`ledger verify` and `export` and names the local database file. The default is
+`ledger verify`, `export` and `forget` and names the local database file. The default is
 `$XDG_DATA_HOME/steward/steward.db`, otherwise
 `~/Library/Application Support/steward/steward.db` on macOS and
 `~/.local/share/steward/steward.db` elsewhere. The admin token is the
@@ -151,6 +152,18 @@ entry version, keys (without hashes), grants, requests, suggestions and
 the ledger. Appends an `export` record to the ledger first, so the file
 ends with it. With `--out`, prints a summary on stderr. See
 [Export your data](../guides/export-your-data.md).
+
+## forget
+
+```
+stewardd forget  ENTRY_ID [--db PATH]
+```
+
+Shows the entry and asks you to type `forget`. It refuses without a
+terminal, like `agents approve`. Removes the entry (live or deleted),
+every version and the suggestions about it, adds a `forget` record to
+the ledger and empties SQLite's write-ahead log. See
+[Forget an entry](../guides/export-your-data.md#forget-an-entry).
 
 ## version
 

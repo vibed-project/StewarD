@@ -4,7 +4,7 @@ Normative source: [ADR-0004](../docs/adr/ADR-0004-ledger-hash-chain.md);
 M2 fields: [ADR-0006](../docs/adr/ADR-0006-local-client-keys.md),
 [ADR-0007](../docs/adr/ADR-0007-grants-and-consent.md), [access.md](access.md);
 check records: [ADR-0012](../docs/adr/ADR-0012-outcome-checks-in-the-ledger.md);
-owner events (M5; `export` implemented, `forget` and `import` not yet): [ADR-0017](../docs/adr/ADR-0017-data-portability.md).
+owner events (M5; `export` and `forget` implemented, `import` not yet): [ADR-0017](../docs/adr/ADR-0017-data-portability.md).
 
 ## AccessEvent
 

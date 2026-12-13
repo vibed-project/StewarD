@@ -2,7 +2,7 @@
 
 Normative source: [ADR-0017](../docs/adr/ADR-0017-data-portability.md).
 JSON Schema: [export.schema.json](export.schema.json). Status: M5.
-Export and offline verification are implemented; import, forget and
+Export, offline verification and forget are implemented; import and
 erase are specified, not implemented yet.
 
 ## Export document
@@ -121,17 +121,34 @@ Into a space (org admin into `org`, team admin into their team), any
 
 ## Forget (hard delete of one entry)
 
-For an entry of the caller's owner (or of a space they administer):
+For an entry of the caller's owner (or of a space they administer),
+live or deleted, given its current version (for a deleted entry, the
+version of its deletion):
 
 - The entry and all its versions are removed.
 - Every proposal whose `target_entry_id` or `result_entry_id` is the
-  entry loses its draft. A `pending` one becomes `stale`.
-- For a user's owner, a `forget` event is appended, naming the entry's
-  last `{id, version}`.
+  entry is removed: its draft and the agent's reason can both quote the
+  entry's text.
+- For a user's owner, a `forget` event is appended in the same
+  transaction, naming the entry's last `{id, version}`. Spaces have no
+  ledger and record nothing.
 - The ledger is unchanged. Its references to the entry no longer
-  resolve, and UIs show them as forgotten.
-- SQLite runs with `PRAGMA secure_delete = ON` and runs
-  `wal_checkpoint(TRUNCATE)` after the delete.
+  resolve, and UIs show them as no longer stored.
+- SQLite runs with `PRAGMA secure_delete = ON` (on every connection)
+  and runs `wal_checkpoint(TRUNCATE)` after the transaction. A reader
+  holding a snapshot can keep the log from being truncated until the
+  next checkpoint; the result says so (`scrubbed: false`). Postgres
+  keeps dead rows until VACUUM.
+
+| Interface | |
+|---|---|
+| `DELETE /v1/entries/{id}?version=N&forget=true` | Own entries; `client: rest` |
+| `DELETE /v1/org/entries/{id}?version=N&forget=true`, `/v1/teams/{team}/entries/{id}?...` | Space admins, as for writes |
+| `stewardd forget ENTRY_ID [--db PATH]` | Local; needs a terminal and the typed word `forget`; `client: cli` |
+
+The routes answer `200 {"forgotten": {"id", "version"}, "scrubbed":
+bool}`, `409 conflict` for another version, `404` for an unknown
+entry.
 
 ## Erase (shared mode only)
 

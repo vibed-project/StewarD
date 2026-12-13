@@ -431,3 +431,37 @@ func TestExportRecords(t *testing.T) {
 		})
 	}
 }
+
+func TestForgetRecords(t *testing.T) {
+	d := Draft{OwnerID: "local", AgentID: OwnerAgent, Client: ClientREST, Purpose: "forget", Kind: KindForget,
+		Entries: []EntryRef{{ID: "E1", Version: 3}}}
+	e, err := Next(nil, d, "EV1", t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, _ := Canonical(e)
+	for _, want := range []string{`"kind":"forget"`, `"entries":[{"id":"E1","version":3}]`, `"agent_id":"@owner"`} {
+		if !strings.Contains(string(c), want) {
+			t.Errorf("canonical %s lacks %s", c, want)
+		}
+	}
+	if !KindForget.OwnerEvent() {
+		t.Error("forget is an owner event")
+	}
+	for name, mut := range map[string]func(*Draft){
+		"no entry":    func(d *Draft) { d.Entries = nil },
+		"two entries": func(d *Draft) { d.Entries = append(d.Entries, EntryRef{ID: "E2", Version: 1}) },
+		"purpose":     func(d *Draft) { d.Purpose = "export" },
+		"agent":       func(d *Draft) { d.AgentID = "claude-code" },
+		"decision":    func(d *Draft) { d.Decision = DecisionDelivered },
+	} {
+		t.Run(name, func(t *testing.T) {
+			bad := d
+			bad.Entries = append([]EntryRef{}, d.Entries...)
+			mut(&bad)
+			if err := bad.Validate(); err == nil {
+				t.Error("accepted")
+			}
+		})
+	}
+}

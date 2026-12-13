@@ -76,9 +76,10 @@ export function ProfileView({
     }
   };
 
-  const remove = async (e: Entry) => {
+  const remove = async (e: Entry, forget: boolean) => {
     try {
-      await api.deleteEntry(e.id, e.version, space);
+      if (forget) await api.forgetEntry(e.id, e.version, space);
+      else await api.deleteEntry(e.id, e.version, space);
       await load();
     } catch (err) {
       setError(errorMessage(err));
@@ -164,7 +165,7 @@ export function ProfileView({
                     editable={writable(e.scope)}
                     shared={me.mode === "shared"}
                     onEdit={() => setEditing({ id: e.id, draft: draftFrom(e) })}
-                    onDelete={() => remove(e)}
+                    onDelete={(forget) => remove(e, forget)}
                     onShowReads={onShowReads && (() => onShowReads(e.id))}
                   />
                 ),
@@ -182,11 +183,11 @@ function EntryRow(props: {
   editable: boolean;
   shared: boolean;
   onEdit: () => void;
-  onDelete: () => void;
+  onDelete: (forget: boolean) => void;
   onShowReads?: () => void;
 }) {
   const { entry: e, editable } = props;
-  const [confirming, setConfirming] = useState(false);
+  const [confirming, setConfirming] = useState<"" | "delete" | "forget">("");
   const setBy = e.scope === "org" ? "your org's admins" : e.scope === "team" ? "your team's admins" : "you";
   return (
     <li className="entry">
@@ -214,13 +215,26 @@ function EntryRow(props: {
           </button>
         )}
         {editable ? (
-          confirming ? (
+          confirming === "delete" ? (
             <>
-              <span className="small">Delete this entry?</span>
-              <button className="link danger" onClick={props.onDelete}>
+              <span className="small">Delete this entry? Its history stays.</span>
+              <button className="link danger" onClick={() => props.onDelete(false)}>
                 Delete
               </button>
-              <button className="link" onClick={() => setConfirming(false)}>
+              <button className="link" onClick={() => setConfirming("")}>
+                Keep
+              </button>
+            </>
+          ) : confirming === "forget" ? (
+            <>
+              <span className="small">
+                Forget this entry{e.version > 1 ? ` and all ${e.version} versions` : ""} for good? Records of who read it stay,
+                without its text. This cannot be undone.
+              </span>
+              <button className="link danger" onClick={() => props.onDelete(true)}>
+                Forget for good
+              </button>
+              <button className="link" onClick={() => setConfirming("")}>
                 Keep
               </button>
             </>
@@ -229,8 +243,15 @@ function EntryRow(props: {
               <button className="link" onClick={props.onEdit}>
                 Edit
               </button>
-              <button className="link danger" onClick={() => setConfirming(true)}>
+              <button className="link danger" onClick={() => setConfirming("delete")}>
                 Delete
+              </button>
+              <button
+                className="link danger"
+                title="Remove this entry and every earlier version for good"
+                onClick={() => setConfirming("forget")}
+              >
+                Forget
               </button>
             </>
           )

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/vibed-project/StewarD/internal/auth"
+	"github.com/vibed-project/StewarD/internal/erase"
 	"github.com/vibed-project/StewarD/internal/identity"
 	"github.com/vibed-project/StewarD/internal/profile"
 	"github.com/vibed-project/StewarD/internal/store"
@@ -412,6 +413,14 @@ func (h *Handler) deleteSpace(w http.ResponseWriter, r *http.Request, s spaceRef
 	v, err := strconv.Atoi(r.URL.Query().Get("version"))
 	if err != nil || v < 1 {
 		writeError(w, http.StatusBadRequest, "invalid", "query parameter version (the version being deleted) is required")
+		return
+	}
+	if forget, err := boolParam(r, "forget"); err != nil || forget {
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		h.forget(w, r, erase.Forget{OwnerID: s.owner, EntryID: r.PathValue("id"), Version: v})
 		return
 	}
 	out, err := h.store.DeleteEntry(r.Context(), s.owner, r.PathValue("id"), v)

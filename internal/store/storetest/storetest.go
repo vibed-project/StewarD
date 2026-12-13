@@ -46,6 +46,7 @@ func Run(t *testing.T, h Harness) {
 		{"Delete", testDelete},
 		{"VersionHistory", testVersionHistory},
 		{"ListEntryVersions", testListEntryVersions},
+		{"ForgetEntry", testForgetEntry},
 		{"InTxRollsBack", testInTxRollsBack},
 		{"TypedEntryRoundTrip", testTypedEntryRoundTrip},
 		{"UpdateSetsSourceFromWriter", testUpdateSetsSourceFromWriter},
@@ -336,6 +337,76 @@ func testListEntryVersions(t *testing.T, h Harness) {
 	}
 }
 
+func testForgetEntry(t *testing.T, h Harness) {
+	s := h.Open(t)
+	k, err := s.CreateKey(ctx, "local", newKey("claude-code", 'f', store.KeyApproved))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, _ := s.CreateEntry(ctx, "local", content(profile.UserScope(), profile.CategoryStyle, "tone", "secret one"))
+	s.UpdateEntry(ctx, "local", a.ID, 1, content(profile.UserScope(), profile.CategoryStyle, "tone", "secret two"))
+	keep, _ := s.CreateEntry(ctx, "local", content(profile.UserScope(), profile.CategoryContext, "", "kept"))
+	other, _ := s.CreateEntry(ctx, "other", content(profile.UserScope(), profile.CategoryContext, "", "other's"))
+	target, err := s.CreateProposal(ctx, "local", store.Proposal{AgentID: "claude-code", KeyID: k.ID, Kind: store.ProposeUpdate,
+		TargetEntryID: a.ID, TargetVersion: 2, Draft: draftOf("secret three"), Reason: "r"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unrelated, err := s.CreateProposal(ctx, "local", store.Proposal{AgentID: "claude-code", KeyID: k.ID, Kind: store.ProposeDelete,
+		TargetEntryID: keep.ID, TargetVersion: 1, Reason: "r"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AppendEvent(ctx, ev("claude-code", "p", ledger.EntryRef{ID: a.ID, Version: 2})); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := s.ForgetEntry(ctx, "local", a.ID, 1); !errors.Is(err, store.ErrConflict) {
+		t.Errorf("stale version: %v", err)
+	}
+	if _, err := s.ForgetEntry(ctx, "other", a.ID, 2); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("other owner: %v", err)
+	}
+	last, err := s.ForgetEntry(ctx, "local", a.ID, 2)
+	if err != nil || last.Version != 2 || last.Value.Text != "secret two" {
+		t.Fatalf("forget = %+v, %v", last, err)
+	}
+	if _, err := s.GetEntry(ctx, "local", a.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("entry after forget: %v", err)
+	}
+	for v := 1; v <= 2; v++ {
+		if _, err := s.GetEntryVersion(ctx, "local", a.ID, v); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("version %d after forget: %v", v, err)
+		}
+	}
+	if _, err := s.GetProposal(ctx, "local", target.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("proposal on the entry after forget: %v", err)
+	}
+	if _, err := s.GetProposal(ctx, "local", unrelated.ID); err != nil {
+		t.Errorf("unrelated proposal: %v", err)
+	}
+	if _, err := s.GetEntry(ctx, "local", keep.ID); err != nil {
+		t.Errorf("other entry: %v", err)
+	}
+	if _, err := s.GetEntry(ctx, "other", other.ID); err != nil {
+		t.Errorf("other owner's entry: %v", err)
+	}
+	if r := verifyStored(t, s, "local"); !r.OK || r.Count != 1 {
+		t.Errorf("ledger after forget: %+v", r)
+	}
+	// A deleted entry can be forgotten at its deletion version.
+	d, _ := s.DeleteEntry(ctx, "local", keep.ID, 1)
+	if _, err := s.ForgetEntry(ctx, "local", keep.ID, d.Version); err != nil {
+		t.Errorf("forget a deleted entry: %v", err)
+	}
+	if vs, _ := s.ListEntryVersions(ctx, "local"); len(vs) != 0 {
+		t.Errorf("versions left: %+v", vs)
+	}
+	if err := s.Scrub(ctx); err != nil {
+		t.Errorf("scrub: %v", err)
+	}
+}
+
 func testInTxRollsBack(t *testing.T, h Harness) {
 	s := h.Open(t)
 	boom := errors.New("boom")
@@ -460,7 +531,11 @@ func testOwnerEvents(t *testing.T, h Harness) {
 	if got.Kind != ledger.KindExport || got.AgentID != ledger.OwnerAgent || got.Decision != "" || got.Hash != exp.Hash {
 		t.Errorf("stored export event = %+v", got)
 	}
-	if r := verifyStored(t, s, "local"); !r.OK {
+	if _, err := s.AppendEvent(ctx, ledger.Draft{OwnerID: "local", AgentID: ledger.OwnerAgent, Client: ledger.ClientCLI,
+		Purpose: "forget", Kind: ledger.KindForget, Entries: []ledger.EntryRef{{ID: "E1", Version: 2}}}); err != nil {
+		t.Fatalf("forget event: %v", err)
+	}
+	if r := verifyStored(t, s, "local"); !r.OK || r.Count != 3 {
 		t.Errorf("verify: %+v", r)
 	}
 }

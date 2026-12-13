@@ -72,6 +72,8 @@ func Open(ctx context.Context, dbPath string, opts Options) (*Store, error) {
 	q.Add("_pragma", "journal_mode(WAL)")
 	q.Add("_pragma", "foreign_keys(1)")
 	q.Add("_pragma", "synchronous(NORMAL)")
+	// Deletes overwrite the freed content (forget, ADR-0017).
+	q.Add("_pragma", "secure_delete(1)")
 	q.Set("_txlock", "immediate")
 	db, err := sql.Open("sqlite", "file:"+dbPath+"?"+q.Encode())
 	if err != nil {
@@ -104,6 +106,17 @@ func (s *Store) migrateWithRetry(ctx context.Context, busyTimeout time.Duration)
 		case <-time.After(time.Duration(10+rand.IntN(40)) * time.Millisecond):
 		}
 	}
+}
+
+// Scrub truncates the write-ahead log after a checkpoint, so deleted
+// content (already overwritten in the database file by secure_delete)
+// leaves no copy in it. A reader that holds a snapshot keeps the log;
+// the next checkpoint truncates it.
+func (s *Store) Scrub(ctx context.Context) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	_, err := s.db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
+	return err
 }
 
 // Close closes the database.

@@ -51,7 +51,7 @@ export interface AccessEvent {
    * "check" for check_outcome records (ADR-0012); "export" for the owner's
    * own exports (ADR-0017), whose agent_id is OWNER_AGENT. Absent on reads.
    */
-  kind?: "check" | "export";
+  kind?: "check" | "export" | "forget";
   outcome?: "pass" | "fail";
   error_count?: number;
   client: string;

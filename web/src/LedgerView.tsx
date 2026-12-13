@@ -6,12 +6,14 @@ import { readableSpaces, useSession } from "./session";
 import { CATEGORY_LABEL, OWN, OWNER_AGENT } from "./types";
 import type { AccessEvent, Agent, Entry, VerifyResult } from "./types";
 
+type Kind = "" | "read" | "check" | "export" | "forget";
+
 export function LedgerView({ entryFilter, onClearEntryFilter }: { entryFilter: string; onClearEntryFilter: () => void }) {
   const [events, setEvents] = useState<AccessEvent[] | null>(null);
   const [agents, setAgents] = useState<Agent[]>([]);
   const [verify, setVerify] = useState<VerifyResult | null>(null);
   const [agentFilter, setAgentFilter] = useState("");
-  const [kind, setKind] = useState<"" | "read" | "check" | "export">("");
+  const [kind, setKind] = useState<Kind>("");
   const [error, setError] = useState("");
   const [open, setOpen] = useState<string | null>(null);
 
@@ -108,12 +110,13 @@ export function LedgerView({ entryFilter, onClearEntryFilter }: { entryFilter: s
             <select
               aria-label="Record kind"
               value={kind}
-              onChange={(e) => setKind(e.target.value as "" | "read" | "check" | "export")}
+              onChange={(e) => setKind(e.target.value as Kind)}
             >
               <option value="">All records</option>
               <option value="read">Reads only</option>
               <option value="check">Checks only</option>
               <option value="export">Your exports</option>
+              <option value="forget">Entries you forgot</option>
             </select>
             <button className="secondary" onClick={() => void load()}>
               Refresh
@@ -182,7 +185,7 @@ function clientLabel(ev: AccessEvent): string {
 }
 
 function DecisionChip({ ev }: { ev: AccessEvent }) {
-  if (ev.kind === "export") return <span className="chip">export</span>;
+  if (ev.kind === "export" || ev.kind === "forget") return <span className="chip">{ev.kind}</span>;
   if (ev.kind === "check") {
     return (
       <span className={"chip outcome-" + ev.outcome}>
@@ -269,7 +272,11 @@ function EventRow({ ev, open, onToggle }: { ev: AccessEvent; open: boolean; onTo
             </dd>
           </dl>
           {ownerEvent ? (
-            <p className="muted small">You exported all your data. Nothing was delivered to an agent.</p>
+            <p className="muted small">
+              {ev.kind === "forget"
+                ? `You forgot entry ${ev.entries[0]?.id ?? ""} (${ev.entries[0]?.version ?? 0} ${ev.entries[0]?.version === 1 ? "version" : "versions"}) for good. Records that delivered it no longer show its text.`
+                : "You exported all your data. Nothing was delivered to an agent."}
+            </p>
           ) : (
             <h3>{ev.kind === "check" ? "Checked against" : "Delivered"}</h3>
           )}
@@ -291,7 +298,7 @@ function EventRow({ ev, open, onToggle }: { ev: AccessEvent; open: boolean; onTo
               {delivered.map((d) =>
                 "missing" in d ? (
                   <li key={d.id + d.version} className="muted small">
-                    {d.id} v{d.version}: content no longer available
+                    {d.id} v{d.version}: text no longer stored (forgotten, or not readable for you)
                   </li>
                 ) : (
                   <li key={d.id + d.version}>

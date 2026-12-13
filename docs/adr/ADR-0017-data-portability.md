@@ -45,8 +45,10 @@ owner without re-hashing it.
   - Reads and checks keep their hashes, as in ADR-0012.
 - **Forget an entry (hard delete).**
   - This removes the entry and every stored version.
-  - Proposals that carry its content lose their draft, and a pending
-    one becomes `stale`.
+  - Proposals that target it or created it are removed: their draft
+    and the agent's reason can both quote it. (Amended 2026-12-13 with
+    the implementation: the plan was to keep them without a draft, but
+    the reason would still carry the text.)
   - The ledger keeps its `{id, version}` references, and the UI shows
     them as forgotten.
   - A `forget` event names the entry and its last version.

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/vibed-project/StewarD/internal/consent"
+	"github.com/vibed-project/StewarD/internal/erase"
 	"github.com/vibed-project/StewarD/internal/grants"
 	"github.com/vibed-project/StewarD/internal/identity"
 	"github.com/vibed-project/StewarD/internal/ledger"
@@ -273,12 +274,36 @@ func (h *Handler) deleteEntry(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "scope_not_editable", fmt.Sprintf("entry is in scope %q, which cannot be written here", cur.Scope))
 		return
 	}
+	if forget, err := boolParam(r, "forget"); err != nil || forget {
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		h.forget(w, r, erase.Forget{OwnerID: h.owner(r), EntryID: id, Version: v, Record: true, Client: ledger.ClientREST})
+		return
+	}
 	out, err := h.store.DeleteEntry(r.Context(), h.owner(r), id, v)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// forget removes an entry for good (spec/export.md, Forget). The
+// version is the entry's current one, which for a deleted entry is its
+// deletion.
+func (h *Handler) forget(w http.ResponseWriter, r *http.Request, f erase.Forget) {
+	last, err := erase.ForgetEntry(r.Context(), h.store, f)
+	scrubbed := err == nil
+	if err != nil && !errors.Is(err, erase.ErrScrub) {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"forgotten": ledger.EntryRef{ID: last.ID, Version: last.Version},
+		"scrubbed":  scrubbed,
+	})
 }
 
 // ---- ledger
@@ -304,9 +329,9 @@ func (h *Handler) listLedger(w http.ResponseWriter, r *http.Request) {
 	}
 	kind := r.URL.Query().Get("kind")
 	switch ledger.Kind(kind) {
-	case "", "read", ledger.KindCheck, ledger.KindExport:
+	case "", "read", ledger.KindCheck, ledger.KindExport, ledger.KindForget:
 	default:
-		writeError(w, http.StatusBadRequest, "invalid", "kind must be read, check or export")
+		writeError(w, http.StatusBadRequest, "invalid", "kind must be read, check, export or forget")
 		return
 	}
 	evs, err := h.store.ListEvents(r.Context(), h.owner(r), f)

@@ -58,6 +58,12 @@ type EntryWriter interface {
 	// DeleteEntry soft-deletes a live entry if its current version is
 	// expectedVersion. The deletion is a new version.
 	DeleteEntry(ctx context.Context, ownerID, id string, expectedVersion int) (profile.Entry, error)
+	// ForgetEntry removes an entry of the owner, live or deleted, with
+	// every stored version and every proposal that targets it or created
+	// it, if its current version is expectedVersion (spec/export.md,
+	// Forget). It returns the entry's last state. The ledger is not
+	// touched.
+	ForgetEntry(ctx context.Context, ownerID, id string, expectedVersion int) (profile.Entry, error)
 }
 
 // LedgerFilter narrows ListEvents. Zero fields do not filter.
@@ -106,5 +112,10 @@ type Store interface {
 	// fn must use the Tx it is given, never the Store: drivers may queue
 	// write transactions, so a Store write inside fn can deadlock.
 	InTx(ctx context.Context, fn func(Tx) error) error
+	// Scrub makes the space that deletes freed unrecoverable where the
+	// driver can: SQLite overwrites freed pages (secure_delete) and
+	// truncates the write-ahead log; Postgres does nothing (dead rows
+	// last until VACUUM). Best effort while other connections read.
+	Scrub(ctx context.Context) error
 	Close() error
 }

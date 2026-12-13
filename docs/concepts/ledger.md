@@ -64,10 +64,12 @@ A check record has `"kind": "check"`, names the expectation's
 }
 ```
 
-When you export your data, that is recorded too, as your own record
-rather than an agent's. Its `agent_id` is `@owner`, which no agent can
-have, it has `"kind": "export"` and names no entries, and its `client`
-is `rest` (web UI or API) or `cli`:
+When you export your data or forget an entry, that is recorded too, as
+your own record rather than an agent's. Its `agent_id` is `@owner`,
+which no agent can have, and its `client` is `rest` (web UI or API) or
+`cli`. An export record has `"kind": "export"` and names no entries; a
+forget record has `"kind": "forget"` and names the forgotten entry's
+last `{id, version}`. An export:
 
 ```json
 {
@@ -80,7 +82,9 @@ is `rest` (web UI or API) or `cli`:
 }
 ```
 
-Records **never** contain entry text or an agent's result.
+Records **never** contain entry text or an agent's result. That is why
+forgetting an entry needs no change to the chain: records that
+delivered it keep its id and version, and only the text is gone.
 
 ## The hash chain
 

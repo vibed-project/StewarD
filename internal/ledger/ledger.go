@@ -59,6 +59,10 @@ const KindCheck Kind = "check"
 // (ADR-0017, spec/export.md).
 const KindExport Kind = "export"
 
+// KindForget marks an owner event: the owner removed an entry and every
+// version of it for good (ADR-0017).
+const KindForget Kind = "forget"
+
 // OwnerAgent is the agent_id of owner events. No agent id can take this
 // value: profile.ValidID has no "@".
 const OwnerAgent = "@owner"
@@ -71,7 +75,7 @@ const (
 )
 
 // OwnerEvent reports whether k is a kind the owner causes, not an agent.
-func (k Kind) OwnerEvent() bool { return k == KindExport }
+func (k Kind) OwnerEvent() bool { return k == KindExport || k == KindForget }
 
 // Outcome of a check record.
 type Outcome string
@@ -125,14 +129,16 @@ func (d Draft) Validate() error {
 		p = append(p, fmt.Sprintf("agent_id %q is only for owner events", OwnerAgent))
 	}
 	switch d.Kind {
-	case KindExport:
+	case KindExport, KindForget:
 		switch {
 		case d.Decision != "" || d.KeyID != "" || d.GrantID != nil || d.IdentityVerified:
 			p = append(p, "an owner event has no decision, key, grant or verified identity")
 		case d.Outcome != "" || d.ErrorCount != nil:
 			p = append(p, "only a check record has an outcome or error count")
-		case len(d.Entries) != 0:
+		case d.Kind == KindExport && len(d.Entries) != 0:
 			p = append(p, "an export record lists no entries")
+		case d.Kind == KindForget && len(d.Entries) != 1:
+			p = append(p, "a forget record names exactly the forgotten entry")
 		case d.Purpose != string(d.Kind):
 			p = append(p, fmt.Sprintf("an owner event's purpose is its kind, %q", d.Kind))
 		case d.Client != ClientREST && d.Client != ClientCLI:

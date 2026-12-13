@@ -9,7 +9,7 @@ title: Data, backups and upgrades
 
 | Data | Kept |
 |---|---|
-| Entries | Every version. A deleted entry is marked deleted and its history stays, so the ledger can always show what a record delivered. |
+| Entries | Every version. A deleted entry is marked deleted and its history stays, so the ledger can always show what a record delivered. A forgotten entry is removed with all versions. |
 | Agents, keys, grants | Keys as SHA-256 hashes only. Revoked keys and old grants stay, marked revoked. |
 | Requests and suggestions | With their status and decision time. |
 | Ledger | Append-only. The database refuses updates and deletes. |
@@ -17,9 +17,10 @@ title: Data, backups and upgrades
 
 Entries are not encrypted at rest. In local mode everything is in one
 SQLite file readable only by you; in shared mode, in Postgres. Each user can
-[export their data](../guides/export-your-data.md) as one JSON file;
-deleting single entries for good and erasing an account are not
-available yet.
+[export their data](../guides/export-your-data.md) as one JSON file
+and [forget single entries](../guides/export-your-data.md#forget-an-entry)
+for good. Backups made before a forget still hold the entry; erasing a
+whole account is not available yet.
 
 ## Back up local mode
 

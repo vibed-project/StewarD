@@ -1,12 +1,13 @@
 ---
 sidebar_position: 6
-title: Export your data
+title: Export your data and forget entries
 ---
 
-# Export your data
+# Export your data and forget entries
 
 How to take everything StewarD holds about you with you, as one JSON
-file, and how to check that file without a server.
+file, how to check that file without a server, and how to remove an
+entry for good.
 
 ## What the export contains
 
@@ -116,6 +117,56 @@ tab, and team admins **Export the team entries** on their team's tab
 files hold every version of the space's entries and no ledger, because
 org and team entries have none. They add no ledger record.
 
-An export does not remove anything from StewarD. Moving your data into
-another StewarD, forgetting single entries and erasing an account are
+An export does not remove anything from StewarD.
+
+## Forget an entry
+
+**Delete** hides an entry from your agents but keeps its history, so
+the ledger can always show what a read delivered. **Forget** removes
+the entry and every earlier version for good, together with any
+suggestions about it (their text and the agent's reason can quote it).
+Use it for something that should not be stored at all anymore.
+
+The ledger keeps its records. A read that delivered the entry still
+shows that it did, by id and version, but no longer its text:
+
+```
+01M9R0RTXS5JFHNCK05JYF1SJJ v1: text no longer stored (forgotten, or not readable for you)
+```
+
+Forgetting adds a **You · forget** record that names the entry and its
+last version.
+
+**In the web UI:** on **Profile**, choose **Forget** under the entry,
+then **Forget for good**.
+
+**At a terminal (local mode):** it asks you to type `forget`, and only
+runs at a terminal, so an agent's shell tool cannot do it:
+
+```
+$ stewardd forget 01M9R0RTXVP6HMYA7Q03SRQ2PK
+Entry 01M9R0RTXVP6HMYA7Q03SRQ2PK (style, user, live, 1 version(s)): "Short answers."
+Forgetting removes it and every earlier version for good, with the suggestions that carry its text.
+Ledger records that delivered it stay, without content. This cannot be undone.
+Type forget to confirm: forget
+Forgot entry 01M9R0RTXVP6HMYA7Q03SRQ2PK (1 version(s)). The ledger records it.
+```
+
+**Over the API:** `DELETE /v1/entries/{id}?version=N&forget=true`,
+where `N` is the entry's current version. This also works for an entry
+you deleted before, with the version its deletion created.
+
+**Org and team entries:** their admins forget them in the same way, on
+the **Organization** or team tab, or with `?forget=true` on the org
+or team route. That adds no ledger record, as spaces have no ledger.
+
+**Where the bytes go.** In local mode, SQLite overwrites the deleted
+content in the database file and empties its write-ahead log right
+away. If another process is reading the database at that moment, the
+log is emptied at its next checkpoint instead; the API then answers
+`"scrubbed": false`. In shared mode, Postgres keeps deleted rows until
+its next VACUUM, and both keep them in backups made before. Copies
+you exported earlier are yours to delete.
+
+Moving your data into another StewarD and erasing a whole account are
 planned for M5 and not available yet.

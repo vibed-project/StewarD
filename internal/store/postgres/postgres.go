@@ -78,6 +78,10 @@ func Open(ctx context.Context, url string, opts Options) (*Store, error) {
 // Close closes the pool.
 func (s *Store) Close() error { return s.db.Close() }
 
+// Scrub does nothing: Postgres keeps deleted rows until VACUUM and in
+// backups, which StewarD does not reach (ADR-0017).
+func (s *Store) Scrub(context.Context) error { return nil }
+
 // DB exposes the raw handle. Production code must not use it; tests use it
 // to tamper with rows and to check the triggers.
 func (s *Store) DB() *sql.DB { return s.db }
