@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"path"
 	"sort"
 	"strconv"
@@ -111,6 +112,35 @@ func (s *Store) inTx(ctx context.Context, fn func(*tx) error) error {
 
 // reader runs reads outside a write transaction; it takes no locks.
 func (s *Store) reader() *tx { return &tx{q: rebinder{s.db}, now: s.now} }
+
+// Savepoint on the Store is a transaction of its own.
+func (s *Store) Savepoint(ctx context.Context, fn func(store.Tx) error) error { return s.InTx(ctx, fn) }
+
+// Savepoint runs fn inside a SQL savepoint of the write transaction. A
+// failed statement in fn aborts only the savepoint, so the transaction
+// goes on. Locks fn took are released with it, so they are forgotten.
+func (t *tx) Savepoint(ctx context.Context, fn func(store.Tx) error) error {
+	t.savepoints++
+	name := fmt.Sprintf("sp%d", t.savepoints)
+	if _, err := t.q.ExecContext(ctx, "SAVEPOINT "+name); err != nil {
+		return fmt.Errorf("postgres: savepoint: %w", err)
+	}
+	locked := maps.Clone(t.locked)
+	if err := fn(t); err != nil {
+		t.locked = locked
+		if _, rbErr := t.q.ExecContext(ctx, "ROLLBACK TO SAVEPOINT "+name); rbErr != nil {
+			return errors.Join(err, fmt.Errorf("postgres: rollback to savepoint: %w", rbErr))
+		}
+		if _, rlErr := t.q.ExecContext(ctx, "RELEASE SAVEPOINT "+name); rlErr != nil {
+			return errors.Join(err, fmt.Errorf("postgres: release savepoint: %w", rlErr))
+		}
+		return err
+	}
+	if _, err := t.q.ExecContext(ctx, "RELEASE SAVEPOINT "+name); err != nil {
+		return fmt.Errorf("postgres: release savepoint: %w", err)
+	}
+	return nil
+}
 
 // migrationLock is the advisory lock key that serializes migrations
 // across processes ("steward migrations").
@@ -209,6 +239,8 @@ type tx struct {
 	now    func() time.Time
 	write  bool            // inside InTx: take owner locks
 	locked map[string]bool // owners locked in this transaction
+	// savepoints taken, for unique names
+	savepoints int
 }
 
 // lock takes the owner's advisory lock for the rest of the transaction.

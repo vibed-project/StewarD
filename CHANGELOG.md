@@ -19,11 +19,16 @@ web UI may change in a minor version.
   keep one rule per agent: which suggestions (create/update; style,
   preference, context, expectation; own agent scope, any workspace or
   user) may be approved without asking, with a daily cap and an
-  optional expiry. `rules add` needs a terminal. Rules are not applied
-  yet. Revoking an agent revokes its rule. Proposals gain `decided_by`
+  optional expiry. `rules add` needs a terminal. Revoking an agent revokes its rule. Proposals gain `decided_by`
   (`user` or `rule:<id>`) and the status `undone`. Migrations: SQLite
   0008 (rebuilds `proposals`), Postgres 0009; erasing an account
   deletes its rules.
+- **Approval rules are applied (M7).** A suggestion an agent's rule
+  covers is approved when the agent makes it, in the same transaction,
+  with `decided_by` `rule:<id>`; `propose_update` then returns
+  `status: "approved"` with `entry_id` and `version`. Suggestions
+  beyond the daily cap, or whose write fails (for example a duplicate
+  key), wait for the user.
 - **M6 is done** with 0.1.0. Several users per hiveD agent moved out
   again: it still waits for hiveD's `onBehalfOf` claim.
 

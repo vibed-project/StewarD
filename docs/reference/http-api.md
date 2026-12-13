@@ -155,8 +155,9 @@ See [Review suggestions](../guides/review-suggestions.md).
 ## Approval rules
 
 A rule approves an agent's future suggestions in advance, within the
-limits in the [CLI reference](cli.md#rules). This version stores rules
-but does not apply them yet.
+limits in the [CLI reference](cli.md#rules). A suggestion the rule
+covers is approved when the agent makes it, and has `decided_by`
+`rule:<id>`.
 
 | Route | Does |
 |---|---|

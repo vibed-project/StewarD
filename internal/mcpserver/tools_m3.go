@@ -23,10 +23,14 @@ type ProposeInput struct {
 	Reason        string            `json:"reason"`
 }
 
-// ProposeOutput is the propose_update tool's structured result.
+// ProposeOutput is the propose_update tool's structured result. EntryID
+// and Version are set when one of the user's approval rules approved the
+// proposal at once.
 type ProposeOutput struct {
 	ProposalID string `json:"proposal_id"`
 	Status     string `json:"status"`
+	EntryID    string `json:"entry_id,omitempty"`
+	Version    int    `json:"version,omitempty"`
 	Message    string `json:"message"`
 }
 
@@ -82,7 +86,9 @@ var proposeOutputSchema = &jsonschema.Schema{
 	Required: []string{"proposal_id", "status", "message"},
 	Properties: map[string]*jsonschema.Schema{
 		"proposal_id": {Type: "string"},
-		"status":      {Type: "string", Enum: []any{"pending"}},
+		"status":      {Type: "string", Enum: []any{"pending", "approved"}},
+		"entry_id":    {Type: "string", Description: "When approved: the entry that was written."},
+		"version":     {Type: "integer", Description: "When approved: the entry's new version."},
 		"message":     {Type: "string"},
 	},
 }
@@ -122,8 +128,9 @@ func addProposeUpdate(s *mcp.Server, props *proposals.Service, callerFn CallerFu
 	mcp.AddTool(s, &mcp.Tool{
 		Name:  "propose_update",
 		Title: "Suggest a change to the user's profile",
-		Description: "Suggests creating, changing or deleting a profile entry. Changes nothing by itself: the user " +
-			"approves (possibly after editing), or rejects it, in StewarD. For update and delete, pass the entry id and the " +
+		Description: "Suggests creating, changing or deleting a profile entry. Usually changes nothing by itself: the user " +
+			"approves (possibly after editing), or rejects it, in StewarD. If the user set a rule that approves suggestions " +
+			"like this one, it is approved at once and the result says so. For update and delete, pass the entry id and the " +
 			"version you saw in resolve. A new suggestion for the same entry replaces your previous one.",
 		InputSchema:  proposeInputSchema,
 		OutputSchema: proposeOutputSchema,
@@ -141,6 +148,11 @@ func addProposeUpdate(s *mcp.Server, props *proposals.Service, callerFn CallerFu
 		}
 		out := ProposeOutput{ProposalID: p.ID, Status: string(p.Status),
 			Message: "Your suggestion is waiting for the user. Nothing changes until they approve it; call resolve again afterwards."}
+		if p.Status == store.ProposalApproved {
+			out.EntryID, out.Version = p.ResultEntryID, p.ResultVersion
+			out.Message = fmt.Sprintf("Approved by the user's rule: entry %s is now at version %d. "+
+				"Call resolve again to see the profile.", p.ResultEntryID, p.ResultVersion)
+		}
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: out.Message + " Proposal id: " + p.ID + "."}}}, out, nil
 	})
 }

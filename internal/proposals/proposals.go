@@ -1,7 +1,8 @@
 // Package proposals implements agent proposals: an approved agent suggests
 // creating, changing or deleting a profile entry, and the user approves
 // (optionally after editing), or rejects it. Approval writes the entry with
-// agent_proposal provenance in the same transaction.
+// agent_proposal provenance in the same transaction. An approval rule of
+// the user's can approve a matching proposal at once (ADR-0019).
 //
 // Normative references: spec/proposals.md, docs/adr/ADR-0011.
 package proposals
@@ -10,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -17,6 +19,7 @@ import (
 	"github.com/vibed-project/StewarD/internal/identity"
 	"github.com/vibed-project/StewarD/internal/profile"
 	"github.com/vibed-project/StewarD/internal/resolve"
+	"github.com/vibed-project/StewarD/internal/rules"
 	"github.com/vibed-project/StewarD/internal/store"
 )
 
@@ -82,7 +85,9 @@ func notVisible(id string) error {
 }
 
 // Propose stores an agent's proposal after checking the rules in
-// spec/proposals.md. It writes no entry.
+// spec/proposals.md. It writes no entry, unless the user's approval rule
+// for the agent approves it in the same transaction: then the result is
+// approved, with decided_by rule:<id> and the written entry.
 func (s *Service) Propose(ctx context.Context, caller identity.Caller, in Input) (store.Proposal, error) {
 	if err := validateInput(in); err != nil {
 		return store.Proposal{}, err
@@ -97,8 +102,9 @@ func (s *Service) Propose(ctx context.Context, caller identity.Caller, in Input)
 		if err != nil {
 			return err
 		}
+		var target profile.Entry
 		if in.Kind != store.ProposeCreate {
-			target, err := tx.GetEntry(ctx, a.OwnerID, in.TargetEntryID)
+			target, err = tx.GetEntry(ctx, a.OwnerID, in.TargetEntryID)
 			if errors.Is(err, store.ErrNotFound) || (err == nil && !a.Visible(target, caller.WorkspaceID)) {
 				return notVisible(in.TargetEntryID)
 			}
@@ -137,12 +143,75 @@ func (s *Service) Propose(ctx context.Context, caller identity.Caller, in Input)
 		}
 		out, err = tx.CreateProposal(ctx, a.OwnerID, store.Proposal{AgentID: a.AgentID, KeyID: a.Key.ID, Kind: in.Kind,
 			TargetEntryID: in.TargetEntryID, TargetVersion: in.TargetVersion, Draft: in.Draft, Reason: in.Reason})
+		if err != nil {
+			return err
+		}
+		out, err = s.applyRule(ctx, tx, out, target)
 		return err
 	})
 	if err != nil {
 		return store.Proposal{}, fmt.Errorf("propose: %w", err)
 	}
 	return out, nil
+}
+
+// applyRule approves p, just stored as pending, when the agent's active
+// rule matches it (spec/proposals.md, Applying a rule). Otherwise, and
+// when the write fails, p stays pending and is returned unchanged: a rule
+// never turns a valid proposal into an error. target is the entry an
+// update names, as read in this transaction.
+func (s *Service) applyRule(ctx context.Context, tx store.Tx, p store.Proposal, target profile.Entry) (store.Proposal, error) {
+	r, err := tx.CurrentRule(ctx, p.OwnerID, p.AgentID)
+	if err != nil {
+		return p, err
+	}
+	now := s.Now()
+	if r == nil || !ruleMatches(*r, p, target, now) {
+		return p, nil
+	}
+	used, err := tx.RuleUsage(ctx, p.OwnerID, r.ID, now.Add(-24*time.Hour))
+	if err != nil {
+		return p, err
+	}
+	if used.Approved >= r.DailyCap {
+		return p, nil
+	}
+	var approved store.Proposal
+	err = tx.Savepoint(ctx, func(tx store.Tx) error {
+		source := SourcePrefix + p.AgentID
+		var written profile.Entry
+		var err error
+		if p.Kind == store.ProposeCreate {
+			written, err = tx.CreateEntry(ctx, p.OwnerID, p.Draft.Entry(source))
+		} else {
+			written, err = tx.UpdateEntry(ctx, p.OwnerID, target.ID, p.TargetVersion, p.Draft.Entry(source))
+		}
+		if err != nil {
+			return err
+		}
+		approved, err = tx.SetProposalStatus(ctx, p.OwnerID, p.ID, store.ProposalApproved, r.DecidedBy(),
+			written.ID, written.Version, store.ProposalPending)
+		return err
+	})
+	if err != nil {
+		return p, nil // the write failed: the user decides
+	}
+	return approved, nil
+}
+
+// ruleMatches is condition 2 of "Applying a rule" without the cap. p's
+// draft already has its sensitivity default.
+func ruleMatches(r rules.Rule, p store.Proposal, target profile.Entry, now time.Time) bool {
+	if !r.Active(now) || r.AgentID != p.AgentID || p.Draft == nil ||
+		!slices.Contains(r.Kinds, rules.Kind(p.Kind)) ||
+		!r.Covers(p.Draft.Category, p.Draft.Scope, p.Draft.Sensitivity) {
+		return false
+	}
+	if p.Kind == store.ProposeUpdate {
+		return !target.Deleted() && target.Version == p.TargetVersion &&
+			r.Covers(target.Category, target.Scope, target.Sensitivity)
+	}
+	return true
 }
 
 // supersedes reports whether a new proposal for target replaces a pending

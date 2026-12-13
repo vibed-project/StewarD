@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/vibed-project/StewarD/internal/ledger"
 	"github.com/vibed-project/StewarD/internal/profile"
 	"github.com/vibed-project/StewarD/internal/resolve"
+	"github.com/vibed-project/StewarD/internal/rules"
 	"github.com/vibed-project/StewarD/internal/store"
 	"github.com/vibed-project/StewarD/internal/store/sqlite"
 )
@@ -211,5 +213,32 @@ func TestCheckOutcomeOverHTTPUsesTheKeysAgentAndWorkspace(t *testing.T) {
 	}
 	if n := len(events(t, st)); n != 1 {
 		t.Errorf("events = %d", n)
+	}
+}
+
+// When the user's approval rule approves a suggestion, the result says
+// approved and names the written entry (spec/mcp.md).
+func TestProposeUpdateApprovedByRule(t *testing.T) {
+	st := openStore(t)
+	cs := connect(t, st, "claude-code", "c")
+	r, err := rules.New(rules.Input{AgentID: "claude-code", Kinds: []string{"create"}, Categories: []string{"style"},
+		Scopes: []string{"agent"}}, "01RULE0000000000000000000A", "local", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.ReplaceRule(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	var out ProposeOutput
+	res := call(t, cs, "propose_update", map[string]any{"kind": "create", "reason": "seen twice",
+		"entry": map[string]any{"scope": "agent:claude-code", "category": "style", "value": map[string]any{"text": "Prefers tables."}},
+	}, &out)
+	if res.IsError || out.Status != "approved" || out.EntryID == "" || out.Version != 1 ||
+		!strings.Contains(text(res), "Approved by the user's rule") || !strings.Contains(text(res), out.ProposalID) {
+		t.Fatalf("result %s out %+v", text(res), out)
+	}
+	e, err := st.GetEntry(ctx, "local", out.EntryID)
+	if err != nil || e.Value.Text != "Prefers tables." || e.Source != "agent_proposal:claude-code" {
+		t.Errorf("entry = %+v %v", e, err)
 	}
 }

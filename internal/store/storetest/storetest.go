@@ -51,6 +51,7 @@ func Run(t *testing.T, h Harness) {
 		{"ImportEntryVersions", testImportEntryVersions},
 		{"ImportedLedgers", testImportedLedgers},
 		{"InTxRollsBack", testInTxRollsBack},
+		{"SavepointUndoesOnlyItsWrites", testSavepointUndoesOnlyItsWrites},
 		{"TypedEntryRoundTrip", testTypedEntryRoundTrip},
 		{"UpdateSetsSourceFromWriter", testUpdateSetsSourceFromWriter},
 		{"AppendAndVerifyRoundTrip", testAppendAndVerifyRoundTrip},
@@ -426,6 +427,68 @@ func testInTxRollsBack(t *testing.T, h Harness) {
 	}
 	if list, _ := s.ListEntries(ctx, "local", store.ListOptions{IncludeDeleted: true}); len(list) != 0 {
 		t.Errorf("rolled-back entry visible: %+v", list)
+	}
+}
+
+// A failed write inside a savepoint (a duplicate merge key, which aborts
+// the statement in both drivers) undoes only the savepoint's writes, and
+// the transaction goes on and commits.
+func testSavepointUndoesOnlyItsWrites(t *testing.T, h Harness) {
+	s := h.Open(t)
+	var kept, gone profile.Entry
+	err := s.InTx(ctx, func(tx store.Tx) error {
+		var err error
+		if kept, err = tx.CreateEntry(ctx, "local", content(profile.UserScope(), profile.CategoryStyle, "tone", "brief")); err != nil {
+			return err
+		}
+		err = tx.Savepoint(ctx, func(tx store.Tx) error {
+			var err error
+			if gone, err = tx.CreateEntry(ctx, "local", content(profile.UserScope(), profile.CategoryStyle, "format", "tables")); err != nil {
+				return err
+			}
+			_, err = tx.CreateEntry(ctx, "local", content(profile.UserScope(), profile.CategoryStyle, "tone", "long"))
+			return err
+		})
+		if !errors.Is(err, store.ErrDuplicateKey) {
+			t.Errorf("Savepoint error = %v, want ErrDuplicateKey", err)
+		}
+		// The transaction is still usable, and a later savepoint commits.
+		return tx.Savepoint(ctx, func(tx store.Tx) error {
+			_, err := tx.UpdateEntry(ctx, "local", kept.ID, 1, content(profile.UserScope(), profile.CategoryStyle, "tone", "very brief"))
+			return err
+		})
+	})
+	if err != nil {
+		t.Fatalf("InTx: %v", err)
+	}
+	list, _ := s.ListEntries(ctx, "local", store.ListOptions{IncludeDeleted: true})
+	if len(list) != 1 || list[0].ID != kept.ID || list[0].Version != 2 || list[0].Value.Text != "very brief" {
+		t.Fatalf("entries = %+v, want only %s at version 2", list, kept.ID)
+	}
+	vs, err := s.ListEntryVersions(ctx, "local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range vs {
+		if v.ID != kept.ID {
+			t.Errorf("history of the undone entry %s kept: %+v", gone.ID, v)
+		}
+	}
+	if len(vs) != 2 {
+		t.Errorf("history has %d versions, want 2", len(vs))
+	}
+	// On the Store, a savepoint is a transaction of its own.
+	boom := errors.New("boom")
+	if err := s.Savepoint(ctx, func(tx store.Tx) error {
+		if _, err := tx.CreateEntry(ctx, "local", content(profile.UserScope(), profile.CategoryStyle, "", "x")); err != nil {
+			return err
+		}
+		return boom
+	}); !errors.Is(err, boom) {
+		t.Fatalf("Store.Savepoint error = %v", err)
+	}
+	if list, _ := s.ListEntries(ctx, "local", store.ListOptions{IncludeDeleted: true}); len(list) != 1 {
+		t.Errorf("Store.Savepoint left %d entries, want 1", len(list))
 	}
 }
 

@@ -129,9 +129,9 @@ delete), `style`, `preference`, `context` or `expectation` entries
 daily number. An agent has at most one rule; a new one replaces it.
 Acts on the local database only. In shared mode, use the REST API.
 
-**Not applied yet.** This version stores rules but does not apply
-them: every suggestion still waits for you. Applying them is the next
-step of milestone M7.
+A suggestion the rule covers is approved the moment the agent makes
+it, and the agent is told so. Anything else, and anything beyond the
+daily number, waits for you as before.
 
 ```
 stewardd rules list   [AGENT] [--db PATH] [--json]
