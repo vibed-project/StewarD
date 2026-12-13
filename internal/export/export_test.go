@@ -332,6 +332,11 @@ func TestExportWithImportedLedgers(t *testing.T) {
 	if err := st.AddImportedLedger(ctx, "local", store.ImportedLedger{SourceOwnerID: "local", ImportedAt: at, Events: srcEvents}); err != nil {
 		t.Fatal(err)
 	}
+	last := srcEvents[len(srcEvents)-1]
+	if _, err := st.AppendEvent(ctx, ledger.Draft{OwnerID: "local", AgentID: ledger.OwnerAgent, Client: ledger.ClientCLI,
+		Purpose: "import", Kind: ledger.KindImport, ImportHead: &ledger.ImportHead{OwnerID: "local", Seq: last.Seq, Hash: last.Hash}}); err != nil {
+		t.Fatal(err)
+	}
 	d, err := Build(ctx, st, userOpts())
 	if err != nil {
 		t.Fatal(err)
@@ -346,5 +351,31 @@ func TestExportWithImportedLedgers(t *testing.T) {
 	rep, err := Verify(bytes.NewReader(b), nil)
 	if err != nil || !rep.OK || len(rep.Chains) != 2 || !rep.Chains[1].Imported {
 		t.Errorf("verify = %+v, %v", rep, err)
+	}
+
+	// An imported chain swapped for another valid chain, or dropped, no
+	// longer matches the import record (spec/export.md, step 3).
+	other := open(t)
+	if _, err := other.AppendEvent(ctx, ledger.Draft{OwnerID: "local", AgentID: "codex", Client: "codex",
+		Purpose: "other", Decision: ledger.DecisionDenied}); err != nil {
+		t.Fatal(err)
+	}
+	otherEvents, _ := other.ListEvents(ctx, "local", store.LedgerFilter{})
+	for name, mut := range map[string]func(*Document){
+		"swapped": func(d *Document) {
+			d.ImportedLedgers[0].Events = otherEvents
+			d.ImportedLedgers[0].Head = &ledger.Head{Seq: otherEvents[0].Seq, Hash: otherEvents[0].Hash}
+		},
+		"dropped": func(d *Document) { d.ImportedLedgers = nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			bad := *d
+			bad.ImportedLedgers = append([]Chain(nil), d.ImportedLedgers...)
+			mut(&bad)
+			rep, err := Verify(bytes.NewReader(encode(t, &bad)), nil)
+			if err != nil || rep.OK || rep.Chains[0].OK || !strings.Contains(rep.Chains[0].Reason, "no imported chain ends there") {
+				t.Errorf("verify = %+v, %v", rep, err)
+			}
+		})
 	}
 }

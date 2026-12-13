@@ -20,6 +20,7 @@ import (
 
 	"github.com/vibed-project/StewarD/internal/consent"
 	"github.com/vibed-project/StewarD/internal/erase"
+	"github.com/vibed-project/StewarD/internal/export"
 	"github.com/vibed-project/StewarD/internal/grants"
 	"github.com/vibed-project/StewarD/internal/identity"
 	"github.com/vibed-project/StewarD/internal/ledger"
@@ -357,11 +358,6 @@ func (h *Handler) listLedger(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) verifyLedger(w http.ResponseWriter, r *http.Request) {
-	evs, err := h.store.ListEvents(r.Context(), h.owner(r), store.LedgerFilter{})
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
 	var expected *ledger.Head
 	q := r.URL.Query()
 	if q.Has("head_seq") || q.Has("head_hash") {
@@ -372,7 +368,14 @@ func (h *Handler) verifyLedger(w http.ResponseWriter, r *http.Request) {
 		}
 		expected = &ledger.Head{Seq: seq, Hash: q.Get("head_hash")}
 	}
-	writeJSON(w, http.StatusOK, ledger.Verify(evs, expected))
+	// The own chain, with its import records checked against the
+	// imported chains (spec/export.md).
+	s, err := export.VerifyStored(r.Context(), h.store, h.owner(r), expected)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.Own)
 }
 
 // ---- helpers

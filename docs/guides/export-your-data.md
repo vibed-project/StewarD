@@ -183,7 +183,10 @@ curl -s -X POST -H "Authorization: Bearer $(cat ~/.local/share/steward/admin.tok
   http://127.0.0.1:7474/v1/import
 ```
 
-An export you make later holds the imported ledgers too, so
+`stewardd ledger verify` and **Who read what** check the imported
+ledgers with your own: see
+[Verify the ledger](verify-ledger.md#imported-ledgers). An export you
+make later holds the imported ledgers too, so
 `stewardd ledger verify --file` checks the whole history.
 
 ## Forget an entry

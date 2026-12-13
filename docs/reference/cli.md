@@ -129,9 +129,11 @@ stewardd ledger verify  [--db PATH | --file EXPORT] [--head-seq N --head-hash HE
 |---|---|
 | `--file` | Verify every chain in an export file instead of the database, offline. Not with `--db`. |
 | `--head-seq`, `--head-hash` | A head you recorded earlier. Verification fails if that record is missing or has another hash. Give both; the hash is 64 hex characters. |
-| `--json` | Print `{"ok", "count", "head": {"seq", "hash"}}`, or `broken_seq` and `reason` when broken. |
+| `--json` | Print `{"ok", "count", "head": {"seq", "hash"}}`, or `broken_seq` and `reason` when broken, plus `imported`: one result per imported ledger with `owner_id` and `imported_at`. |
 
-Exit status 1 if a chain is broken. Reads the local database or an
+Verifies your ledger and every ledger you imported, and that each
+import record names exactly the imported ledger it brought in. Exit
+status 1 if a chain is broken. Reads the local database or an
 export file, never a server. With `--file`, `--json` prints `{"ok",
 "owner_id", "space", "chains": [...]}` with one result per chain, and
 the recorded head applies to the file's own ledger. See

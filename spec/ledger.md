@@ -79,5 +79,9 @@ the chain must also contain an event at that `seq` with that `hash`;
 this detects removal of the newest events (tail truncation) and a chain
 rewritten from genesis, which the chain alone cannot show.
 
+An owner with imported ledgers is verified together with them, and an
+`import` event whose `import_head` names no imported chain breaks the
+chain at its `seq` ([export.md](export.md#offline-verification), step 3).
+
 Failure reasons are human-readable and not normative; the failing `seq`
 is.

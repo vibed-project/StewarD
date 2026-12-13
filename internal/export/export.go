@@ -249,52 +249,70 @@ func Verify(r io.Reader, expected *ledger.Head) (Report, error) {
 	case d.Space != SpaceUser && (d.Ledger != nil || len(d.ImportedLedgers) > 0):
 		return Report{}, fmt.Errorf("%w: a %s export has a ledger", ErrNotExport, d.Space)
 	}
-	add := func(c rawChain, imported bool, exp *ledger.Head) {
-		cr := ChainReport{OwnerID: c.OwnerID, Imported: imported, Result: verifyChain(c, exp)}
-		rep.OK = rep.OK && cr.OK
-		rep.Chains = append(rep.Chains, cr)
-	}
+	// Each chain is checked by itself first; ledger.VerifyAll then adds
+	// the links between import records and imported chains.
+	var own []ledger.Event
+	imported := make([]ledger.Chain, 0, len(d.ImportedLedgers))
+	ownAt := -1
 	switch {
 	case d.Ledger == nil:
 	case d.Ledger.OwnerID != d.OwnerID:
-		rep.OK = false
 		rep.Chains = append(rep.Chains, ChainReport{OwnerID: d.Ledger.OwnerID,
 			Result: ledger.Result{Reason: fmt.Sprintf("the ledger belongs to %q, the export to %q", d.Ledger.OwnerID, d.OwnerID)}})
 	default:
-		add(*d.Ledger, false, expected)
+		r, evs := verifyChain(*d.Ledger, expected)
+		own, ownAt = evs, len(rep.Chains)
+		rep.Chains = append(rep.Chains, ChainReport{OwnerID: d.Ledger.OwnerID, Result: r})
 	}
+	first := len(rep.Chains)
 	for _, c := range d.ImportedLedgers {
-		add(c, true, nil)
+		r, evs := verifyChain(c, nil)
+		imported = append(imported, ledger.Chain{OwnerID: c.OwnerID, Events: evs})
+		rep.Chains = append(rep.Chains, ChainReport{OwnerID: c.OwnerID, Imported: true, Result: r})
+	}
+	ownLinked, impLinked := ledger.VerifyAll(own, expected, imported)
+	if ownAt >= 0 && rep.Chains[ownAt].OK {
+		rep.Chains[ownAt].Result = ownLinked
+	}
+	for i, r := range impLinked {
+		if rep.Chains[first+i].OK {
+			rep.Chains[first+i].Result = r
+		}
+	}
+	for _, c := range rep.Chains {
+		rep.OK = rep.OK && c.OK
 	}
 	return rep, nil
 }
 
-func verifyChain(c rawChain, expected *ledger.Head) ledger.Result {
+// verifyChain checks one chain by itself and returns the events it could
+// read.
+func verifyChain(c rawChain, expected *ledger.Head) (ledger.Result, []ledger.Event) {
 	evs := make([]ledger.Event, 0, len(c.Events))
 	for i, raw := range c.Events {
 		var e ledger.Event
 		if err := json.Unmarshal(raw, &e); err != nil {
-			return ledger.Result{Count: i, Broken: int64(i + 1), Reason: fmt.Sprintf("record %d does not parse: %v", i+1, err)}
+			return ledger.Result{Count: i, Broken: int64(i + 1), Reason: fmt.Sprintf("record %d does not parse: %v", i+1, err)}, evs
 		}
 		// The hash covers what StewarD wrote. A field it does not know
 		// would be dropped by parsing and go unchecked, so refuse it.
 		same, err := sameCanonical(raw, e)
 		if err != nil || !same {
-			return ledger.Result{Count: i, Broken: e.Seq, Reason: "the record has fields this version does not know, or values not in StewarD's form"}
+			return ledger.Result{Count: i, Broken: e.Seq, Reason: "the record has fields this version does not know, or values not in StewarD's form"}, evs
 		}
 		if e.OwnerID != c.OwnerID {
-			return ledger.Result{Count: i, Broken: e.Seq, Reason: fmt.Sprintf("record belongs to %q, the chain to %q", e.OwnerID, c.OwnerID)}
+			return ledger.Result{Count: i, Broken: e.Seq, Reason: fmt.Sprintf("record belongs to %q, the chain to %q", e.OwnerID, c.OwnerID)}, evs
 		}
 		evs = append(evs, e)
 	}
 	r := ledger.Verify(evs, expected)
 	if !r.OK {
-		return r
+		return r, evs
 	}
 	if !sameHead(r.Head, c.Head) {
-		return ledger.Result{Count: r.Count, Broken: int64(r.Count), Reason: "the chain's head does not match its last record"}
+		return ledger.Result{Count: r.Count, Broken: int64(r.Count), Reason: "the chain's head does not match its last record"}, evs
 	}
-	return r
+	return r, evs
 }
 
 func sameHead(a, b *ledger.Head) bool {

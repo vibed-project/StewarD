@@ -72,14 +72,23 @@ database. For each Chain in `ledger` and `imported_ledgers` it:
    with every event's `owner_id` equal to the Chain's;
 2. checks that `head` equals the last event (or is null when there are
    none);
-3. for each `import` event in a chain, checks that its `import_head`
-   equals the head of exactly one chain in `imported_ledgers` (with
-   import, not implemented yet);
+3. checks the links between chains: every `import` event, in any
+   chain, has an `import_head` equal to the head (`owner_id`, `seq`,
+   `hash`) of exactly one non-empty chain in `imported_ledgers`, and
+   every non-empty chain there is named by exactly one `import` event.
+   A dangling `import` event breaks its chain at its `seq`; a chain no
+   event names (or several do) breaks at its last `seq`. So an imported
+   chain swapped for another valid one, dropped, or added is detected;
 4. refuses a record whose fields, without `hash`, do not canonicalize
    to what this version writes (an unknown field would otherwise go
    unchecked).
 
-It reports the first failure with the chain's owner and `seq`. A
+It reports the first failure of each chain with the chain's owner and
+`seq`. A stored ledger is checked the same way: `stewardd ledger verify`
+on the database, `GET /v1/ledger/verify` (the own chain, with its
+`import` events linked) and `GET /v1/ledger/imported` (each imported
+chain) apply steps 1 and 3 to the owner's chain and its imported
+ledgers. A
 recorded head (`--head-seq`, `--head-hash`) is checked against
 `ledger`, as for a live chain. Without one, removed newest events are
 not detectable, as ADR-0004 says.

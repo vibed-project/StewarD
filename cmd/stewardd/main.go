@@ -530,16 +530,24 @@ func cmdLedgerVerify(ctx context.Context, args []string, stdout, stderr io.Write
 		return false, err
 	}
 	defer st.Close()
-	evs, err := st.ListEvents(ctx, ownerID, store.LedgerFilter{})
+	s, err := export.VerifyStored(ctx, st, ownerID, expected)
 	if err != nil {
 		return false, err
 	}
-	r := ledger.Verify(evs, expected)
+	r := s.Own
 	if *asJSON {
+		out := struct {
+			ledger.Result
+			Imported []importedResult `json:"imported,omitempty"`
+		}{Result: r}
+		for i, l := range s.Imported {
+			out.Imported = append(out.Imported, importedResult{OwnerID: l.SourceOwnerID,
+				ImportedAt: l.ImportedAt.UTC().Format(time.RFC3339), Result: s.Results[i]})
+		}
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
-		_ = enc.Encode(r)
-		return !r.OK, nil
+		_ = enc.Encode(out)
+		return !s.OK(), nil
 	}
 	switch {
 	case !r.OK:
@@ -548,9 +556,30 @@ func cmdLedgerVerify(ctx context.Context, args []string, stdout, stderr io.Write
 		fmt.Fprintln(stdout, "OK: the ledger is empty.")
 	default:
 		fmt.Fprintf(stdout, "OK: %d records verified.\nhead seq %d\nhead hash %s\n", r.Count, r.Head.Seq, r.Head.Hash)
+	}
+	for i, l := range s.Imported {
+		c := s.Results[i]
+		name := "imported ledger of " + l.SourceOwnerID
+		switch {
+		case !c.OK:
+			fmt.Fprintf(stdout, "BROKEN %s at seq %d: %s\n%d records verified before the break.\n", name, c.Broken, c.Reason, c.Count)
+		case c.Head == nil:
+			fmt.Fprintf(stdout, "OK: %s is empty.\n", name)
+		default:
+			fmt.Fprintf(stdout, "OK: %s, %d records verified.\nhead seq %d\nhead hash %s\n", name, c.Count, c.Head.Seq, c.Head.Hash)
+		}
+	}
+	if r.OK && r.Head != nil {
 		fmt.Fprintln(stdout, "Keep the head somewhere else; passing it back with --head-seq/--head-hash detects removal of newer records.")
 	}
-	return !r.OK, nil
+	return !s.OK(), nil
+}
+
+// importedResult is one imported chain in ledger verify --json.
+type importedResult struct {
+	OwnerID    string `json:"owner_id"`
+	ImportedAt string `json:"imported_at"`
+	ledger.Result
 }
 
 func verifyExportFile(path string, expected *ledger.Head, asJSON bool, stdout io.Writer) (broken bool, err error) {
