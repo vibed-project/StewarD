@@ -46,7 +46,7 @@ or the spec must be changed in the same commit.
 | `internal/store`, `store/sqlite`, `store/postgres` | Repository interfaces, SQLite driver, Postgres driver (ADR-0016) |
 | `internal/store/storetest` | Conformance suite every store driver runs (ADR-0016) |
 | `internal/mcpserver` | MCP tool and resource |
-| `internal/api` | REST API, admin token, and the loopback/CSRF guard |
+| `internal/api` | REST API: local mode behind the admin token with the loopback guard; shared mode behind OIDC sessions with role checks and the public-URL guard |
 | `internal/webui` | Embedded UI (built from `web/`) |
 | `test/e2e` | End-to-end test against the built binary |
 

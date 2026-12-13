@@ -19,7 +19,7 @@ func (h *Handler) listProposals(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid", "status must be pending, approved, rejected, superseded or stale")
 		return
 	}
-	ps, err := h.proposals.List(r.Context(), store.ProposalFilter{Status: st, AgentID: q.Get("agent")})
+	ps, err := h.proposals(r).List(r.Context(), store.ProposalFilter{Status: st, AgentID: q.Get("agent")})
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -31,7 +31,7 @@ func (h *Handler) listProposals(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) getProposal(w http.ResponseWriter, r *http.Request) {
-	d, err := h.proposals.Get(r.Context(), r.PathValue("id"))
+	d, err := h.proposals(r).Get(r.Context(), r.PathValue("id"))
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -66,7 +66,7 @@ func (h *Handler) approveProposal(w http.ResponseWriter, r *http.Request) {
 		edited = &store.EntryDraft{Scope: e.Scope, Category: e.Category, Key: e.Key, Value: e.Value,
 			Schema: e.Schema, Sensitivity: e.Sensitivity}
 	}
-	p, e, err := h.proposals.Approve(r.Context(), r.PathValue("id"), edited, in.Rebase)
+	p, e, err := h.proposals(r).Approve(r.Context(), r.PathValue("id"), edited, in.Rebase)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -75,7 +75,7 @@ func (h *Handler) approveProposal(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) rejectProposal(w http.ResponseWriter, r *http.Request) {
-	p, err := h.proposals.Reject(r.Context(), r.PathValue("id"))
+	p, err := h.proposals(r).Reject(r.Context(), r.PathValue("id"))
 	if err != nil {
 		writeErr(w, err)
 		return

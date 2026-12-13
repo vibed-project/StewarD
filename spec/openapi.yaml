@@ -90,7 +90,7 @@ paths:
           description: Signed in
           headers:
             Set-Cookie: { schema: { type: string }, description: "steward_session=...; HttpOnly; Secure; SameSite=Lax; Path=/" }
-        "400": { description: Unknown or expired state, or an invalid ID token }
+        "400": { description: "Unknown or expired state, an invalid ID token, or an `error` from the IdP (HTML error page)" }
         "403": { description: Login refused }
   /v1/me:
     get:
@@ -109,7 +109,7 @@ paths:
       responses:
         "200": { $ref: "#/components/responses/EntryList" }
     post:
-      summary: Create an org entry (org admin; scope must be org)
+      summary: Create an org entry (org admin; scope must be org, else 400 invalid)
       requestBody: { $ref: "#/components/requestBodies/EntryCreate" }
       responses:
         "201": { $ref: "#/components/responses/Entry" }
@@ -163,7 +163,7 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
     post:
-      summary: Create a team entry (that team's admin; scope must be team)
+      summary: Create a team entry (that team's admin; scope must be team, else 400 invalid). 404 for a team not in the role mapping.
       requestBody: { $ref: "#/components/requestBodies/EntryCreate" }
       responses:
         "201": { $ref: "#/components/responses/Entry" }
@@ -228,10 +228,12 @@ paths:
       - { name: owner_id, in: path, required: true, schema: { type: string } }
     post:
       summary: Disable a user (org admin). Ends their sessions; their agents are denied from now on.
+      description: An org admin cannot disable themself (409 conflict).
       responses:
         "200": { description: Disabled, content: { application/json: { schema: { $ref: "#/components/schemas/User" } } } }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
   /v1/users/{owner_id}/enable:
     parameters:
       - { name: owner_id, in: path, required: true, schema: { type: string } }

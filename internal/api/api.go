@@ -1,9 +1,11 @@
 // Package api is StewarD's REST API for the web UI and admin tools. It is
 // documented in spec/openapi.yaml; every change here changes that file.
 //
-// Every route needs the admin token (ADR-0008) except POST /v1/session,
-// which exchanges it for the UI cookie. Guard additionally refuses
-// requests that a web page in the user's browser could forge.
+// Local mode: every route needs the admin token (ADR-0008) except POST
+// /v1/session, which exchanges it for the UI cookie. Shared mode: every
+// route needs an OIDC session except the login routes (ADR-0014).
+// Guard and GuardShared refuse requests that a web page in the user's
+// browser could forge.
 package api
 
 import (
@@ -28,27 +30,34 @@ import (
 // MaxBodyBytes caps request bodies.
 const MaxBodyBytes = 64 << 10
 
-// Handler serves /v1/... for one owner.
+// Handler serves /v1/.... In local mode it acts for one owner behind the
+// admin token; in shared mode (NewShared) for the signed-in user.
 type Handler struct {
-	store     store.Store
-	ownerID   string
-	token     string
-	consent   *consent.Service
-	proposals *proposals.Service
-	mux       *http.ServeMux
-	handler   http.Handler
+	store   store.Store
+	ownerID string // local mode
+	token   string // local mode
+	shared  *Shared
+	mux     *http.ServeMux
+	handler http.Handler
 }
 
-// New returns the REST handler for ownerID, protected by adminToken. Wrap
-// it with Guard before serving it.
+// New returns the local-mode REST handler for ownerID, protected by
+// adminToken. Wrap it with Guard before serving it.
 func New(st store.Store, ownerID, adminToken string) (*Handler, error) {
 	if !identity.ValidAdminToken(adminToken) {
 		return nil, errNoToken
 	}
-	h := &Handler{store: st, ownerID: ownerID, token: adminToken, consent: consent.New(st, ownerID),
-		proposals: proposals.New(st, ownerID), mux: http.NewServeMux()}
+	h := &Handler{store: st, ownerID: ownerID, token: adminToken, mux: http.NewServeMux()}
 	h.mux.HandleFunc("POST /v1/session", h.createSession)
 	h.mux.HandleFunc("DELETE /v1/session", h.deleteSession)
+	h.routes()
+	h.handler = h.requireAdmin(h.mux)
+	return h, nil
+}
+
+// routes registers the routes both modes serve; they act on h.owner(r).
+func (h *Handler) routes() {
+	h.mux.HandleFunc("GET /v1/me", h.me)
 	h.mux.HandleFunc("GET /v1/entries", h.listEntries)
 	h.mux.HandleFunc("POST /v1/entries", h.createEntry)
 	h.mux.HandleFunc("GET /v1/entries/{id}", h.getEntry)
@@ -75,8 +84,21 @@ func New(st store.Store, ownerID, adminToken string) (*Handler, error) {
 	h.mux.HandleFunc("/v1/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
 	})
-	h.handler = h.requireAdmin(h.mux)
-	return h, nil
+}
+
+// owner is whose data a request acts on: the local owner, or the
+// signed-in user. No route takes an owner id.
+func (h *Handler) owner(r *http.Request) string {
+	if h.shared != nil {
+		return userOf(r).OwnerID
+	}
+	return h.ownerID
+}
+
+func (h *Handler) consent(r *http.Request) *consent.Service { return consent.New(h.store, h.owner(r)) }
+
+func (h *Handler) proposals(r *http.Request) *proposals.Service {
+	return proposals.New(h.store, h.owner(r))
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) { h.handler.ServeHTTP(w, r) }
@@ -95,8 +117,9 @@ type EntryInput struct {
 	Version int `json:"version,omitempty"`
 }
 
-// editable reports whether M1 lets the user write this scope (org and team
-// scopes are managed by the shared service, M4).
+// editable reports whether /v1/entries writes this scope. Org and team
+// scopes are written through /v1/org and /v1/teams in shared mode, and
+// not at all in local mode.
 func editable(s profile.Scope) bool {
 	switch s.Kind {
 	case profile.ScopeUser, profile.ScopeWorkspace, profile.ScopeAgent:
@@ -112,13 +135,18 @@ func (in EntryInput) toEntry() (profile.Entry, error) {
 	}
 	if !editable(scope) {
 		return profile.Entry{}, &apiError{http.StatusBadRequest, "scope_not_editable",
-			fmt.Sprintf("scope %q cannot be edited in local mode; org and team scopes arrive with the shared service", in.Scope)}
+			fmt.Sprintf("scope %q cannot be written here; org and team entries are managed in shared mode through /v1/org/entries and /v1/teams/{team}/entries", in.Scope)}
 	}
+	return in.entry(scope), nil
+}
+
+// entry is the entry the input describes in scope, written by a user.
+func (in EntryInput) entry(scope profile.Scope) profile.Entry {
 	if in.Sensitivity == "" {
 		in.Sensitivity = profile.SensitivityNormal
 	}
 	return profile.Entry{Scope: scope, Category: in.Category, Key: in.Key, Value: in.Value, Schema: in.Schema,
-		Sensitivity: in.Sensitivity, Source: profile.SourceUser}, nil
+		Sensitivity: in.Sensitivity, Source: profile.SourceUser}
 }
 
 func (h *Handler) listEntries(w http.ResponseWriter, r *http.Request) {
@@ -127,7 +155,7 @@ func (h *Handler) listEntries(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	es, err := h.store.ListEntries(r.Context(), h.ownerID, store.ListOptions{IncludeDeleted: incl})
+	es, err := h.store.ListEntries(r.Context(), h.owner(r), store.ListOptions{IncludeDeleted: incl})
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -150,7 +178,7 @@ func (h *Handler) createEntry(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	out, err := h.store.CreateEntry(r.Context(), h.ownerID, e)
+	out, err := h.store.CreateEntry(r.Context(), h.owner(r), e)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -160,7 +188,7 @@ func (h *Handler) createEntry(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) getEntry(w http.ResponseWriter, r *http.Request) {
-	e, err := h.store.GetEntry(r.Context(), h.ownerID, r.PathValue("id"))
+	e, err := h.store.GetEntry(r.Context(), h.owner(r), r.PathValue("id"))
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -174,7 +202,7 @@ func (h *Handler) getEntryVersion(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid", "version must be a positive integer")
 		return
 	}
-	e, err := h.store.GetEntryVersion(r.Context(), h.ownerID, r.PathValue("id"), v)
+	e, err := h.store.GetEntryVersion(r.Context(), h.owner(r), r.PathValue("id"), v)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -195,13 +223,13 @@ func (h *Handler) updateEntry(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	// The current entry's scope must be editable too, so an org entry
 	// cannot be moved into a user scope (or the reverse) in local mode.
-	cur, err := h.store.GetEntry(r.Context(), h.ownerID, id)
+	cur, err := h.store.GetEntry(r.Context(), h.owner(r), id)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
 	if !editable(cur.Scope) {
-		writeError(w, http.StatusBadRequest, "scope_not_editable", fmt.Sprintf("entry is in scope %q, which cannot be edited in local mode", cur.Scope))
+		writeError(w, http.StatusBadRequest, "scope_not_editable", fmt.Sprintf("entry is in scope %q, which cannot be written here", cur.Scope))
 		return
 	}
 	e, err := in.toEntry()
@@ -209,7 +237,7 @@ func (h *Handler) updateEntry(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	out, err := h.store.UpdateEntry(r.Context(), h.ownerID, id, in.Version, e)
+	out, err := h.store.UpdateEntry(r.Context(), h.owner(r), id, in.Version, e)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -224,16 +252,16 @@ func (h *Handler) deleteEntry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
-	cur, err := h.store.GetEntry(r.Context(), h.ownerID, id)
+	cur, err := h.store.GetEntry(r.Context(), h.owner(r), id)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
 	if !editable(cur.Scope) {
-		writeError(w, http.StatusBadRequest, "scope_not_editable", fmt.Sprintf("entry is in scope %q, which cannot be edited in local mode", cur.Scope))
+		writeError(w, http.StatusBadRequest, "scope_not_editable", fmt.Sprintf("entry is in scope %q, which cannot be written here", cur.Scope))
 		return
 	}
-	out, err := h.store.DeleteEntry(r.Context(), h.ownerID, id, v)
+	out, err := h.store.DeleteEntry(r.Context(), h.owner(r), id, v)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -267,7 +295,7 @@ func (h *Handler) listLedger(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid", "kind must be read or check")
 		return
 	}
-	evs, err := h.store.ListEvents(r.Context(), h.ownerID, f)
+	evs, err := h.store.ListEvents(r.Context(), h.owner(r), f)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -288,7 +316,7 @@ func (h *Handler) listLedger(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) verifyLedger(w http.ResponseWriter, r *http.Request) {
-	evs, err := h.store.ListEvents(r.Context(), h.ownerID, store.LedgerFilter{})
+	evs, err := h.store.ListEvents(r.Context(), h.owner(r), store.LedgerFilter{})
 	if err != nil {
 		writeErr(w, err)
 		return

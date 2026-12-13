@@ -118,6 +118,10 @@ kind (400 `invalid`). `org` and `team` entries must not be `restricted`.
 - The M3 routes always act on the signed-in user's own owner. No route
   takes an owner id.
 - An org admin is not a team admin unless the mapping says so.
+- The teams under `/v1/teams/{id}` are those of the role mapping; any
+  other id is 404 `not_found`.
+- An org admin cannot disable themself (409 `conflict`). Disabling a
+  user ends their sessions at once.
 
 ## Resolve
 

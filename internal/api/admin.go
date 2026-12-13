@@ -74,7 +74,7 @@ func (h *Handler) deleteSession(w http.ResponseWriter, r *http.Request) {
 // ---- agents and keys
 
 func (h *Handler) listAgents(w http.ResponseWriter, r *http.Request) {
-	as, err := h.consent.Agents(r.Context())
+	as, err := h.consent(r).Agents(r.Context())
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -90,7 +90,7 @@ func (h *Handler) issueKey(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	secret, k, err := h.consent.IssueKey(r.Context(), in.AgentID)
+	secret, k, err := h.consent(r).IssueKey(r.Context(), in.AgentID)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -100,11 +100,11 @@ func (h *Handler) issueKey(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) revokeAgent(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("agent_id")
-	if err := h.consent.RevokeAgent(r.Context(), id); err != nil {
+	if err := h.consent(r).RevokeAgent(r.Context(), id); err != nil {
 		writeErr(w, err)
 		return
 	}
-	a, err := h.consent.Agent(r.Context(), id)
+	a, err := h.consent(r).Agent(r.Context(), id)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -120,16 +120,16 @@ func (h *Handler) approveKey(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	k, g, err := h.consent.ApproveKey(r.Context(), r.PathValue("id"), in.Grant)
+	k, g, err := h.consent(r).ApproveKey(r.Context(), r.PathValue("id"), in.Grant)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"client_key": k, "grant": h.consent.View(g)})
+	writeJSON(w, http.StatusOK, map[string]any{"client_key": k, "grant": h.consent(r).View(g)})
 }
 
 func (h *Handler) revokeKey(w http.ResponseWriter, r *http.Request) {
-	k, err := h.consent.RevokeKey(r.Context(), r.PathValue("id"))
+	k, err := h.consent(r).RevokeKey(r.Context(), r.PathValue("id"))
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -145,14 +145,14 @@ func (h *Handler) listGrants(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	gs, err := h.store.ListGrants(r.Context(), h.ownerID, r.URL.Query().Get("agent"))
+	gs, err := h.store.ListGrants(r.Context(), h.owner(r), r.URL.Query().Get("agent"))
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
 	out := []consent.GrantView{}
 	for _, g := range gs {
-		if v := h.consent.View(g); v.Active || incl {
+		if v := h.consent(r).View(g); v.Active || incl {
 			out = append(out, v)
 		}
 	}
@@ -168,21 +168,21 @@ func (h *Handler) createGrant(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	g, err := h.consent.SetGrant(r.Context(), in.AgentID, in.Input)
+	g, err := h.consent(r).SetGrant(r.Context(), in.AgentID, in.Input)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, h.consent.View(g))
+	writeJSON(w, http.StatusCreated, h.consent(r).View(g))
 }
 
 func (h *Handler) revokeGrant(w http.ResponseWriter, r *http.Request) {
-	g, err := h.consent.RevokeGrant(r.Context(), r.PathValue("id"))
+	g, err := h.consent(r).RevokeGrant(r.Context(), r.PathValue("id"))
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, h.consent.View(g))
+	writeJSON(w, http.StatusOK, h.consent(r).View(g))
 }
 
 // ---- access requests
@@ -195,7 +195,7 @@ func (h *Handler) listRequests(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid", "status must be open, approved, rejected or superseded")
 		return
 	}
-	rs, err := h.store.ListRequests(r.Context(), h.ownerID, st)
+	rs, err := h.store.ListRequests(r.Context(), h.owner(r), st)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -204,16 +204,16 @@ func (h *Handler) listRequests(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) approveRequest(w http.ResponseWriter, r *http.Request) {
-	req, g, err := h.consent.ApproveRequest(r.Context(), r.PathValue("id"))
+	req, g, err := h.consent(r).ApproveRequest(r.Context(), r.PathValue("id"))
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"request": req, "grant": h.consent.View(g)})
+	writeJSON(w, http.StatusOK, map[string]any{"request": req, "grant": h.consent(r).View(g)})
 }
 
 func (h *Handler) rejectRequest(w http.ResponseWriter, r *http.Request) {
-	req, err := h.consent.RejectRequest(r.Context(), r.PathValue("id"))
+	req, err := h.consent(r).RejectRequest(r.Context(), r.PathValue("id"))
 	if err != nil {
 		writeErr(w, err)
 		return
