@@ -2,6 +2,8 @@
 
 ## Unreleased — M6 (in progress: CI and a first release)
 
+Releases and what they keep: ADR-0018, docs/operations/data.md.
+
 - **CI.** GitHub Actions runs `make check`, the web UI build (and that
   the committed copy is current), `make test-pg` and `make test-e2e` on
   every pull request and push to `main`. `make check` now also checks
@@ -14,6 +16,13 @@
   (spec/export.md, step 3, which was not implemented). A ledger swapped
   for another valid chain, removed or added now breaks verification.
   `--json` gains an `imported` list.
+- **An older stewardd refuses a newer database.** Both drivers stop
+  with an error naming the schema versions when the database was
+  migrated further than the binary knows, instead of opening it.
+- **Compatibility rules for 0.x** (ADR-0018). Stable: the export
+  format, the ledger hash rule, the MCP tools, and databases of earlier
+  versions. May change in a minor release: the REST API, `steward.yaml`,
+  Helm values, CLI text and the web UI.
 
 ## Unreleased — M5 (your data)
 

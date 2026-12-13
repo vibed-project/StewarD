@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -210,5 +211,18 @@ func TestOwnersDoNotBlockEachOther(t *testing.T) {
 		if r := verifyStored(t, s, fmt.Sprintf("user:%d", i)); !r.OK || r.Count != 10 {
 			t.Errorf("user:%d verify = %+v", i, r)
 		}
+	}
+}
+
+// A database a newer stewardd migrated further is refused (ADR-0018).
+func TestOpenRefusesNewerSchema(t *testing.T) {
+	dbURL := emptySchema(t)
+	s := openAt(t, dbURL, storetest.NewClock())
+	if _, err := s.DB().Exec(`INSERT INTO schema_migrations (version, applied_at) VALUES (999, now())`); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Open(ctx, dbURL, Options{})
+	if !errors.Is(err, store.ErrNewerSchema) || !strings.Contains(err.Error(), "schema version 999") {
+		t.Fatalf("Open = %v, want ErrNewerSchema", err)
 	}
 }

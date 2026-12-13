@@ -2,8 +2,10 @@ package sqlite
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -154,4 +156,22 @@ func nullStr(s string) any {
 		return nil
 	}
 	return s
+}
+
+// A database a newer stewardd migrated further is refused, not opened
+// and written with this version's assumptions (ADR-0018).
+func TestOpenRefusesNewerSchema(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "steward.db")
+	s, err := Open(ctx, path, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB().Exec(`INSERT INTO schema_migrations (version, applied_at) VALUES (999, '2027-01-01T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	_, err = Open(ctx, path, Options{})
+	if !errors.Is(err, store.ErrNewerSchema) || !strings.Contains(err.Error(), "schema version 999") {
+		t.Fatalf("Open = %v, want ErrNewerSchema", err)
+	}
 }

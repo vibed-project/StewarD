@@ -203,6 +203,9 @@ func (s *Store) applyMigrations(ctx context.Context, t *tx, names []string) erro
 	if err := t.q.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&current); err != nil {
 		return fmt.Errorf("sqlite: read schema version: %w", err)
 	}
+	if latest := latestMigration(names); current > latest {
+		return store.NewerSchema(current, latest)
+	}
 	for _, name := range names {
 		v, err := strconv.Atoi(strings.SplitN(path.Base(name), "_", 2)[0])
 		if err != nil {
@@ -273,4 +276,15 @@ func isBusy(err error) bool {
 func isUniqueViolation(err error) bool {
 	var c sqliteCoder
 	return errors.As(err, &c) && (c.Code() == sqliteConstraintUnique || c.Code() == sqliteConstraintPrimaryKey)
+}
+
+// latestMigration is the highest version among the migration files.
+func latestMigration(names []string) int {
+	latest := 0
+	for _, name := range names {
+		if v, err := strconv.Atoi(strings.SplitN(path.Base(name), "_", 2)[0]); err == nil && v > latest {
+			latest = v
+		}
+	}
+	return latest
 }

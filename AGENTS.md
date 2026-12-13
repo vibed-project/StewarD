@@ -136,6 +136,12 @@ docs change is needed, say why in the PR description.
   with Postgres and Dex, sign-in, an MCP resolve and a NetworkPolicy
   probe; `KEEP=1` keeps the cluster). It needs the local ports 8443 and 5556.
 - Every API change (MCP, REST, schema) updates `/spec` in the same commit.
+- Compatibility (ADR-0018): the export format `steward-export/1`, the
+  ledger hash rule, the MCP tools and resolved view (additions only)
+  and opening any earlier 0.x database are stable within 0.x; changing
+  them needs a new ADR. Migrations only go forward; never edit a
+  released migration, add a new one. REST, `steward.yaml`, Helm values,
+  CLI text and the UI may change with a CHANGELOG note.
 - Self-reported agent names are displayed, never used for authorization;
   authorization uses the client key (or a bound hiveD run token) and the
   active grant only.
