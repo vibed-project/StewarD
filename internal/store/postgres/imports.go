@@ -67,10 +67,15 @@ func (t *tx) insertImported(ctx context.Context, table, idColumns, ownerID strin
 	if e.DeletedAt != nil {
 		deleted = ts(*e.DeletedAt)
 	}
-	_, err = t.q.ExecContext(ctx, `INSERT INTO `+table+` (`+idColumns+`, owner_id, scope, category, key, value, schema, sensitivity, source, created_at, updated_at, deleted_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		e.ID, e.Version, ownerID, e.Scope.String(), string(e.Category), e.Key, string(value), schemaArg(e.Schema),
-		string(e.Sensitivity), e.Source, ts(e.CreatedAt), ts(e.UpdatedAt), deleted)
+	dk, err := t.writeKey(ctx, ownerID)
+	if err != nil {
+		return err
+	}
+	_, err = t.q.ExecContext(ctx, `INSERT INTO `+table+` (`+idColumns+`, owner_id, scope, category, key, value, schema, sensitivity, source, created_at, updated_at, deleted_at, enc_key)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		e.ID, e.Version, ownerID, e.Scope.String(), string(e.Category), e.Key,
+		sealColumn(dk, kindEntry, e.ID, "value", string(value)), sealColumn(dk, kindEntry, e.ID, "schema", schemaArg(e.Schema)),
+		string(e.Sensitivity), e.Source, ts(e.CreatedAt), ts(e.UpdatedAt), deleted, encKey(dk))
 	if isUniqueViolation(err) {
 		if table == "entries" {
 			return store.ErrDuplicateKey

@@ -17,7 +17,7 @@ import (
 const (
 	keyColumns     = `id, owner_id, agent_id, key_hash, fingerprint, status, origin, client, created_at, approved_at, revoked_at, last_used_at, hived_hive, hived_colony, hived_agent`
 	grantColumns   = `id, owner_id, agent_id, categories, scopes, include_restricted, expires_at, created_at, revoked_at`
-	requestColumns = `id, owner_id, agent_id, key_id, categories, reason, status, created_at, decided_at`
+	requestColumns = `id, owner_id, agent_id, key_id, categories, reason, status, created_at, decided_at, enc_key`
 )
 
 // ---- Store methods: reads go straight to the pool, writes get their own tx.
@@ -393,7 +393,7 @@ func (t *tx) GetRequest(ctx context.Context, ownerID, id string) (store.AccessRe
 	if err := t.lock(ctx, ownerID, false); err != nil {
 		return store.AccessRequest{}, err
 	}
-	r, err := scanRequest(t.q.QueryRowContext(ctx, `SELECT `+requestColumns+` FROM access_requests WHERE owner_id = ? AND id = ?`, ownerID, id))
+	r, err := t.scanRequest(ctx, t.q.QueryRowContext(ctx, `SELECT `+requestColumns+` FROM access_requests WHERE owner_id = ? AND id = ?`, ownerID, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return store.AccessRequest{}, store.ErrNotFound
 	}
@@ -413,16 +413,17 @@ func (t *tx) ListRequests(ctx context.Context, ownerID string, status store.Requ
 	if err != nil {
 		return nil, fmt.Errorf("postgres: list requests: %w", err)
 	}
-	defer rows.Close()
-	out := []store.AccessRequest{}
-	for rows.Next() {
-		r, err := scanRequest(rows)
-		if err != nil {
+	stored, err := collect(rows, scanRequestRow)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]store.AccessRequest, len(stored))
+	for i, row := range stored {
+		if out[i], err = t.openRequest(ctx, row); err != nil {
 			return nil, err
 		}
-		out = append(out, r)
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 func (t *tx) CreateRequest(ctx context.Context, ownerID string, r store.AccessRequest) (store.AccessRequest, error) {
@@ -439,8 +440,13 @@ func (t *tx) CreateRequest(ctx context.Context, ownerID string, r store.AccessRe
 	}
 	r.ID, r.OwnerID, r.Status, r.CreatedAt, r.DecidedAt = ulid.Make().String(), ownerID, store.RequestOpen, now, nil
 	cats, _ := json.Marshal(r.Categories)
-	if _, err := t.q.ExecContext(ctx, `INSERT INTO access_requests (`+requestColumns+`) VALUES (?, ?, ?, ?, ?, ?, 'open', ?, NULL)`,
-		r.ID, ownerID, r.AgentID, r.KeyID, string(cats), r.Reason, now); err != nil {
+	dk, err := t.writeKey(ctx, ownerID)
+	if err != nil {
+		return store.AccessRequest{}, err
+	}
+	if _, err := t.q.ExecContext(ctx, `INSERT INTO access_requests (`+requestColumns+`) VALUES (?, ?, ?, ?, ?, ?, 'open', ?, NULL, ?)`,
+		r.ID, ownerID, r.AgentID, r.KeyID, string(cats),
+		sealColumn(dk, kindRequest, r.ID, "reason", r.Reason), now, encKey(dk)); err != nil {
 		return store.AccessRequest{}, fmt.Errorf("postgres: create request: %w", err)
 	}
 	return r, nil
@@ -467,21 +473,45 @@ func (t *tx) DecideRequest(ctx context.Context, ownerID, id string, to store.Req
 	return t.GetRequest(ctx, ownerID, id)
 }
 
-func scanRequest(r scanner) (store.AccessRequest, error) {
+// requestRow is an access request as stored: its reason may be encrypted.
+type requestRow struct {
+	a           store.AccessRequest
+	reason, enc sql.NullString
+}
+
+func scanRequestRow(r scanner) (requestRow, error) {
 	var (
-		a            store.AccessRequest
+		row          requestRow
+		a            = &row.a
 		cats, status string
 		decided      sql.NullTime
 	)
-	if err := r.Scan(&a.ID, &a.OwnerID, &a.AgentID, &a.KeyID, &cats, &a.Reason, &status, &a.CreatedAt, &decided); err != nil {
-		return store.AccessRequest{}, err
+	if err := r.Scan(&a.ID, &a.OwnerID, &a.AgentID, &a.KeyID, &cats, &row.reason, &status, &a.CreatedAt, &decided, &row.enc); err != nil {
+		return requestRow{}, err
 	}
 	if err := json.Unmarshal([]byte(cats), &a.Categories); err != nil {
-		return store.AccessRequest{}, fmt.Errorf("postgres: request %s categories: %w", a.ID, err)
+		return requestRow{}, fmt.Errorf("postgres: request %s categories: %w", a.ID, err)
 	}
 	a.Status = store.RequestStatus(status)
 	a.CreatedAt, a.DecidedAt = a.CreatedAt.UTC(), fromNull(decided)
-	return a, nil
+	return row, nil
+}
+
+// openRequest decrypts a stored access request.
+func (t *tx) openRequest(ctx context.Context, row requestRow) (store.AccessRequest, error) {
+	if err := t.open(ctx, row.a.OwnerID, kindRequest, row.a.ID, row.enc, sealed{"reason", &row.reason}); err != nil {
+		return store.AccessRequest{}, err
+	}
+	row.a.Reason = row.reason.String
+	return row.a, nil
+}
+
+func (t *tx) scanRequest(ctx context.Context, r scanner) (store.AccessRequest, error) {
+	row, err := scanRequestRow(r)
+	if err != nil {
+		return store.AccessRequest{}, err
+	}
+	return t.openRequest(ctx, row)
 }
 
 // hivedArgs are the hived_* column values: NULL unless a binding.

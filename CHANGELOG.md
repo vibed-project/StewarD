@@ -7,7 +7,10 @@ web UI may change in a minor version.
 
 ## Unreleased
 
-Nothing yet.
+- **Encryption at rest, in the Postgres driver (M8, ADR-0020).** The
+  driver can seal entry values and schemas, suggestion drafts and
+  reasons, and access request reasons with one data key per owner. It
+  cannot be turned on yet. Migration: Postgres 0010.
 
 ## 0.2.0 — 2026-12-15
 

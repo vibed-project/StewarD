@@ -28,6 +28,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	_ "github.com/jackc/pgx/v5/stdlib" // registers the "pgx" driver
 
+	"github.com/vibed-project/StewarD/internal/seal"
 	"github.com/vibed-project/StewarD/internal/store"
 )
 
@@ -40,18 +41,23 @@ type Options struct {
 	Now func() time.Time
 	// MaxOpenConns caps the pool; 0 means 10.
 	MaxOpenConns int
+	// Keys turns on encryption at rest (spec/encryption.md). Without them
+	// an encrypted database is refused.
+	Keys *seal.Keyring
 }
 
 // Store is the PostgreSQL implementation of store.Store.
 type Store struct {
-	db  *sql.DB
-	now func() time.Time
+	db   *sql.DB
+	now  func() time.Time
+	keys *seal.Keyring // nil: plain text
 }
 
 var _ store.Store = (*Store)(nil)
 
 // Open connects to the database at url (a postgres:// URL or key=value
-// string) and applies pending migrations.
+// string), applies pending migrations and checks the encryption keys
+// against the database (ErrEncryption).
 func Open(ctx context.Context, url string, opts Options) (*Store, error) {
 	if url == "" {
 		return nil, errors.New("postgres: empty database url")
@@ -68,8 +74,12 @@ func Open(ctx context.Context, url string, opts Options) (*Store, error) {
 	}
 	db.SetMaxOpenConns(opts.MaxOpenConns)
 	db.SetConnMaxIdleTime(5 * time.Minute)
-	s := &Store{db: db, now: opts.Now}
+	s := &Store{db: db, now: opts.Now, keys: opts.Keys}
 	if err := s.migrate(ctx); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err := s.initEncryption(ctx); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -100,7 +110,7 @@ func (s *Store) inTx(ctx context.Context, fn func(*tx) error) error {
 	if err != nil {
 		return fmt.Errorf("postgres: begin: %w", err)
 	}
-	if err := fn(&tx{q: rebinder{sqlTx}, now: s.now, write: true, locked: map[string]bool{}}); err != nil {
+	if err := fn(&tx{q: rebinder{sqlTx}, now: s.now, keys: s.keys, write: true, locked: map[string]bool{}}); err != nil {
 		_ = sqlTx.Rollback()
 		return err
 	}
@@ -111,23 +121,24 @@ func (s *Store) inTx(ctx context.Context, fn func(*tx) error) error {
 }
 
 // reader runs reads outside a write transaction; it takes no locks.
-func (s *Store) reader() *tx { return &tx{q: rebinder{s.db}, now: s.now} }
+func (s *Store) reader() *tx { return &tx{q: rebinder{s.db}, now: s.now, keys: s.keys} }
 
 // Savepoint on the Store is a transaction of its own.
 func (s *Store) Savepoint(ctx context.Context, fn func(store.Tx) error) error { return s.InTx(ctx, fn) }
 
 // Savepoint runs fn inside a SQL savepoint of the write transaction. A
 // failed statement in fn aborts only the savepoint, so the transaction
-// goes on. Locks fn took are released with it, so they are forgotten.
+// goes on. Locks fn took and data keys it created are gone with it, so
+// they are forgotten.
 func (t *tx) Savepoint(ctx context.Context, fn func(store.Tx) error) error {
 	t.savepoints++
 	name := fmt.Sprintf("sp%d", t.savepoints)
 	if _, err := t.q.ExecContext(ctx, "SAVEPOINT "+name); err != nil {
 		return fmt.Errorf("postgres: savepoint: %w", err)
 	}
-	locked := maps.Clone(t.locked)
+	locked, writeKeys, readKeys := maps.Clone(t.locked), maps.Clone(t.writeKeys), maps.Clone(t.readKeys)
 	if err := fn(t); err != nil {
-		t.locked = locked
+		t.locked, t.writeKeys, t.readKeys = locked, writeKeys, readKeys
 		if _, rbErr := t.q.ExecContext(ctx, "ROLLBACK TO SAVEPOINT "+name); rbErr != nil {
 			return errors.Join(err, fmt.Errorf("postgres: rollback to savepoint: %w", rbErr))
 		}
@@ -241,6 +252,11 @@ type tx struct {
 	locked map[string]bool // owners locked in this transaction
 	// savepoints taken, for unique names
 	savepoints int
+	// keys is nil without encryption. Data keys are kept for this
+	// transaction only: by owner for writing, by id for reading.
+	keys      *seal.Keyring
+	writeKeys map[string]*seal.DataKey
+	readKeys  map[string]*seal.DataKey
 }
 
 // lock takes the owner's advisory lock for the rest of the transaction.

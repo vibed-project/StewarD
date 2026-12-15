@@ -1,7 +1,9 @@
 # Encryption at rest
 
 Normative source: [ADR-0020](../docs/adr/ADR-0020-encryption-at-rest.md).
-Status: M8, specified; not implemented yet.
+Status: M8, in progress. The Postgres driver seals, opens and checks the
+keys; the configuration, the pass and changing the master key are not
+implemented yet, so encryption cannot be turned on.
 
 Shared mode (Postgres) only. SQLite databases are never encrypted by
 StewarD.
