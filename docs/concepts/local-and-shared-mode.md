@@ -66,5 +66,4 @@ local profile along, see
 ## Not in shared mode yet
 
 Several organizations per deployment, several teams per user, several
-users per hiveD agent (planned), SPIFFE identities, and
-automatic approval rules.
+users per hiveD agent (planned), and SPIFFE identities.
