@@ -126,6 +126,27 @@ func TestUnwrap(t *testing.T) {
 	}
 }
 
+// Rewrapping changes the master key and nothing the data key sealed.
+func TestRewrap(t *testing.T) {
+	d, w := ring(t, 1).NewDataKey("user:ada", "K1")
+	p := Place{"entry", "E1", "value"}
+	s := d.Seal(p, "secret")
+	w2, err := ring(t, 2, 1).Rewrap(w)
+	if err != nil || w2.ID != w.ID || w2.MasterID != master(t, 2).ID() {
+		t.Fatalf("rewrap = %+v, %v", w2, err)
+	}
+	d2, err := ring(t, 2).Unwrap(w2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := d2.Open(p, s); err != nil || got != "secret" {
+		t.Errorf("open = %q, %v", got, err)
+	}
+	if _, err := ring(t, 2).Rewrap(w); !errors.Is(err, ErrUnknownMaster) {
+		t.Errorf("rewrap without the old key: %v", err)
+	}
+}
+
 // The stored form is the one in spec/encryption.md, opened here with the
 // standard library alone.
 func TestFormatMatchesSpecIndependently(t *testing.T) {

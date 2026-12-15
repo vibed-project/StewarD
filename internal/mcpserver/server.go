@@ -196,7 +196,7 @@ func New(svc *resolve.Service, props *proposals.Service, callerFn CallerFunc) (*
 		}
 		view, err := svc.Resolve(ctx, caller, in.Purpose)
 		if err != nil {
-			return nil, resolve.View{}, err
+			return nil, resolve.View{}, toolErr("resolve", err)
 		}
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: Render(view)}}}, view, nil
 	})
@@ -217,7 +217,7 @@ func New(svc *resolve.Service, props *proposals.Service, callerFn CallerFunc) (*
 		}
 		r, err := svc.RequestAccess(ctx, caller, in.Categories, in.Reason)
 		if err != nil {
-			return nil, RequestAccessOutput{}, err
+			return nil, RequestAccessOutput{}, toolErr("request_access", err)
 		}
 		out := RequestAccessOutput{RequestID: r.ID, Status: string(r.Status),
 			Message: "Your request is waiting for the user. Nothing changes until they approve it; call resolve again afterwards."}
@@ -240,7 +240,7 @@ func New(svc *resolve.Service, props *proposals.Service, callerFn CallerFunc) (*
 		}
 		view, err := svc.Resolve(ctx, caller, resolve.PurposeResourceRead)
 		if err != nil {
-			return nil, err
+			return nil, toolErr("resource", err)
 		}
 		b, err := json.Marshal(view)
 		if err != nil {

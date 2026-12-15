@@ -99,6 +99,25 @@ func (r *Keyring) NewDataKey(ownerID, id string) (*DataKey, Wrapped) {
 
 // Unwrap opens a stored data key.
 func (r *Keyring) Unwrap(w Wrapped) (*DataKey, error) {
+	key, err := r.unwrap(w)
+	if err != nil {
+		return nil, err
+	}
+	return &DataKey{id: w.ID, ownerID: w.OwnerID, aead: newAEAD(key)}, nil
+}
+
+// Rewrap returns the same data key wrapped by the primary key.
+func (r *Keyring) Rewrap(w Wrapped) (Wrapped, error) {
+	key, err := r.unwrap(w)
+	if err != nil {
+		return Wrapped{}, err
+	}
+	w.MasterID = r.primary
+	w.Key = sealText(r.keys[r.primary].aead, key, wrapAAD(w))
+	return w, nil
+}
+
+func (r *Keyring) unwrap(w Wrapped) ([]byte, error) {
 	m, ok := r.keys[w.MasterID]
 	if !ok {
 		return nil, fmt.Errorf("data key %s: %w %s", w.ID, ErrUnknownMaster, w.MasterID)
@@ -107,7 +126,7 @@ func (r *Keyring) Unwrap(w Wrapped) (*DataKey, error) {
 	if err != nil || len(key) != keySize {
 		return nil, fmt.Errorf("data key %s with master key %s: %w", w.ID, w.MasterID, ErrOpen)
 	}
-	return &DataKey{id: w.ID, ownerID: w.OwnerID, aead: newAEAD(key)}, nil
+	return key, nil
 }
 
 // DataKey seals the content of one owner.

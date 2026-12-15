@@ -7,10 +7,18 @@ web UI may change in a minor version.
 
 ## Unreleased
 
-- **Encryption at rest, in the Postgres driver (M8, ADR-0020).** The
-  driver can seal entry values and schemas, suggestion drafts and
-  reasons, and access request reasons with one data key per owner. It
-  cannot be turned on yet. Migration: Postgres 0010.
+- **Encryption at rest in shared mode (M8, ADR-0020).** With
+  `encryption.key_file` (Helm: `encryption.existingSecret`), entry
+  values and schemas, suggestion drafts and reasons, and access request
+  reasons are stored encrypted, with one data key per owner wrapped by
+  the master key. The first start with a key encrypts what is already
+  stored; the master key can be changed. Off by default, with a warning
+  at start. Migration: Postgres 0010.
+- **Internal failures are logged and not shown to agents.** An MCP tool
+  that fails for a reason that is not about the request now returns a
+  general error instead of StewarD's own error text, and the REST API
+  logs what is behind a 500. `serve` in shared mode now says when the
+  database was upgraded by a newer `stewardd`.
 
 ## 0.2.0 — 2026-12-15
 

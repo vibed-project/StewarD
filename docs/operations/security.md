@@ -94,6 +94,7 @@ provider; agents present a key a user issued, or a hiveD run token.
 | DNS rebinding or a forged Host header | Every request must address `public_url`'s host (403 `forbidden_host`) |
 | A forged or replayed hiveD token | Signature by a configured Keeper key for that hive, issuer, `use`, expiry with 60 s skew, and an approved binding. An `onBehalfOf` claim must name the bound user |
 | A database dump leaks credentials | Client keys, session ids and login states are stored as SHA-256 hashes only. The database URL and client secret come from files or environment, and are never logged |
+| A database dump or backup reveals what people wrote | With a master key configured, entries, suggestions and agents' reasons are stored encrypted (AES-256-GCM), each bound to its owner and record. Changed or swapped content fails the read |
 | Someone edits a user's ledger | Each user's ledger is its own hash chain; `/v1/ledger/verify` checks it |
 | A bug or a stray request deletes ledger records or grants | Database triggers refuse every delete, except inside the erase function for the one account being erased. Erasing needs the owner id in the request body, and an admin can erase only a disabled user |
 
@@ -102,9 +103,12 @@ to end against Postgres (`make test-e2e`).
 
 ### What it does not protect
 
-- **The operator sees everything.** Whoever runs the database or the
-  StewarD process can read every profile and ledger. Entries are not
-  encrypted at rest.
+- **The operator sees everything.** Whoever runs the StewarD process or
+  holds its master key can read every profile and ledger. Without
+  [encryption at rest](../reference/configuration.md#encryption-at-rest),
+  which is off by default, so can whoever gets the database or a backup.
+  With it, the database alone still shows categories, keys such as
+  `tone`, names and the ledger.
 - **The OIDC provider decides who is who.** Anyone the provider signs in
   (and `allowed_groups` admits) gets a profile; whoever controls group
   membership controls the admin roles.

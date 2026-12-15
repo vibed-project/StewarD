@@ -20,6 +20,7 @@ import (
 	"github.com/vibed-project/StewarD/internal/auth"
 	"github.com/vibed-project/StewarD/internal/identity"
 	"github.com/vibed-project/StewarD/internal/profile"
+	"github.com/vibed-project/StewarD/internal/seal"
 )
 
 // Modes.
@@ -38,6 +39,7 @@ type Config struct {
 	OIDC           OIDC            `yaml:"oidc"`
 	Roles          Roles           `yaml:"roles"`
 	TrustedIssuers []TrustedIssuer `yaml:"trusted_issuers"`
+	Encryption     *Encryption     `yaml:"encryption"`
 }
 
 // RunTokens returns the verifier of hiveD run tokens, or nil when no
@@ -61,6 +63,48 @@ func (c Config) RunTokens() (*identity.RunTokens, error) {
 type TLS struct {
 	CertFile string `yaml:"cert_file"`
 	KeyFile  string `yaml:"key_file"`
+}
+
+// Encryption names the master key files for encryption at rest
+// (spec/encryption.md). Without it profiles are stored as plain text.
+type Encryption struct {
+	KeyFile            string   `yaml:"key_file"`
+	AdditionalKeyFiles []string `yaml:"additional_key_files"`
+}
+
+// Keys reads the master keys, or returns nil without encryption.
+func (c Config) Keys() (*seal.Keyring, error) {
+	if c.Encryption == nil {
+		return nil, nil
+	}
+	read := func(path, name string) (seal.MasterKey, error) {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return seal.MasterKey{}, fmt.Errorf("%s: %w", name, err)
+		}
+		k, err := seal.ParseMasterKey(b)
+		if err != nil {
+			return seal.MasterKey{}, fmt.Errorf("%s: %s: %w", name, path, err)
+		}
+		return k, nil
+	}
+	primary, err := read(c.Encryption.KeyFile, "encryption.key_file")
+	if err != nil {
+		return nil, err
+	}
+	var more []seal.MasterKey
+	for _, path := range c.Encryption.AdditionalKeyFiles {
+		k, err := read(path, "encryption.additional_key_files")
+		if err != nil {
+			return nil, err
+		}
+		more = append(more, k)
+	}
+	r, err := seal.NewKeyring(primary, more...)
+	if err != nil {
+		return nil, fmt.Errorf("encryption: %w", err)
+	}
+	return r, nil
 }
 
 // Database names where the connection URL is: exactly one of the two.
@@ -130,6 +174,9 @@ func Parse(b []byte) (Config, error) {
 	}
 	switch c.Mode {
 	case ModeLocal:
+		if c.Encryption != nil {
+			return Config{}, errors.New("encryption is for shared mode; in local mode use disk encryption")
+		}
 		if c.Listen == "" {
 			c.Listen = "127.0.0.1:7474"
 		}
@@ -171,6 +218,9 @@ func (c Config) validateShared() error {
 		errs = append(errs, errors.New("oidc: issuer, client_id and client_secret_file are required"))
 	} else if u, err := url.Parse(c.OIDC.Issuer); err != nil || u.Scheme != "https" && !(u.Scheme == "http" && Loopback(u.Host)) {
 		errs = append(errs, fmt.Errorf("oidc.issuer %q: must be an https URL", c.OIDC.Issuer))
+	}
+	if c.Encryption != nil && c.Encryption.KeyFile == "" {
+		errs = append(errs, errors.New("encryption: key_file is required"))
 	}
 	if err := c.RoleConfig().Validate(); err != nil {
 		errs = append(errs, fmt.Errorf("roles: %w", err))

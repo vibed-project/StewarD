@@ -18,6 +18,10 @@ roles:
     platform:
       members: [team-platform]
       admins: [team-platform-leads]
+encryption:
+  existingSecret: steward-encryption
+  key: "2026-12"
+  additionalKeys: ["2025-12"]
 trustedIssuers:
   - hive: acme
     keys:

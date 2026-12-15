@@ -34,6 +34,8 @@ roles:
     platform:
       members: [team-platform]
       admins: [team-platform-leads]
+encryption:
+  key_file: /etc/steward/encryption/key
 trusted_issuers:
   - hive: acme
     keys:
@@ -57,6 +59,8 @@ trusted_issuers:
 | `oidc.extra_scopes` | none | Scopes to request besides `openid` and `profile`, such as `groups` for providers that send groups only when asked (Dex, Okta). Each a valid OAuth scope token, named once. |
 | `roles.org_admin` | | Groups whose members are org admins. |
 | `roles.teams.<team>.members`, `.admins` | | Per team id, the groups of its members and of its admins. A group maps to one team only. |
+| `encryption.key_file` | off | File with the master key for [encryption at rest](#encryption-at-rest): 32 random bytes in base64. |
+| `encryption.additional_key_files` | none | Other master keys to accept, while the master key is being changed. |
 | `trusted_issuers[].hive` | | A hiveD hive whose run tokens are accepted. |
 | `trusted_issuers[].keys[].kid`, `.public_key_hex` | | Its Keeper keys: key id and Ed25519 public key as 64 hex characters. |
 
@@ -65,13 +69,54 @@ Rules:
 - Unknown keys are an error, and every problem is reported at once.
 - Secrets are read from the named variable or file and are never
   logged.
-- With `mode: local`, only `listen` is read.
+- With `mode: local`, only `listen` is read, and `encryption` is an
+  error.
 - `--addr` cannot be combined with `--config`, and `--db` is refused in
   shared mode.
 
 The Helm chart writes this file from its values; see
 [Deploy on Kubernetes](../guides/deploy-kubernetes.md) and the chart's
 [`values.yaml`](https://github.com/vibed-project/StewarD/blob/main/deploy/helm/steward/values.yaml).
+
+### Encryption at rest
+
+With `encryption.key_file` set, what people and agents write is stored
+encrypted in Postgres: entries with every version, suggestions, and the
+reasons agents give. Scopes, categories, keys such as `tone`, names and
+the ledger stay readable. The database or a backup alone then does not
+reveal profiles; whoever runs StewarD or holds the key can still read
+them.
+
+Create a key, and **keep a copy of it apart from the database. Without
+it every profile is lost.**
+
+```sh
+openssl rand -base64 32 > key
+```
+
+- The first start with a key encrypts everything already stored, before
+  the server listens. Upgrade every replica before you set the key: an
+  older one cannot read encrypted rows.
+- It cannot be turned off again, except by restoring a backup.
+- Backups made before still hold plain text.
+
+Without a key, `serve` logs a warning at start. With an encrypted
+database and no key, or another one, it refuses to start:
+
+```
+stewardd: encryption at rest: this database is encrypted; configure its master key
+```
+
+To change the master key, roll out three changes, each to every replica:
+
+1. Add the new key file to `additional_key_files`.
+2. Make it `key_file`, and move the old one to `additional_key_files`.
+3. Wait at least 10 minutes, then remove the old one. If StewarD still
+   needs it, it refuses to start and says so: put it back and wait again.
+
+Keep the old key for as long as you keep database backups from before
+the change. The full rules are in
+[spec/encryption.md](https://github.com/vibed-project/StewarD/blob/main/spec/encryption.md).
 
 ## Environment variables
 

@@ -9,10 +9,12 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -462,6 +464,11 @@ func writeErr(w http.ResponseWriter, err error) {
 	case errors.Is(err, store.ErrDuplicateKey):
 		writeError(w, http.StatusConflict, "duplicate_key", "an entry with this category and key already exists in this scope")
 	default:
+		// The caller learns nothing more; the log names what failed. A
+		// request the client gave up on is not worth a line.
+		if !errors.Is(err, context.Canceled) {
+			slog.Error("request failed", "err", err)
+		}
 		writeError(w, http.StatusInternalServerError, "internal", "internal error")
 	}
 }

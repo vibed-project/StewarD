@@ -84,21 +84,25 @@ func TestParseRefusals(t *testing.T) {
 		{"bad key", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "64 hex"},
 		{"bad mode", "mode: shared", "use local or shared"},
 		{"bad extra scope", "extra_scopes: [groups]", "oidc.extra_scopes"},
+		{"encryption without a key", "mode: shared\n", "key_file is required"},
+		{"encryption in local mode", "", "shared mode"},
 	}
 	repl := map[string]string{
-		"unknown key":             "mode: shared\ncolour: blue\n",
-		"local on all interfaces": "mode: local\nlisten: \":7474\"\n",
-		"no public url":           "",
-		"http public url":         "http://steward.example.org",
-		"public url with path":    "https://steward.example.org/steward",
-		"both database sources":   "url_env: STEWARD_TEST_DB_URL\n  url_file: /x",
-		"no database":             "",
-		"no client secret":        "",
-		"http issuer":             "http://idp.example.org/realms/acme",
-		"bad extra scope":         "extra_scopes: [\"two words\"]",
-		"group in two teams":      "admins: [team-platform-leads]\n    data:\n      members: [team-platform]",
-		"bad key":                 "abcd",
-		"bad mode":                "mode: cluster",
+		"unknown key":              "mode: shared\ncolour: blue\n",
+		"local on all interfaces":  "mode: local\nlisten: \":7474\"\n",
+		"no public url":            "",
+		"http public url":          "http://steward.example.org",
+		"public url with path":     "https://steward.example.org/steward",
+		"both database sources":    "url_env: STEWARD_TEST_DB_URL\n  url_file: /x",
+		"no database":              "",
+		"no client secret":         "",
+		"http issuer":              "http://idp.example.org/realms/acme",
+		"bad extra scope":          "extra_scopes: [\"two words\"]",
+		"group in two teams":       "admins: [team-platform-leads]\n    data:\n      members: [team-platform]",
+		"bad key":                  "abcd",
+		"encryption without a key": "mode: shared\nencryption: {additional_key_files: [/x]}\n",
+		"encryption in local mode": "mode: local\nencryption: {key_file: /x}\n",
+		"bad mode":                 "mode: cluster",
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -145,5 +149,47 @@ func TestSecretsAreReadNotEchoed(t *testing.T) {
 	}
 	if _, err := c.ClientSecret(); err == nil {
 		t.Error("empty secret file accepted")
+	}
+}
+
+func TestEncryptionKeys(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, content string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	k1 := write("k1", "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=\n")
+	k2 := write("k2", "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=")
+	bad := write("bad", "not-a-key-but-secret")
+	keys := func(enc string) error {
+		t.Helper()
+		c, err := Parse([]byte(shared + enc))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := c.Keys()
+		if err == nil && (r == nil) != (enc == "") {
+			t.Errorf("%q: keyring %v", enc, r)
+		}
+		return err
+	}
+	for _, enc := range []string{"", "encryption: {key_file: " + k1 + "}\n",
+		"encryption:\n  key_file: " + k2 + "\n  additional_key_files: [" + k1 + "]\n"} {
+		if err := keys(enc); err != nil {
+			t.Errorf("%q: %v", enc, err)
+		}
+	}
+	for enc, want := range map[string]string{
+		"encryption: {key_file: " + bad + "}\n":                                     bad,
+		"encryption: {key_file: " + dir + "/none}\n":                                "encryption.key_file",
+		"encryption: {key_file: " + k1 + ", additional_key_files: [" + bad + "]}\n": "additional_key_files",
+		"encryption: {key_file: " + k1 + ", additional_key_files: [" + k1 + "]}\n":  "given twice",
+	} {
+		if err := keys(enc); err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "not-a-key") {
+			t.Errorf("%q: %v", enc, err)
+		}
 	}
 }

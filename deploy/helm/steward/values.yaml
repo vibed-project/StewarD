@@ -19,6 +19,18 @@ database:
   existingSecret: ""
   key: url
 
+# Encryption at rest (spec/encryption.md): what people write is stored
+# encrypted, so the database or its backups alone do not reveal it. Off by
+# default; cannot be turned off again. Losing the key loses every profile:
+# back it up, apart from the database.
+encryption:
+  # A Secret holding the master key: 32 random bytes in base64, for example
+  # from `openssl rand -base64 32`.
+  existingSecret: ""
+  key: key
+  # Other keys of the same Secret to accept while changing the master key.
+  additionalKeys: []
+
 oidc:
   # Required: an https issuer and a confidential client whose redirect URI
   # is <publicURL>/v1/auth/callback.
