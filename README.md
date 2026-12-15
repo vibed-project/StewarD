@@ -11,15 +11,17 @@ this context asks StewarD for it, and StewarD records each read in an
 append-only, hash-chained ledger, so you can always see which agent read
 what, when, and for what purpose.
 
-> **Status: pre-alpha, first release 0.1.0.** M1 (local MVP), M2 (consent and identity) and
+> **Status: pre-alpha, latest release 0.2.0.** M1 (local MVP), M2 (consent and identity) and
 > M3 (proposals and typed contracts) are complete for one user on one
 > machine: per-client keys you approve, grants per agent, typed
 > expectations and boundaries, and agents that suggest changes you
 > approve. M4 adds [shared mode](docs/guides/shared-mode.md): one StewarD for an
 > organization, with Postgres, OIDC sign-in, org and team entries, hiveD
 > agents and a Helm chart. M5 lets you
-> [export, import and erase your data](docs/guides/export-your-data.md).
-> See [Limits](#limits).
+> [export, import and erase your data](docs/guides/export-your-data.md),
+> and M7 adds [approval rules](docs/guides/approval-rules.md): small
+> suggestions from an agent you choose are saved without asking, and you
+> can undo them. See [Limits](#limits).
 
 ## What it is, and what it is not
 

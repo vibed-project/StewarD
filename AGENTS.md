@@ -70,8 +70,7 @@ runs in a `store.Tx.Savepoint` so a failed write leaves the proposal
 pending). Undo is `proposals.Service.Undo` and
 `POST /v1/proposals/{id}/undo`; the web UI edits rules on the Agents
 tab (`web/src/RuleEditor.tsx`) and offers Undo in Suggestions and on
-the entry. Left in M7: the guide and security model page, e2e, the
-0.2.0 release. M5:
+the entry. Left in M7: the 0.2.0 release (the tag). M5:
 export, import, forget and erase are decided in ADR-0017 and specified
 in [spec/export.md](spec/export.md). Export (`internal/export`,
 `stewardd export`, `POST /v1/export`), offline verification
