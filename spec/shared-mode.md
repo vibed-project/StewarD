@@ -43,12 +43,13 @@ trusted_issuers:                  # optional (ADR-0015)
         public_key_hex: "…64 hex characters…"
 ```
 
-- `encryption` (the master key for encryption at rest) is specified in
-  [encryption.md](encryption.md) and not implemented yet.
+- `encryption` (optional: the master key for encryption at rest) is
+  specified in [encryption.md](encryption.md); with `mode: local` it is
+  an error.
 - Team ids match `profile.ValidID`.
 - A group may map to at most one team.
 - A team admin is also a member of that team.
-- `mode: local` ignores everything except `listen` (which must be a
+- `mode: local` ignores everything else except `listen` (which must be a
   loopback address); `--db` and the admin token work as before.
 
 ## Owners
@@ -173,7 +174,8 @@ Both modes serve them.
 
 ## Housekeeping
 
-Expired sessions and login states are deleted every 10 minutes.
+Every 10 minutes expired sessions and login states are deleted, and with
+encryption configured the pass of [encryption.md](encryption.md) runs.
 
 ## Deployment
 
@@ -187,7 +189,8 @@ external Postgres and an external issuer:
 - It renders the configuration above into a ConfigMap from values
   (`publicURL`, `oidc`, `roles`, `trustedIssuers`). The database URL
   and the OIDC client secret come from existing Secrets
-  (`database.existingSecret`, `oidc.existingSecret`), never from values.
+  (`database.existingSecret`, `oidc.existingSecret`), never from values;
+  so do the optional master keys (`encryption.existingSecret`).
 - `publicURL` must be `https://host[:port]`; rendering fails otherwise.
   An optional Gateway API HTTPRoute (`gateway`, attached to the
   `gateway.parentRefs` Gateways or to a Gateway the chart creates with

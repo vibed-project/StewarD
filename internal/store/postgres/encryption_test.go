@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -13,6 +14,7 @@ import (
 	"github.com/vibed-project/StewarD/internal/profile"
 	"github.com/vibed-project/StewarD/internal/seal"
 	"github.com/vibed-project/StewarD/internal/store"
+	"github.com/vibed-project/StewarD/internal/store/storetest"
 )
 
 func testKey(t *testing.T, fill byte) seal.MasterKey {
@@ -320,5 +322,163 @@ func TestEraseDeletesTheDataKey(t *testing.T) {
 	mustCreate(t, s, "user:ada", "again")
 	if k := keyOf("user:ada"); k == "" || k == first {
 		t.Errorf("new data key = %q, first %q", k, first)
+	}
+}
+
+// Turning encryption on for a database with content encrypts every row;
+// everything reads as before and the ledger still verifies.
+func TestEncryptStored(t *testing.T) {
+	dbURL := emptySchema(t)
+	clock := storetest.NewClock()
+	plain := openWith(t, dbURL, Options{Now: clock.Now})
+	fillAccount(t, plain, "user:ada", "ada-canary")
+	fillAccount(t, plain, "user:bo", "bo-canary")
+	org := entry("org-canary")
+	org.Scope = profile.OrgScope()
+	if _, err := plain.CreateEntry(ctx, "org", org); err != nil {
+		t.Fatal(err)
+	}
+	// One more than a batch, so the pass has to take several.
+	for i := range encryptBatch + 1 {
+		mustCreate(t, plain, "user:many", fmt.Sprintf("many-canary %d", i))
+	}
+	owners := []string{"user:ada", "user:bo", "org", "user:many"}
+	read := func(s *Store) string {
+		t.Helper()
+		var all []any
+		for _, o := range owners {
+			es, err1 := s.ListEntries(ctx, o, store.ListOptions{IncludeDeleted: true})
+			vs, err2 := s.ListEntryVersions(ctx, o)
+			ps, err3 := s.ListProposals(ctx, o, store.ProposalFilter{})
+			rs, err4 := s.ListRequests(ctx, o, "")
+			if err := errors.Join(err1, err2, err3, err4); err != nil {
+				t.Fatal(err)
+			}
+			all = append(all, es, vs, ps, rs)
+		}
+		b, err := json.Marshal(all)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	before := read(plain)
+	if n, err := plain.EncryptStored(ctx, nil); err != nil || n != (EncryptResult{}) {
+		t.Errorf("without a key: %+v, %v", n, err)
+	}
+
+	s := openWith(t, dbURL, Options{Now: clock.Now, Keys: testKeys(t, 1)})
+	n, err := s.EncryptStored(ctx, nil)
+	// ada and bo: entry, 2 versions, proposal, request; org: 1+1.
+	if want := (EncryptResult{Owners: 4, Rows: 5 + 5 + 2 + 2*(encryptBatch+1)}); err != nil || n != want {
+		t.Errorf("pass = %+v, %v; want %+v", n, err, want)
+	}
+	if after := read(s); after != before {
+		t.Error("the content reads differently after the pass")
+	}
+	// Names, agent ids and ledger purposes stay plain, so look at the
+	// content tables only.
+	for _, e := range encryptedTables {
+		for _, c := range e.columns {
+			if c == "" {
+				continue
+			}
+			var left int
+			if err := s.DB().QueryRow(`SELECT COUNT(*) FROM ` + e.table + ` WHERE enc_key IS NULL OR ` + c + ` LIKE '%canary%'`).Scan(&left); err != nil || left != 0 {
+				t.Errorf("%s.%s: %d plain rows, %v", e.table, c, left, err)
+			}
+		}
+	}
+	if r := verifyStored(t, s, "user:ada"); !r.OK || r.Count != 2 {
+		t.Errorf("ada's chain = %+v", r)
+	}
+	if n, err := s.EncryptStored(ctx, nil); err != nil || n != (EncryptResult{}) {
+		t.Errorf("second pass = %+v, %v; want nothing to do", n, err)
+	}
+}
+
+// Replicas may make the pass together while one of them serves writes.
+func TestEncryptStoredConcurrently(t *testing.T) {
+	dbURL := emptySchema(t)
+	plain := openWith(t, dbURL, Options{})
+	for i := range 60 {
+		mustCreate(t, plain, fmt.Sprintf("user:%d", i%6), "canary")
+	}
+	var wg sync.WaitGroup
+	for range 3 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			s, err := Open(ctx, dbURL, Options{Keys: testKeys(t, 1)})
+			if err != nil {
+				t.Errorf("open: %v", err)
+				return
+			}
+			defer s.Close()
+			if _, err := s.EncryptStored(ctx, nil); err != nil {
+				t.Errorf("pass: %v", err)
+			}
+		}()
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			// The old process: each write lands before the pass reaches its
+			// owner, or is refused. Never plain behind it.
+			for i := range 6 {
+				if _, err := plain.CreateEntry(ctx, fmt.Sprintf("user:%d", i), entry("canary")); err != nil && !errors.Is(err, ErrEncryption) {
+					t.Errorf("plain write: %v", err)
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	s := openWith(t, dbURL, Options{Keys: testKeys(t, 1)})
+	if strings.Contains(dump(t, s), "canary") {
+		t.Error("plain text left after the passes")
+	}
+	for i := range 6 {
+		if _, err := s.ListEntryVersions(ctx, fmt.Sprintf("user:%d", i)); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
+// spec/encryption.md, "Changing the master key": at every step, replicas
+// of this step and of the one before read what the other writes.
+func TestChangeTheMasterKey(t *testing.T) {
+	dbURL := emptySchema(t)
+	steps := []*seal.Keyring{testKeys(t, 1), testKeys(t, 1, 2), testKeys(t, 2, 1), testKeys(t, 2)}
+	var old *Store
+	count := 0
+	for i, keys := range steps {
+		s := openWith(t, dbURL, Options{Keys: keys})
+		if _, err := s.EncryptStored(ctx, nil); err != nil {
+			t.Fatalf("step %d: %v", i, err)
+		}
+		for _, w := range []*Store{old, s} {
+			if w == nil {
+				continue
+			}
+			mustCreate(t, w, "user:ada", "x")
+			mustCreate(t, w, fmt.Sprintf("user:new-%d-%d", i, count), "x") // a new data key
+			count++
+		}
+		for _, r := range []*Store{old, s} {
+			if r == nil {
+				continue
+			}
+			if es, err := r.ListEntries(ctx, "user:ada", store.ListOptions{}); err != nil || len(es) != count {
+				t.Errorf("step %d: %d entries, %v; want %d", i, len(es), err, count)
+			}
+		}
+		// What housekeeping does once only this step's replicas are left.
+		if _, err := s.EncryptStored(ctx, nil); err != nil {
+			t.Fatalf("step %d: %v", i, err)
+		}
+		old = s
+	}
+	// The old key alone no longer opens it.
+	if _, err := Open(ctx, dbURL, Options{Keys: testKeys(t, 1)}); !errors.Is(err, ErrEncryption) || !strings.Contains(err.Error(), testKey(t, 2).ID()) {
+		t.Errorf("with the replaced key: %v", err)
 	}
 }

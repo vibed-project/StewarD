@@ -81,7 +81,9 @@ Output:
 Each call writes one access event with the given purpose, whatever the
 decision, except in shared mode without a known key, where there is no
 owner to record it for (access.md). Invalid input is returned as a tool error (`isError: true`)
-and records nothing.
+and records nothing. For every tool, a failure that is not about the
+request is a tool error with a general message; the details are in
+StewarD's log.
 
 ## Tool `request_access`
 

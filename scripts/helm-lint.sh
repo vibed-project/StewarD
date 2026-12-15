@@ -65,4 +65,16 @@ has "kind: Ingress" "${out}" || fail "ingress on: no Ingress"
 if render -f "${CHART}/ci/all-values.yaml" --set gateway.create.gatewayClassName= >/dev/null 2>&1; then
 	fail "gateway create without gatewayClassName should fail"
 fi
+
+# Encryption at rest: off by default, else the keys are mounted and named.
+out="$(render -f "${CHART}/ci/gateway-values.yaml")"
+grep -q "encryption" <<<"${out}" && fail "encryption off: rendered something for it"
+out="$(render -f "${CHART}/ci/all-values.yaml")"
+has "      key_file: /etc/steward/encryption/2026-12" "${out}" || fail "encryption on: key_file not set"
+has "      - /etc/steward/encryption/2025-12" "${out}" || fail "encryption on: additional key not set"
+has "            secretName: steward-encryption" "${out}" || fail "encryption on: Secret not mounted"
+has '              - key: "2025-12"' "${out}" || fail "encryption on: additional key not mounted"
+if render -f "${CHART}/ci/all-values.yaml" --set encryption.existingSecret= >/dev/null 2>&1; then
+	fail "additional keys without a Secret should fail"
+fi
 echo "helm-lint: ok"

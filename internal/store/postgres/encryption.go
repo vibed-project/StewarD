@@ -203,3 +203,152 @@ func (t *tx) open(ctx context.Context, ownerID, kind, id string, enc sql.NullStr
 	}
 	return nil
 }
+
+// EncryptResult counts what EncryptStored did.
+type EncryptResult struct {
+	Owners    int // owners with something to do
+	Rows      int // plain rows encrypted
+	Rewrapped int // data keys moved to the primary master key
+}
+
+// encryptedTables are the tables with encrypted columns. An entry and its
+// versions seal for the same place.
+var encryptedTables = []struct {
+	table, kind string
+	id, version string // the key columns; version is "" where id is enough
+	columns     [2]string
+}{
+	{"entries", kindEntry, "id", "", [2]string{"value", "schema"}},
+	{"entry_versions", kindEntry, "entry_id", "version", [2]string{"value", "schema"}},
+	{"proposals", kindProposal, "id", "", [2]string{"draft", "reason"}},
+	{"access_requests", kindRequest, "id", "", [2]string{"reason", ""}},
+}
+
+// encryptBatch is how many rows EncryptStored holds in memory at once.
+const encryptBatch = 500
+
+// EncryptStored encrypts every row still stored as plain text and rewraps
+// data keys that another master key than the primary one wraps: the pass
+// of spec/encryption.md. Each owner is one transaction, so it can be
+// interrupted and repeated, and several processes may run it at once.
+// Without configured keys it does nothing. progress, if not nil, is called
+// after every 100 owners with the counts so far and the number of owners.
+func (s *Store) EncryptStored(ctx context.Context, progress func(done EncryptResult, owners int)) (EncryptResult, error) {
+	var done EncryptResult
+	if s.keys == nil {
+		return done, nil
+	}
+	var find []string
+	for _, e := range encryptedTables {
+		find = append(find, `SELECT owner_id FROM `+e.table+` WHERE enc_key IS NULL`)
+	}
+	rows, err := s.reader().q.QueryContext(ctx, strings.Join(find, ` UNION `)+
+		` UNION SELECT owner_id FROM owner_keys WHERE master_id <> ? ORDER BY owner_id`, s.keys.Primary())
+	if err != nil {
+		return done, fmt.Errorf("postgres: find plain rows: %w", err)
+	}
+	owners, err := collect(rows, func(r scanner) (o string, err error) { return o, r.Scan(&o) })
+	if err != nil {
+		return done, fmt.Errorf("postgres: find plain rows: %w", err)
+	}
+	for _, owner := range owners {
+		var n EncryptResult
+		if err := s.inTx(ctx, func(t *tx) (err error) { n, err = t.encryptOwner(ctx, owner); return err }); err != nil {
+			return done, err
+		}
+		done.Owners++
+		done.Rows += n.Rows
+		done.Rewrapped += n.Rewrapped
+		if progress != nil && done.Owners%100 == 0 {
+			progress(done, len(owners))
+		}
+	}
+	return done, nil
+}
+
+// encryptOwner does the pass for one owner.
+func (t *tx) encryptOwner(ctx context.Context, owner string) (EncryptResult, error) {
+	var done EncryptResult
+	if err := t.lock(ctx, owner, true); err != nil {
+		return done, err
+	}
+	rewrapped, err := t.rewrap(ctx, owner)
+	if err != nil {
+		return done, err
+	}
+	done.Rewrapped = rewrapped
+	for _, e := range encryptedTables {
+		version, columns := `0`, e.columns[0]+`, NULL`
+		if e.version != "" {
+			version = e.version
+		}
+		if e.columns[1] != "" {
+			columns = e.columns[0] + `, ` + e.columns[1]
+		}
+		type plainRow struct {
+			id      string
+			version int
+			text    [2]sql.NullString
+		}
+		for {
+			rows, err := t.q.QueryContext(ctx, `SELECT `+e.id+`, `+version+`, `+columns+` FROM `+e.table+
+				` WHERE owner_id = ? AND enc_key IS NULL LIMIT `+fmt.Sprint(encryptBatch), owner)
+			if err != nil {
+				return done, fmt.Errorf("postgres: encrypt %s: %w", e.table, err)
+			}
+			batch, err := collect(rows, func(r scanner) (p plainRow, err error) {
+				return p, r.Scan(&p.id, &p.version, &p.text[0], &p.text[1])
+			})
+			if err != nil {
+				return done, fmt.Errorf("postgres: encrypt %s: %w", e.table, err)
+			}
+			if len(batch) == 0 {
+				break
+			}
+			k, err := t.writeKey(ctx, owner)
+			if err != nil {
+				return done, err
+			}
+			for _, p := range batch {
+				set, args := `enc_key = ?`, []any{k.ID()}
+				for i, c := range e.columns {
+					if c != "" && p.text[i].Valid {
+						set += `, ` + c + ` = ?`
+						args = append(args, k.Seal(seal.Place{Kind: e.kind, ID: p.id, Column: c}, p.text[i].String))
+					}
+				}
+				where := ` WHERE owner_id = ? AND ` + e.id + ` = ?`
+				args = append(args, owner, p.id)
+				if e.version != "" {
+					where += ` AND ` + e.version + ` = ?`
+					args = append(args, p.version)
+				}
+				if _, err := t.q.ExecContext(ctx, `UPDATE `+e.table+` SET `+set+where, args...); err != nil {
+					return done, fmt.Errorf("postgres: encrypt %s %s: %w", e.kind, p.id, err)
+				}
+			}
+			done.Rows += len(batch)
+		}
+	}
+	return done, nil
+}
+
+// rewrap moves owner's data key to the primary master key and returns how
+// many keys it moved, 0 or 1.
+func (t *tx) rewrap(ctx context.Context, owner string) (int, error) {
+	w := seal.Wrapped{OwnerID: owner}
+	err := t.q.QueryRowContext(ctx, `SELECT id, master_id, wrapped FROM owner_keys WHERE owner_id = ?`, owner).Scan(&w.ID, &w.MasterID, &w.Key)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && w.MasterID == t.keys.Primary()) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("postgres: read data key: %w", err)
+	}
+	if w, err = t.keys.Rewrap(w); err != nil {
+		return 0, fmt.Errorf("%w: %w", ErrEncryption, err)
+	}
+	if _, err := t.q.ExecContext(ctx, `UPDATE owner_keys SET master_id = ?, wrapped = ? WHERE id = ?`, w.MasterID, w.Key, w.ID); err != nil {
+		return 0, fmt.Errorf("postgres: rewrap data key: %w", err)
+	}
+	return 1, nil
+}

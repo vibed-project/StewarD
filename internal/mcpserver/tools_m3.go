@@ -144,7 +144,7 @@ func addProposeUpdate(s *mcp.Server, props *proposals.Service, callerFn CallerFu
 		p, err := props.Propose(ctx, caller, proposals.Input{Kind: store.ProposalKind(in.Kind),
 			TargetEntryID: in.TargetEntryID, TargetVersion: in.TargetVersion, Draft: in.Entry, Reason: in.Reason})
 		if err != nil {
-			return nil, ProposeOutput{}, err
+			return nil, ProposeOutput{}, toolErr("propose_update", err)
 		}
 		out := ProposeOutput{ProposalID: p.ID, Status: string(p.Status),
 			Message: "Your suggestion is waiting for the user. Nothing changes until they approve it; call resolve again afterwards."}
@@ -176,7 +176,7 @@ func addCheckOutcome(s *mcp.Server, svc *resolve.Service, callerFn CallerFunc) {
 		}
 		r, err := svc.CheckOutcome(ctx, caller, in.ExpectationID, in.Result)
 		if err != nil {
-			return nil, resolve.CheckResult{}, err
+			return nil, resolve.CheckResult{}, toolErr("check_outcome", err)
 		}
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: RenderCheck(r)}}}, r, nil
 	})

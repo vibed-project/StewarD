@@ -15,6 +15,21 @@
 {{- if .Values.tls.existingSecret }}
 {{- $_ := set $cfg "tls" (dict "cert_file" "/etc/steward/tls/tls.crt" "key_file" "/etc/steward/tls/tls.key") }}
 {{- end }}
+{{- with .Values.encryption }}
+{{- if .existingSecret }}
+{{- $enc := dict "key_file" (printf "/etc/steward/encryption/%s" .key) }}
+{{- $more := list }}
+{{- range .additionalKeys }}
+{{- $more = append $more (printf "/etc/steward/encryption/%s" .) }}
+{{- end }}
+{{- if $more }}
+{{- $_ := set $enc "additional_key_files" $more }}
+{{- end }}
+{{- $_ := set $cfg "encryption" $enc }}
+{{- else if .additionalKeys }}
+{{- fail "encryption.additionalKeys needs encryption.existingSecret" }}
+{{- end }}
+{{- end }}
 {{- with .Values.trustedIssuers }}
 {{- $issuers := list }}
 {{- range . }}

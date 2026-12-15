@@ -129,6 +129,7 @@ All values, with comments:
 |---|---|
 | `publicURL` | The URL people and agents use. Requests for another host are refused, and the ingress uses its host. |
 | `database.existingSecret`, `database.key` | Secret and key holding the Postgres URL. |
+| `encryption.existingSecret`, `encryption.key` | Secret and key holding the master key for [encryption at rest](../reference/configuration.md#encryption-at-rest). Off when empty. `encryption.additionalKeys` names more keys of the same Secret while you change it. |
 | `oidc.*` | Issuer, client id, the client secret's Secret, groups claim, allowed groups, extra scopes. |
 | `roles.orgAdmin`, `roles.teams` | Groups that make org admins and team members or admins. |
 | `trustedIssuers` | hiveD Keepers whose run tokens are accepted: `hive` and `keys` (`kid`, `publicKeyHex`). |

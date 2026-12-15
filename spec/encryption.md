@@ -1,9 +1,7 @@
 # Encryption at rest
 
 Normative source: [ADR-0020](../docs/adr/ADR-0020-encryption-at-rest.md).
-Status: M8, in progress. The Postgres driver seals, opens and checks the
-keys; the configuration, the pass and changing the master key are not
-implemented yet, so encryption cannot be turned on.
+Status: M8, implemented.
 
 Shared mode (Postgres) only. SQLite databases are never encrypted by
 StewarD.
@@ -112,8 +110,8 @@ catches what an older replica wrote during a rollout.
   was already running when encryption was turned on.
 - A row that cannot be decrypted (missing key, wrong key, changed
   ciphertext) fails the whole operation. It is never skipped. The log
-  names the record's kind and id; the caller gets the usual 500 or tool
-  error without details.
+  names the record's kind and id; the caller gets the usual 500 or a tool
+  error without details ([mcp.md](mcp.md)).
 - API, MCP, export and ledger output are the same with and without
   encryption.
 

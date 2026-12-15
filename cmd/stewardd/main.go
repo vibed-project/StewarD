@@ -257,12 +257,27 @@ func serveShared(ctx context.Context, cfg config.Config, log *slog.Logger) error
 	if err != nil {
 		return err
 	}
-	st, err := postgres.Open(ctx, dbURL, postgres.Options{})
+	keys, err := cfg.Keys()
+	if err != nil {
+		return err
+	}
+	st, err := postgres.Open(ctx, dbURL, postgres.Options{Keys: keys})
+	if errors.Is(err, postgres.ErrEncryption) || errors.Is(err, store.ErrNewerSchema) {
+		return err // says what to do, without the URL
+	}
 	if err != nil {
 		// The error may quote the URL, which holds the password.
 		return errors.New("cannot open the database: check database in the configuration and that Postgres is reachable")
 	}
 	defer st.Close()
+	if keys == nil {
+		log.Warn("encryption at rest is off: profiles are stored as plain text; set encryption.key_file to encrypt them")
+	} else {
+		log.Info("encryption at rest is on", "master_key", keys.Primary())
+		if err := encryptStored(ctx, st, log); err != nil {
+			return fmt.Errorf("encrypt stored profiles: %w", err)
+		}
+	}
 	roles := cfg.RoleConfig()
 	login, err := auth.NewLogin(ctx, auth.Config{Issuer: cfg.OIDC.Issuer, ClientID: cfg.OIDC.ClientID, ClientSecret: secret,
 		RedirectURL: cfg.PublicBase() + "/v1/auth/callback", GroupsClaim: cfg.OIDC.GroupsClaim, ExtraScopes: cfg.OIDC.ExtraScopes, Roles: roles}, st, time.Now)
@@ -289,7 +304,7 @@ func serveShared(ctx context.Context, cfg config.Config, log *slog.Logger) error
 	if err != nil {
 		return err
 	}
-	go cleanSessions(ctx, login.Sessions(), log)
+	go housekeeping(ctx, login.Sessions(), st, log)
 
 	ln, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
@@ -300,12 +315,24 @@ func serveShared(ctx context.Context, cfg config.Config, log *slog.Logger) error
 	return serveOn(ctx, ln, withHealth(guarded, st), cfg.TLS, log)
 }
 
-// sessionCleanupEvery is how often shared mode removes expired sessions
-// and login states.
-const sessionCleanupEvery = 10 * time.Minute
+// encryptStored encrypts what is stored as plain text and moves data keys
+// to the primary master key (spec/encryption.md, the pass).
+func encryptStored(ctx context.Context, st *postgres.Store, log *slog.Logger) error {
+	done, err := st.EncryptStored(ctx, func(r postgres.EncryptResult, owners int) {
+		log.Info("encrypting stored profiles", "owners_done", r.Owners, "owners", owners, "rows", r.Rows)
+	})
+	if done.Owners > 0 {
+		log.Info("encrypted stored profiles", "owners", done.Owners, "rows", done.Rows, "data_keys_rewrapped", done.Rewrapped)
+	}
+	return err
+}
 
-func cleanSessions(ctx context.Context, s auth.Sessions, log *slog.Logger) {
-	t := time.NewTicker(sessionCleanupEvery)
+// housekeepingEvery is how often shared mode removes expired sessions and
+// login states, and encrypts rows an older replica wrote as plain text.
+const housekeepingEvery = 10 * time.Minute
+
+func housekeeping(ctx context.Context, s auth.Sessions, st *postgres.Store, log *slog.Logger) {
+	t := time.NewTicker(housekeepingEvery)
 	defer t.Stop()
 	for {
 		select {
@@ -314,6 +341,9 @@ func cleanSessions(ctx context.Context, s auth.Sessions, log *slog.Logger) {
 		case <-t.C:
 			if err := s.Cleanup(ctx); err != nil && ctx.Err() == nil {
 				log.Warn("session cleanup failed", "err", err)
+			}
+			if err := encryptStored(ctx, st, log); err != nil && ctx.Err() == nil {
+				log.Error("encrypting stored profiles failed", "err", err)
 			}
 		}
 	}

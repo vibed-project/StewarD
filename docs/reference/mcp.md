@@ -208,7 +208,9 @@ written entry and its version:
 
 Refusals are tool errors (`isError: true`) with a reason, for example
 when the agent has no grant, the entry is not visible to it, the draft
-is invalid, or 20 of its suggestions are already waiting. A new
+is invalid, or 20 of its suggestions are already waiting. If StewarD
+itself fails, the agent gets a general error and the details are in
+StewarD's log. A new
 suggestion for the same entry replaces the agent's earlier one.
 
 ## check_outcome
