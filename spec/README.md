@@ -18,6 +18,7 @@ draft and may change in a minor release.
 | [templates.md](templates.md) | Typed entries: templates, custom schemas, checks, comparators | M3 |
 | [proposals.md](proposals.md) | Agent proposals, their approval, approval rules and undo | M3; rules and undo M7 |
 | [ledger.md](ledger.md) | `AccessEvent`, hash chain, verification, owner events | M3; owner events `export`, `forget` M5 |
+| [encryption.md](encryption.md) | Encryption at rest in shared mode: what, keys, start-up, rotation | M8: specified, not implemented |
 | [export.md](export.md), [export.schema.json](export.schema.json) | Export document, offline verification, import, forget, erase | M5: export, verification, import, forget and erase implemented |
 | [mcp.md](mcp.md) | MCP resources and tools | M4 |
 | [resolved-view.schema.json](resolved-view.schema.json) | Resolve output (MCP, REST) | M3 |

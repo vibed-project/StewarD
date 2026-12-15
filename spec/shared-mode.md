@@ -43,6 +43,8 @@ trusted_issuers:                  # optional (ADR-0015)
         public_key_hex: "…64 hex characters…"
 ```
 
+- `encryption` (the master key for encryption at rest) is specified in
+  [encryption.md](encryption.md) and not implemented yet.
 - Team ids match `profile.ValidID`.
 - A group may map to at most one team.
 - A team admin is also a member of that team.
