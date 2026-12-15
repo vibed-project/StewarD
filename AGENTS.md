@@ -56,10 +56,10 @@ or the spec must be changed in the same commit.
 
 ## Milestones
 
-M1–M5 and M6 (CI and the first release, 0.1.0, ADR-0018) are
-complete. M6 added CI on every PR, the release workflow, compatibility
-rules for 0.x, verification of imported ledgers and their import
-records, and the refusal of a newer database. M7 is in progress:
+M1–M7 are complete; the latest release is 0.2.0. M6 (CI and the first
+release, 0.1.0, ADR-0018) added CI on every PR, the release workflow,
+compatibility rules for 0.x, verification of imported ledgers and their import
+records, and the refusal of a newer database. M7 added
 approval rules for agent suggestions and undo, decided in ADR-0019 and
 specified in [spec/proposals.md](spec/proposals.md#approval-rules).
 Rules are stored (`internal/rules`, store `RuleReader`/`RuleWriter`,
@@ -70,7 +70,8 @@ runs in a `store.Tx.Savepoint` so a failed write leaves the proposal
 pending). Undo is `proposals.Service.Undo` and
 `POST /v1/proposals/{id}/undo`; the web UI edits rules on the Agents
 tab (`web/src/RuleEditor.tsx`) and offers Undo in Suggestions and on
-the entry. Left in M7: the 0.2.0 release (the tag). M5:
+the entry. It ended with 0.2.0, the first release with a signed tag
+and signed checksums. M5:
 export, import, forget and erase are decided in ADR-0017 and specified
 in [spec/export.md](spec/export.md). Export (`internal/export`,
 `stewardd export`, `POST /v1/export`), offline verification
@@ -92,7 +93,7 @@ Helm chart. Local mode does not change.
 
 Out of scope in M4: several orgs per deployment, several teams per
 user, SPIFFE, export/import/delete, family adapters, encryption at
-rest, automatic approval rules, HCP mapping beyond a stub. Do not add
+rest, HCP mapping beyond a stub. Do not add
 placeholder packages or tools that return "not implemented".
 
 ## Documentation
