@@ -11,6 +11,7 @@ import (
 	"github.com/vibed-project/StewarD/internal/grants"
 	"github.com/vibed-project/StewarD/internal/ledger"
 	"github.com/vibed-project/StewarD/internal/profile"
+	"github.com/vibed-project/StewarD/internal/seal"
 	"github.com/vibed-project/StewarD/internal/store"
 	"github.com/vibed-project/StewarD/internal/store/postgres/pgtest"
 	"github.com/vibed-project/StewarD/internal/store/storetest"
@@ -27,7 +28,12 @@ func emptySchema(t *testing.T) string { return pgtest.Schema(t) }
 
 func openAt(t *testing.T, dbURL string, clock *storetest.Clock) *Store {
 	t.Helper()
-	s, err := Open(ctx, dbURL, Options{Now: clock.Now})
+	return openWith(t, dbURL, Options{Now: clock.Now})
+}
+
+func openWith(t *testing.T, dbURL string, opts Options) *Store {
+	t.Helper()
+	s, err := Open(ctx, dbURL, opts)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -37,14 +43,22 @@ func openAt(t *testing.T, dbURL string, clock *storetest.Clock) *Store {
 
 func open(t *testing.T) *Store { return openAt(t, emptySchema(t), storetest.NewClock()) }
 
-func TestConformance(t *testing.T) {
+func TestConformance(t *testing.T) { conformance(t, nil) }
+
+// The same suite with encryption at rest: nothing above the driver sees
+// a difference.
+func TestConformanceEncrypted(t *testing.T) { conformance(t, testKeys(t, 1)) }
+
+func conformance(t *testing.T, keys *seal.Keyring) {
 	storetest.Run(t, storetest.Harness{
-		Open: func(t *testing.T) store.Store { return open(t) },
+		Open: func(t *testing.T) store.Store {
+			return openWith(t, emptySchema(t), Options{Now: storetest.NewClock().Now, Keys: keys})
+		},
 		OpenHandles: func(t *testing.T, n int) []store.Store {
 			dbURL, clock := emptySchema(t), storetest.NewClock()
 			out := make([]store.Store, n)
 			for i := range out {
-				out[i] = openAt(t, dbURL, clock)
+				out[i] = openWith(t, dbURL, Options{Now: clock.Now, Keys: keys})
 			}
 			return out
 		},

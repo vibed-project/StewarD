@@ -14,7 +14,7 @@ import (
 	"github.com/vibed-project/StewarD/internal/store"
 )
 
-const proposalColumns = `id, owner_id, agent_id, key_id, kind, target_entry_id, target_version, draft, reason, status, created_at, decided_at, result_entry_id, result_version, decided_by`
+const proposalColumns = `id, owner_id, agent_id, key_id, kind, target_entry_id, target_version, draft, reason, status, created_at, decided_at, result_entry_id, result_version, decided_by, enc_key`
 
 func (s *Store) GetProposal(ctx context.Context, ownerID, id string) (store.Proposal, error) {
 	return s.reader().GetProposal(ctx, ownerID, id)
@@ -45,7 +45,7 @@ func (t *tx) GetProposal(ctx context.Context, ownerID, id string) (store.Proposa
 	if err := t.lock(ctx, ownerID, false); err != nil {
 		return store.Proposal{}, err
 	}
-	p, err := scanProposal(t.q.QueryRowContext(ctx, `SELECT `+proposalColumns+` FROM proposals WHERE owner_id = ? AND id = ?`, ownerID, id))
+	p, err := t.scanProposal(ctx, t.q.QueryRowContext(ctx, `SELECT `+proposalColumns+` FROM proposals WHERE owner_id = ? AND id = ?`, ownerID, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return store.Proposal{}, store.ErrNotFound
 	}
@@ -69,16 +69,17 @@ func (t *tx) ListProposals(ctx context.Context, ownerID string, f store.Proposal
 	if err != nil {
 		return nil, fmt.Errorf("postgres: list proposals: %w", err)
 	}
-	defer rows.Close()
-	out := []store.Proposal{}
-	for rows.Next() {
-		p, err := scanProposal(rows)
-		if err != nil {
+	stored, err := collect(rows, scanProposalRow)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]store.Proposal, len(stored))
+	for i, row := range stored {
+		if out[i], err = t.openProposal(ctx, row); err != nil {
 			return nil, err
 		}
-		out = append(out, p)
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 func (t *tx) CountPending(ctx context.Context, ownerID, agentID string) (int, error) {
@@ -129,8 +130,13 @@ func (t *tx) CreateProposal(ctx context.Context, ownerID string, p store.Proposa
 	}
 	p.ID, p.OwnerID, p.Status, p.CreatedAt = ulid.Make().String(), ownerID, store.ProposalPending, now
 	p.DecidedAt, p.ResultEntryID, p.ResultVersion = nil, "", 0
-	if _, err := t.q.ExecContext(ctx, `INSERT INTO proposals (`+proposalColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, NULL, NULL, NULL, NULL)`,
-		p.ID, ownerID, p.AgentID, p.KeyID, string(p.Kind), target, version, draft, p.Reason, now); err != nil {
+	dk, err := t.writeKey(ctx, ownerID)
+	if err != nil {
+		return store.Proposal{}, err
+	}
+	if _, err := t.q.ExecContext(ctx, `INSERT INTO proposals (`+proposalColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, NULL, NULL, NULL, NULL, ?)`,
+		p.ID, ownerID, p.AgentID, p.KeyID, string(p.Kind), target, version,
+		sealColumn(dk, kindProposal, p.ID, "draft", draft), sealColumn(dk, kindProposal, p.ID, "reason", p.Reason), now, encKey(dk)); err != nil {
 		return store.Proposal{}, fmt.Errorf("postgres: create proposal: %w", err)
 	}
 	return p, nil
@@ -181,31 +187,56 @@ func (t *tx) SetProposalStatus(ctx context.Context, ownerID, id string, to store
 	return t.GetProposal(ctx, ownerID, id)
 }
 
-func scanProposal(r scanner) (store.Proposal, error) {
+// proposalRow is a proposal as stored: its content may be encrypted.
+type proposalRow struct {
+	p                  store.Proposal
+	draft, reason, enc sql.NullString
+}
+
+func scanProposalRow(r scanner) (proposalRow, error) {
 	var (
-		p                  store.Proposal
+		row                proposalRow
+		p                  = &row.p
 		kind, status       string
-		target, draft      sql.NullString
+		target             sql.NullString
 		version, resultVer sql.NullInt64
 		decidedBy          sql.NullString
 		resultEntry        sql.NullString
 		decided            sql.NullTime
 	)
-	if err := r.Scan(&p.ID, &p.OwnerID, &p.AgentID, &p.KeyID, &kind, &target, &version, &draft, &p.Reason, &status,
-		&p.CreatedAt, &decided, &resultEntry, &resultVer, &decidedBy); err != nil {
-		return store.Proposal{}, err
+	if err := r.Scan(&p.ID, &p.OwnerID, &p.AgentID, &p.KeyID, &kind, &target, &version, &row.draft, &row.reason, &status,
+		&p.CreatedAt, &decided, &resultEntry, &resultVer, &decidedBy, &row.enc); err != nil {
+		return proposalRow{}, err
 	}
 	p.Kind, p.Status = store.ProposalKind(kind), store.ProposalStatus(status)
 	p.TargetEntryID, p.TargetVersion = target.String, int(version.Int64)
 	p.ResultEntryID, p.ResultVersion = resultEntry.String, int(resultVer.Int64)
 	p.DecidedBy = decidedBy.String
-	if draft.Valid {
+	p.CreatedAt, p.DecidedAt = p.CreatedAt.UTC(), fromNull(decided)
+	return row, nil
+}
+
+// openProposal decrypts and decodes a stored proposal.
+func (t *tx) openProposal(ctx context.Context, row proposalRow) (store.Proposal, error) {
+	p := row.p
+	if err := t.open(ctx, p.OwnerID, kindProposal, p.ID, row.enc, sealed{"draft", &row.draft}, sealed{"reason", &row.reason}); err != nil {
+		return store.Proposal{}, err
+	}
+	p.Reason = row.reason.String
+	if row.draft.Valid {
 		var d store.EntryDraft
-		if err := json.Unmarshal([]byte(draft.String), &d); err != nil {
+		if err := json.Unmarshal([]byte(row.draft.String), &d); err != nil {
 			return store.Proposal{}, fmt.Errorf("postgres: proposal %s draft: %w", p.ID, err)
 		}
 		p.Draft = &d
 	}
-	p.CreatedAt, p.DecidedAt = p.CreatedAt.UTC(), fromNull(decided)
 	return p, nil
+}
+
+func (t *tx) scanProposal(ctx context.Context, r scanner) (store.Proposal, error) {
+	row, err := scanProposalRow(r)
+	if err != nil {
+		return store.Proposal{}, err
+	}
+	return t.openProposal(ctx, row)
 }

@@ -22,12 +22,14 @@ func (t *tx) EraseOwner(ctx context.Context, ownerID, erasedBy string, keepUser 
 	if _, err := t.q.ExecContext(ctx, `SELECT steward_erase_owner(?)`, ownerID); err != nil {
 		return fmt.Errorf("postgres: erase ledger and grants: %w", err)
 	}
-	// Children before the keys they reference.
-	for _, table := range []string{"proposals", "access_requests", "client_keys", "entry_versions", "entries", "sessions"} {
+	// Children before the keys they reference; owner_keys seals the rows
+	// before it.
+	for _, table := range []string{"proposals", "access_requests", "client_keys", "entry_versions", "entries", "owner_keys", "sessions"} {
 		if _, err := t.q.ExecContext(ctx, `DELETE FROM `+table+` WHERE owner_id = ?`, ownerID); err != nil {
 			return fmt.Errorf("postgres: erase %s: %w", table, err)
 		}
 	}
+	delete(t.writeKeys, ownerID)
 	userSQL := `DELETE FROM users WHERE owner_id = ?`
 	if keepUser {
 		userSQL = `UPDATE users SET name = '', disabled = true WHERE owner_id = ?`

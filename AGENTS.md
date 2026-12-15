@@ -46,6 +46,7 @@ or the spec must be changed in the same commit.
 | `internal/proposals` | Agent proposals: rules, approve with edit, stale and rebase, provenance |
 | `internal/consent` | The user's decisions: approve/revoke keys, grants, requests; agent summaries |
 | `internal/store`, `store/sqlite`, `store/postgres` | Repository interfaces, SQLite driver, Postgres driver (ADR-0016) |
+| `internal/seal` | Encryption at rest: master keys, data keys per owner, sealed columns (ADR-0020) |
 | `internal/store/storetest` | Conformance suite every store driver runs (ADR-0016) |
 | `internal/store/postgres/pgtest` | A throwaway schema per Postgres test (`make test-pg`) |
 | `internal/mcpserver` | MCP tool and resource |
@@ -56,7 +57,15 @@ or the spec must be changed in the same commit.
 
 ## Milestones
 
-M1–M7 are complete; the latest release is 0.2.0. M6 (CI and the first
+M1–M7 are complete; the latest release is 0.2.0. M8 is in progress:
+encryption at rest in shared mode, decided in ADR-0020 and specified in
+[spec/encryption.md](spec/encryption.md). `internal/seal` has the keys
+and the sealed format; the Postgres driver seals entry, suggestion and
+access request content (`encryption.go`, migration 0010) when opened
+with `Options.Keys`. A new column with content goes through
+`sealColumn` and `tx.open`, and into `TestNoContentInTheDatabase`. Left
+in M8: configuration, encrypting existing rows, rotation, Helm, the
+guide, e2e, the 0.3.0 release. M6 (CI and the first
 release, 0.1.0, ADR-0018) added CI on every PR, the release workflow,
 compatibility rules for 0.x, verification of imported ledgers and their import
 records, and the refusal of a newer database. M7 added
