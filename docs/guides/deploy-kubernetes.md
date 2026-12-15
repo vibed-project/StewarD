@@ -12,14 +12,14 @@ and an OIDC provider; the chart deploys StewarD only.
 ## The image
 
 The chart runs `ghcr.io/vibed-project/stewardd` at its own
-`appVersion` (0.1.0 for this chart) unless you set `image.repository`
+`appVersion` (0.2.0 for this chart) unless you set `image.repository`
 and `image.tag`. Each release publishes it for linux/amd64 and
 linux/arm64, signed with cosign
 ([check the signature](../install.md#container-image)). Install the
 chart from the same release's tag:
 
 ```sh
-git clone --branch v0.1.0 --depth 1 https://github.com/vibed-project/StewarD.git
+git clone --branch v0.2.0 --depth 1 https://github.com/vibed-project/StewarD.git
 ```
 
 To run your own build instead, `make image` builds

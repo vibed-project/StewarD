@@ -7,42 +7,62 @@ web UI may change in a minor version.
 
 ## Unreleased
 
-- **Signed releases.** A release tag must be signed by a key in
-  `.github/release-signers.asc` (`scripts/release-check.sh` verifies it
-  against only those keys), and the release workflow signs `SHA256SUMS`
-  and the SBOM with cosign keyless, next to the image it already
-  signed. The bundles (`*.sigstore.json`) are on the release; the
-  release notes and docs/install.md show how to verify them. Commits
-  are GPG-signed from now on.
-- **Approval rules, stored (M7, ADR-0019).** `stewardd rules
-  list|add|revoke` and `GET/POST /v1/rules`, `DELETE /v1/rules/{id}`
-  keep one rule per agent: which suggestions (create/update; style,
-  preference, context, expectation; own agent scope, any workspace or
-  user) may be approved without asking, with a daily cap and an
-  optional expiry. `rules add` needs a terminal. Revoking an agent revokes its rule. Proposals gain `decided_by`
-  (`user` or `rule:<id>`) and the status `undone`. Migrations: SQLite
-  0008 (rebuilds `proposals`), Postgres 0009; erasing an account
-  deletes its rules.
-- **Approval rules are applied (M7).** A suggestion an agent's rule
-  covers is approved when the agent makes it, in the same transaction,
-  with `decided_by` `rule:<id>`; `propose_update` then returns
-  `status: "approved"` with `entry_id` and `version`. Suggestions
-  beyond the daily cap, or whose write fails (for example a duplicate
-  key), wait for the user.
-- **Undo and rules in the web UI (M7).** `POST /v1/proposals/{id}/undo`
-  reverses a change an approval rule made (a new version with the
-  previous content, or the created entry deleted, as the user's own
-  write); the proposal becomes `undone` and still counts toward the
-  daily cap. The Agents tab shows each agent's rule and edits it, with
-  a confirmation before a rule may write `user` entries; Suggestions
-  lists rule approvals of the last 7 days with Undo, and entries a rule
-  wrote say so and offer Undo. The agent-revoke confirmation names the
-  rule. `propose_update` tells the agent the user can still undo.
-- **Docs: approval rules.** New guide "Let an agent keep small
-  preferences up to date"; the security page covers what a rule cannot
-  do and the prompt-injection risk; glossary and README updated.
-- **M6 is done** with 0.1.0. Several users per hiveD agent moved out
-  again: it still waits for hiveD's `onBehalfOf` claim.
+Nothing yet.
+
+## 0.2.0 — 2026-12-15
+
+Approval rules: you can let one agent keep its own small preferences up
+to date without asking you each time, and undo anything it saved that
+way. Without a rule, nothing changes: every suggestion waits for you.
+This is also the first release whose tag and checksums are signed.
+
+Install: `stewardd` for Linux and macOS (amd64, arm64) below, or the
+image `ghcr.io/vibed-project/stewardd:0.2.0`. See docs/install.md.
+
+Upgrading from 0.1.0: back up first, then replace the binary or image.
+The database migrates when 0.2.0 opens it (SQLite schema 8, Postgres 9),
+and 0.1.0 refuses it afterwards. Agents, grants, keys, ledgers and
+exports keep working; no configuration changes.
+
+Not yet: several users per hiveD agent (waits for hiveD's `onBehalfOf`
+claim), the HCP mapping, encryption at rest.
+
+### M7: approval rules
+
+ADR-0019, spec/proposals.md, docs/guides/approval-rules.md.
+
+- **One rule per agent.** A rule says which of an agent's suggestions
+  are approved without asking: creating and/or updating entries; style,
+  preference, context or expectation; in the agent's own scope (the
+  default), any workspace or, after a warning, your whole profile. It
+  has a daily cap (10 by default, 50 at most) and an optional expiry.
+  Boundaries, deletes and restricted entries always wait for you.
+- **Applied when the agent suggests.** A covered suggestion is approved
+  in the same transaction, and `propose_update` returns
+  `status: "approved"` with the new fields `entry_id` and `version`.
+  Beyond the cap, or when the write fails (for example a duplicate
+  key), the suggestion waits for you as before.
+- **Undo.** Undoing a change restores the previous content as a new
+  version of your own; undoing a new entry deletes it. Undone approvals
+  still count toward the cap. An entry that changed since is left alone.
+- **Web UI.** Agents shows and edits each agent's rule. Suggestions
+  lists what rules approved in the last 7 days, with Undo, and entries
+  a rule wrote say so.
+- **CLI.** `stewardd rules list|add|revoke`; `add` needs you at a
+  terminal.
+- **REST.** `GET/POST /v1/rules`, `DELETE /v1/rules/{id}` and
+  `POST /v1/proposals/{id}/undo`. Proposals gain `decided_by` (`user`
+  or `rule:<id>`) and the status `undone`.
+- **Revoking an agent** also revokes its rule. In shared mode, erasing
+  an account deletes its rules.
+- **Migrations.** SQLite 0008 (rebuilds `proposals`), Postgres 0009.
+
+### Signed releases
+
+- A release tag must be signed by a key in
+  `.github/release-signers.asc`, and the release workflow signs
+  `SHA256SUMS` and the SBOM with cosign keyless, next to the image it
+  already signed. docs/install.md shows how to verify them.
 
 ## 0.1.0 — 2026-12-13
 

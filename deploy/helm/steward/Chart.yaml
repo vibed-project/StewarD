@@ -2,8 +2,8 @@ apiVersion: v2
 name: steward
 description: StewarD shared service, a profile, consent and access ledger for AI agents (one org per release)
 type: application
-version: 0.1.0
-appVersion: "0.1.0"
+version: 0.2.0
+appVersion: "0.2.0"
 home: https://github.com/vibed-project/StewarD
 sources:
   - https://github.com/vibed-project/StewarD
