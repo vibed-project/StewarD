@@ -57,6 +57,7 @@ func Run(t *testing.T, h Harness) {
 		{"AppendAndVerifyRoundTrip", testAppendAndVerifyRoundTrip},
 		{"AppendRejectsInvalidDraft", testAppendRejectsInvalidDraft},
 		{"OwnerEvents", testOwnerEvents},
+		{"WithheldEvents", testWithheldEvents},
 		{"ChainsArePerOwner", testChainsArePerOwner},
 		{"AppendRollsBackWithTx", testAppendRollsBackWithTx},
 		{"ConcurrentAppendersKeepOneChain", testConcurrentAppendersKeepOneChain},
@@ -578,6 +579,39 @@ func testAppendRejectsInvalidDraft(t *testing.T, h Harness) {
 	}
 	if h, _ := s.HeadEvent(ctx, "local"); h != nil {
 		t.Error("invalid draft was stored")
+	}
+}
+
+// A read's withheld groups (ADR-0022) round-trip and keep the chain
+// verifying; a read without them stores none.
+func testWithheldEvents(t *testing.T, h Harness) {
+	s := h.Open(t)
+	plain, err := s.AppendEvent(ctx, ev("claude-code", "p"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := ev("claude-code", "q")
+	d.Decision, d.Entries = ledger.DecisionDenied, nil
+	d.Withheld = []ledger.Withheld{
+		{Category: "boundary", Scope: "org", Entries: []ledger.EntryRef{{ID: "E1", Version: 2}}, Reason: "No."},
+		{Category: "style", Scope: "agent:codex", Entries: []ledger.EntryRef{{ID: "E2", Version: 1}, {ID: "E3", Version: 4}}, Reason: "Not now."},
+	}
+	w, err := s.AppendEvent(ctx, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	evs, err := s.ListEvents(ctx, "local", store.LedgerFilter{})
+	if err != nil || len(evs) != 2 {
+		t.Fatalf("events = %d, %v", len(evs), err)
+	}
+	if evs[0].Withheld != nil || evs[0].Hash != plain.Hash {
+		t.Errorf("plain read = %+v", evs[0])
+	}
+	if !reflect.DeepEqual(evs[1].Withheld, d.Withheld) || evs[1].Hash != w.Hash {
+		t.Errorf("stored withheld = %+v", evs[1].Withheld)
+	}
+	if r := verifyStored(t, s, "local"); !r.OK {
+		t.Errorf("verify: %+v", r)
 	}
 }
 

@@ -102,6 +102,19 @@ type EntryRef struct {
 	Version int    `json:"version"`
 }
 
+// MaxWithheldReasonLen is the maximum length of a withheld reason.
+const MaxWithheldReasonLen = 256
+
+// Withheld is what a policy decision point kept back from a read, for
+// one category and scope (ADR-0022): the entries the grant allowed and
+// the reason. Reads without a policy decision point never have it.
+type Withheld struct {
+	Category string     `json:"category"`
+	Scope    string     `json:"scope"`
+	Entries  []EntryRef `json:"entries"`
+	Reason   string     `json:"reason"`
+}
+
 // Draft is what a caller supplies to record a resolve. The store adds id,
 // seq, ts and the chain fields.
 type Draft struct {
@@ -122,6 +135,8 @@ type Draft struct {
 	ErrorCount *int
 	// Import records only: the imported chain's head, if it had records.
 	ImportHead *ImportHead
+	// Reads only: what a policy decision point withheld (ADR-0022).
+	Withheld []Withheld
 }
 
 // Validate checks a draft before it is appended.
@@ -176,6 +191,24 @@ func (d Draft) Validate() error {
 		if d.Outcome != "" || d.ErrorCount != nil {
 			p = append(p, "only a check record has an outcome or error count")
 		}
+		if len(d.Withheld) > 0 && d.Decision == DecisionPending {
+			p = append(p, "a pending record withholds nothing")
+		}
+		for i, w := range d.Withheld {
+			switch {
+			case w.Category == "" || w.Scope == "":
+				p = append(p, fmt.Sprintf("withheld[%d] needs a category and a scope", i))
+			case len(w.Entries) == 0:
+				p = append(p, fmt.Sprintf("withheld[%d] names no entries", i))
+			case strings.TrimSpace(w.Reason) == "" || utf8.RuneCountInString(w.Reason) > MaxWithheldReasonLen:
+				p = append(p, fmt.Sprintf("withheld[%d] needs a reason of at most %d characters", i, MaxWithheldReasonLen))
+			}
+			for j, r := range w.Entries {
+				if r.ID == "" || r.Version < 1 {
+					p = append(p, fmt.Sprintf("withheld[%d].entries[%d] needs an id and a version >= 1", i, j))
+				}
+			}
+		}
 	case KindCheck:
 		switch {
 		case d.Decision != "":
@@ -193,6 +226,9 @@ func (d Draft) Validate() error {
 		}
 	default:
 		p = append(p, fmt.Sprintf("unknown record kind %q", d.Kind))
+	}
+	if d.Kind != "" && len(d.Withheld) > 0 {
+		p = append(p, "only a read record has withheld entries")
 	}
 	for i, r := range d.Entries {
 		if r.ID == "" || r.Version < 1 {
@@ -225,6 +261,7 @@ type Event struct {
 	Outcome          Outcome     `json:"outcome,omitempty"`
 	ErrorCount       *int        `json:"error_count,omitempty"`
 	ImportHead       *ImportHead `json:"import_head,omitempty"` // import records only (ADR-0017)
+	Withheld         []Withheld  `json:"withheld,omitempty"`    // reads with a policy decision point only (ADR-0022)
 	PrevHash         string      `json:"prev_hash"`
 	Hash             string      `json:"hash"`
 }
@@ -301,6 +338,7 @@ func Next(head *Event, d Draft, id string, ts time.Time) (Event, error) {
 		Outcome:          d.Outcome,
 		ErrorCount:       d.ErrorCount,
 		ImportHead:       d.ImportHead,
+		Withheld:         d.Withheld,
 		PrevHash:         GenesisHash,
 	}
 	if head != nil {

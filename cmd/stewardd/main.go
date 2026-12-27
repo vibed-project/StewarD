@@ -295,6 +295,15 @@ func serveShared(ctx context.Context, cfg config.Config, log *slog.Logger) error
 		return err
 	}
 	resolveSvc, propSvc := resolve.NewShared(st, runs), proposals.NewShared(st, runs)
+	pdp, err := cfg.Policy()
+	if err != nil {
+		return err
+	}
+	if pdp != nil {
+		// Only when configured: the default makes no authorization call (ADR-0022).
+		resolveSvc.Policy, resolveSvc.Log = pdp, log
+		log.Info("policy decision point is on", "url", pdp.BaseURL, "timeout", pdp.Timeout, "cache_ttl", pdp.CacheTTL, "batch", pdp.Batch)
+	}
 	mcpSrv, err := mcpserver.New(resolveSvc, propSvc, mcpserver.HTTPCaller())
 	if err != nil {
 		return err

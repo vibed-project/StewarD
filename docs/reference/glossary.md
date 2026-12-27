@@ -30,6 +30,7 @@ title: Glossary
 | Master key | The deployment's key for encryption at rest, kept outside the database. It wraps the data keys; losing it loses every profile. Named in logs by a 16-character id. |
 | Owner | Whose data it is: `local` in local mode, one per user in shared mode, plus the org and each team. |
 | Proposal | An agent's suggested change, shown as a "suggestion" in the UI. |
+| Policy decision point (PDP) | Optional central authorization service StewarD asks, through the AuthZEN API, before an agent receives entries. It can only withhold. See [Ask a central policy decision point](../guides/policy-decision-point.md). |
 | Purpose | Why an agent reads, given with `resolve` and recorded. Self-reported. |
 | Resolve | Merging the entries an agent may see into one view, and recording the read. |
 | Run token | A token hiveD's Keeper signs for each Run, accepted in place of a key for bound agents. |
@@ -41,4 +42,5 @@ title: Glossary
 | Shared mode | One StewarD for an organization, with Postgres and OIDC sign-in. |
 | Undo | Reverses a change an approval rule saved: the previous content as a new version, or the new entry deleted. |
 | Tightened | Weaker typed boundaries a stricter one replaced in a resolve. |
+| Withheld | Entries a policy decision point kept back from a read, by category and scope. The agent sees what was withheld, the user's ledger also which entries and why. |
 | Workspace | A context you choose, such as a project, given with `--workspace` or `X-Steward-Workspace`. |

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 const shared = `
@@ -247,5 +248,56 @@ func TestSPIFFE(t *testing.T) {
 		if _, err := Parse([]byte(c.in)); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v, want %q", name, err, c.want)
 		}
+	}
+}
+
+func TestPDP(t *testing.T) {
+	c, err := Parse([]byte(shared))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, err := c.Policy(); p != nil || err != nil {
+		t.Errorf("without pdp: %v %v", p, err)
+	}
+	tok := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(tok, []byte("pdp-secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err = Parse([]byte(shared + "pdp:\n  url: https://pdp.example.org/\n  token_file: " + tok + "\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := c.Policy()
+	if err != nil || p.BaseURL != "https://pdp.example.org" || p.Timeout != 2*time.Second || p.CacheTTL != 0 || !p.Batch || p.Token != "pdp-secret" {
+		t.Errorf("defaults: %+v %v", p, err)
+	}
+	c, err = Parse([]byte(shared + "pdp: {url: 'http://127.0.0.1:8181', timeout: 500ms, cache_ttl: 30s, batch: false}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := c.Policy(); p.Timeout != 500*time.Millisecond || p.CacheTTL != 30*time.Second || p.Batch {
+		t.Errorf("set: %+v", p)
+	}
+	for in, want := range map[string]string{
+		"pdp: {url: 'http://pdp.example.org'}\n":       "must be an https URL",
+		"pdp: {url: ''}\n":                             "must be an https URL",
+		"pdp: {url: 'https://pdp.example.org/?x=1'}\n": "no query",
+		"pdp: {url: 'https://u:p@pdp.example.org'}\n":  "must be an https URL",
+		"pdp: {url: 'https://pdp', timeout: 31s}\n":    "pdp.timeout",
+		"pdp: {url: 'https://pdp', timeout: -1s}\n":    "pdp.timeout",
+		"pdp: {url: 'https://pdp', cache_ttl: 2h}\n":   "pdp.cache_ttl",
+		"pdp: {url: 'https://pdp', cache_ttl: -1s}\n":  "pdp.cache_ttl",
+		"pdp: {url: 'https://pdp', endpoint: '/x'}\n":  "field endpoint not found",
+	} {
+		if _, err := Parse([]byte(shared + in)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: %v, want %q", in, err, want)
+		}
+	}
+	if _, err := Parse([]byte("mode: local\npdp: {url: 'https://pdp'}\n")); err == nil || !strings.Contains(err.Error(), "shared mode") {
+		t.Errorf("local mode: %v", err)
+	}
+	c, _ = Parse([]byte(shared + "pdp: {url: 'https://pdp', token_file: /nonexistent/token}\n"))
+	if _, err := c.Policy(); err == nil || !strings.Contains(err.Error(), "pdp.token_file") {
+		t.Errorf("missing token file: %v", err)
 	}
 }

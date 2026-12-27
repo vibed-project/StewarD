@@ -306,7 +306,15 @@ function EventRow({ ev, open, onToggle }: { ev: AccessEvent; open: boolean; onTo
           )}
           {ownerEvent ? null : ev.entries.length === 0 ? (
             <p className="muted small">
-              Nothing was delivered{ev.decision === "pending" ? ": the client was waiting for approval" : ev.decision === "denied" ? ": access was refused" : ""}.
+              Nothing was delivered
+              {ev.decision === "pending"
+                ? ": the client was waiting for approval"
+                : ev.withheld?.length
+                  ? ": your organization's policy withheld it"
+                  : ev.decision === "denied"
+                    ? ": access was refused"
+                    : ""}
+              .
             </p>
           ) : delivered === null ? (
             <p className="muted small">Loading…</p>
@@ -326,6 +334,19 @@ function EventRow({ ev, open, onToggle }: { ev: AccessEvent; open: boolean; onTo
               )}
             </ul>
           )}
+          {ev.withheld?.length ? (
+            <>
+              <h3>Withheld by your organization's policy</h3>
+              <ul className="delivered">
+                {ev.withheld.map((w) => (
+                  <li key={w.category + w.scope}>
+                    <span className="chip">{CATEGORY_LABEL[w.category]}</span> <span className="chip scope">{w.scope}</span>{" "}
+                    {w.entries.length} {w.entries.length === 1 ? "entry" : "entries"}: {w.reason}
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : null}
         </div>
       )}
     </li>

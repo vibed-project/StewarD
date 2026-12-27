@@ -5,7 +5,8 @@ Normative sources:
 [ADR-0007](../docs/adr/ADR-0007-grants-and-consent.md) (grants and the decision),
 [ADR-0008](../docs/adr/ADR-0008-local-admin-token.md) (admin token),
 [ADR-0014](../docs/adr/ADR-0014-shared-mode-identity-and-sessions.md) and
-[ADR-0015](../docs/adr/ADR-0015-hived-run-tokens.md) (shared mode). Status: M4.
+[ADR-0015](../docs/adr/ADR-0015-hived-run-tokens.md) (shared mode),
+[ADR-0022](../docs/adr/ADR-0022-policy-decision-point.md) (policy decision point, option). Status: M4.
 
 Shared mode (users, sessions, owners, roles) is in
 [shared-mode.md](shared-mode.md). This file covers agents in both modes.
@@ -204,6 +205,55 @@ event. Every resolve and resource read appends exactly one event,
 whatever the decision. The one exception is shared mode with no key or
 an unknown key: there is no owner whose ledger could record it, so it is
 logged by the server (without the presented value) and not recorded.
+
+## Policy decision point (option, ADR-0022)
+
+Off by default. Without `pdp` in the configuration (shared mode only),
+StewarD makes no authorization call and nothing below applies: views
+and events carry no `withheld` field.
+
+With it, a `delivered` read asks the PDP before it returns entries,
+inside the same transaction, after the grant filter and merge. Nothing
+else asks: not a `pending` or `denied` read, not an empty one, not
+`check_outcome`, `propose_update` or `request_access`.
+
+**Requests.** One AuthZEN evaluation per category and scope among the
+merged entries, sent as one batch evaluation (`POST
+<url>/access/v1/evaluations`), or one by one (`POST
+<url>/access/v1/evaluation`) with `batch: false`:
+
+| Part | Value |
+|---|---|
+| `subject` | `{type: "agent", id: <agent_id>, properties: {owner_id, key_fingerprint, user: {iss, sub}, hived?: {hive, colony, agent, run}, spiffe_id?}}`; `spiffe_id` is the mTLS peer's verified SPIFFE ID, only on the SPIFFE listener (ADR-0021) |
+| `action` | `{name: "read"}` |
+| `resource` | `{type: "steward_entries", id: "<category>@<scope>", properties: {category, scope}}`, for example `context@user`, `style@agent:codex` |
+| `context` | none |
+
+The subject holds only what StewarD verified: the approved key, its
+owner and the user's OIDC issuer and subject, and for a hiveD binding
+the Run from the verified token. The purpose, the client name and other
+values the caller chose are never sent. With `token_file`, requests
+carry `Authorization: Bearer <token>`.
+
+**Answers.**
+
+| PDP answer | Read |
+|---|---|
+| every group allowed | `delivered` as without a PDP |
+| some groups denied, no boundary among them | `delivered` without those entries; `withheld` lists their category and scope in the view, and in the event also their `{id, version}` and the reason |
+| a `boundary` group denied | `denied`: no entries, `grant_id` null, every group in `withheld`. An agent must not work without its boundaries |
+| no answer within `timeout`, a status other than 200, an answer that does not parse or has the wrong number of decisions | `denied` as above, every group with the reason "the organization's policy decision point did not answer"; logged as a warning |
+
+The PDP can only remove: it is asked only about entries the grant
+already allows, and an allowed group is delivered exactly as merged (a
+withheld entry does not let a weaker one it shadowed through). The
+reason recorded is the answer's `context.reason_user` (a string, or a
+map by language, `en` first), cut to 256 characters, else "denied by
+the organization's policy".
+
+**Cache.** With `cache_ttl` above 0, definite answers are kept for that
+long, keyed by the whole request; failures are never cached. A change
+in the PDP applies within `cache_ttl`.
 
 ## Access request
 

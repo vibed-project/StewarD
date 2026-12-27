@@ -61,6 +61,11 @@ trusted_issuers:
 | `roles.teams.<team>.members`, `.admins` | | Per team id, the groups of its members and of its admins. A group maps to one team only. |
 | `encryption.key_file` | off | File with the master key for [encryption at rest](#encryption-at-rest): 32 random bytes in base64. |
 | `encryption.additional_key_files` | none | Other master keys to accept, while the master key is being changed. |
+| `pdp.url` | off | AuthZEN base URL of a [policy decision point](#policy-decision-point) asked before agents receive entries. https, or http on localhost. |
+| `pdp.timeout` | `2s` | How long to wait for its answer, at most `30s`. No answer: nothing is delivered. |
+| `pdp.cache_ttl` | `0s` | How long to reuse its answers, at most `1h`. `0s`: ask on every read. |
+| `pdp.batch` | `true` | One batch evaluation per read; `false` sends one evaluation per category and scope. |
+| `pdp.token_file` | none | File with a bearer token for the PDP. |
 | `trusted_issuers[].hive` | | A hiveD hive whose run tokens are accepted. |
 | `trusted_issuers[].keys[].kid`, `.public_key_hex` | | Its Keeper keys: key id and Ed25519 public key as 64 hex characters. |
 | `trusted_issuers[].spiffe_id` | none | Optional, needs `spiffe`. The Keeper's SPIFFE ID: this hive's run tokens are then accepted only over the [mTLS listener](#spiffe-workload-identity) from that ID. |
@@ -73,8 +78,8 @@ Rules:
 - Unknown keys are an error, and every problem is reported at once.
 - Secrets are read from the named variable or file and are never
   logged.
-- With `mode: local`, only `listen` is read, and `encryption` and
-  `spiffe` are errors.
+- With `mode: local`, only `listen` is read, and `encryption`,
+  `spiffe` and `pdp` are errors.
 - `--addr` cannot be combined with `--config`, and `--db` is refused in
   shared mode.
 
@@ -135,6 +140,18 @@ level=WARN msg="http: TLS handshake error from 127.0.0.1:53468: unexpected ID \"
 
 Details: [Bind hiveD agents](../guides/hived-agents.md#over-spiffe-mtls)
 and [ADR-0021](https://github.com/vibed-project/StewarD/blob/main/docs/adr/ADR-0021-spiffe-workload-identity.md).
+
+### Policy decision point
+
+With `pdp.url` set, every read an agent may receive first asks your
+policy decision point, through the AuthZEN API, once per category and
+scope. It can withhold entries the grant allows, never add any. If it
+does not answer within `pdp.timeout`, the agent gets nothing. Each
+withheld group, and its reason, is recorded in the user's ledger.
+Without `pdp`, StewarD calls no authorization service.
+
+What is asked and how to answer:
+[Ask a central policy decision point](../guides/policy-decision-point.md).
 
 ## Environment variables
 

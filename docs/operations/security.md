@@ -96,6 +96,7 @@ provider; agents present a key a user issued, or a hiveD run token.
 | A stolen hiveD token used from another machine | Optional: with [SPIFFE](../reference/configuration.md#spiffe-workload-identity) and the hive's `spiffe_id`, its tokens are accepted only over mTLS from the Keeper's SVID; any other peer fails the handshake |
 | A database dump leaks credentials | Client keys, session ids and login states are stored as SHA-256 hashes only. The database URL and client secret come from files or environment, and are never logged |
 | A database dump or backup reveals what people wrote | With a master key configured, entries, suggestions and agents' reasons are stored encrypted (AES-256-GCM), each bound to its owner and record. Changed or swapped content fails the read |
+| An agent reads what the organisation's policy forbids, although the user's grant allows it | Optional: a [policy decision point](../guides/policy-decision-point.md) is asked before each delivery. It can only withhold; a boundary it denies, or no answer in time, delivers nothing. Each withheld group is in the user's ledger |
 | Someone edits a user's ledger | Each user's ledger is its own hash chain; `/v1/ledger/verify` checks it |
 | A bug or a stray request deletes ledger records or grants | Database triggers refuse every delete, except inside the erase function for the one account being erased. Erasing needs the owner id in the request body, and an admin can erase only a disabled user |
 
@@ -124,6 +125,11 @@ to end against Postgres (`make test-e2e`).
   Run and user a read is for. It is off by default; without it, a
   stolen run token works until it expires, from anywhere that reaches
   StewarD.
+- **A policy decision point sees who reads what.** With `pdp`, it learns
+  for every read which agent reads which categories of whose profile
+  (by OIDC subject), but never the content. Its outage stops every
+  agent's reads, and with `cache_ttl` a policy change applies only after
+  that time. It is not asked for suggestions or checks.
 - **A hiveD agent without `onBehalfOf` acts for its binding.** Every Run
   of a bound hiveD agent reads its user's profile, whoever started the
   Run, until hiveD sends the claim.

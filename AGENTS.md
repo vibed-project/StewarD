@@ -110,6 +110,16 @@ user, SPIFFE, export/import/delete, family adapters, encryption at
 rest, HCP mapping beyond a stub. Do not add
 placeholder packages or tools that return "not implemented".
 
+Options from vibeD ADR-0003 (identity and authorization across the
+stack), each off by default; the default path must not change and must
+make no authorization call. A central policy decision point (issue #27,
+ADR-0022, spec/access.md): `internal/authz` (AuthZEN request shape,
+`Decider`, the `PDP` client), asked by `resolve.Service.Policy` after
+merge for delivered reads only, recorded in the optional ledger field
+`withheld` (SQLite 0009, Postgres 0011), configured by `pdp` in shared
+mode. A PDP only removes; a denied boundary or any failure denies the
+read.
+
 ## Documentation
 
 Every PR that adds or changes user-visible behaviour (a `feat`, or a
@@ -193,8 +203,9 @@ docs change is needed, say why in the PR description.
   the same commit (ADR-0016).
 - No telemetry. Local mode makes no outbound network calls; shared mode
   connects only to its database and the configured OIDC issuer
-  (ADR-0014), and with `spiffe` to the local Workload API socket
-  (ADR-0021). The SPIFFE peer ID is set by the mTLS listener only
+  (ADR-0014), with `spiffe` to the local Workload API socket
+  (ADR-0021), and with `pdp` to the configured policy decision point
+  (ADR-0022). The SPIFFE peer ID is set by the mTLS listener only
   (`mcpserver.MTLSCaller`); never decide access from a request header.
 - Small commits, conventional commit titles (`feat(ledger): ...`).
 - The repo is public at github.com/vibed-project/StewarD. Push only with
