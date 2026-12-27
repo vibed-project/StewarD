@@ -5,7 +5,7 @@ Normative sources:
 [ADR-0014](../docs/adr/ADR-0014-shared-mode-identity-and-sessions.md) (sessions, agent credentials),
 [ADR-0015](../docs/adr/ADR-0015-hived-run-tokens.md) (hiveD run tokens),
 [ADR-0016](../docs/adr/ADR-0016-postgres-driver.md) (Postgres),
-[ADR-0023](../docs/adr/ADR-0023-several-teams-per-user.md) (several teams per user, M9). Status: M4; several teams per user: M9, being implemented.
+[ADR-0023](../docs/adr/ADR-0023-several-teams-per-user.md) (several teams per user, M9). Status: M4; several teams per user: M9.
 
 ## Configuration
 

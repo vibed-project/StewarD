@@ -45,6 +45,10 @@ type Entry struct {
 	Schema    json.RawMessage  `json:"schema,omitempty"` // typed entries (spec/templates.md)
 	Shadowed  []string         `json:"shadowed"`
 	Tightened []string         `json:"tightened"` // boundaries replaced by a stricter one (ADR-0010)
+	// TeamID is the team of a shared-mode team entry; Conflict the other
+	// teams' entries with the same key delivered beside it (ADR-0023).
+	TeamID   string   `json:"team_id,omitempty"`
+	Conflict []string `json:"conflict,omitempty"`
 }
 
 // Access is the decision part of a View (spec/access.md).
@@ -184,7 +188,11 @@ func (s *Service) Resolve(ctx context.Context, caller identity.Caller, purpose s
 				view.Entries = append(view.Entries, Entry{
 					ID: e.ID, Version: e.Version, Scope: e.Scope, Category: e.Category,
 					Key: e.Key, Value: e.Value, Schema: schemaOrNil(e.Schema), Shadowed: r.Shadowed, Tightened: r.Tightened,
+					TeamID: strings.TrimPrefix(e.OwnerID, profile.OwnerTeamPrefix), Conflict: r.Conflict,
 				})
+				if !strings.HasPrefix(e.OwnerID, profile.OwnerTeamPrefix) {
+					view.Entries[len(view.Entries)-1].TeamID = ""
+				}
 				draft.Entries = append(draft.Entries, ledger.EntryRef{ID: e.ID, Version: e.Version})
 			}
 			if d.grant != nil {

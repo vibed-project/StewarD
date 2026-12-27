@@ -75,7 +75,7 @@ export function UsersView() {
                 {u.name || <span className="muted">erased</span>}
                 {u.owner_id === me.user?.owner_id && <span className="muted small"> (you)</span>}
               </td>
-              <td>{u.team_id ?? <span className="muted">none</span>}</td>
+              <td>{u.team_ids?.length ? u.team_ids.join(", ") : <span className="muted">none</span>}</td>
               <td>{u.roles.length ? u.roles.join(", ") : <span className="muted">member</span>}</td>
               <td>{formatTime(u.last_login_at)}</td>
               <td>

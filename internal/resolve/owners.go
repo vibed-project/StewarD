@@ -85,8 +85,8 @@ func (o Owners) sources(ctx context.Context, r store.UserReader, ownerID string)
 	if err != nil {
 		return nil, err
 	}
-	if u.TeamID != "" {
-		out = append(out, source{owner: profile.TeamOwner(u.TeamID), kinds: []profile.ScopeKind{profile.ScopeTeam}})
+	for _, id := range u.TeamIDs {
+		out = append(out, source{owner: profile.TeamOwner(id), kinds: []profile.ScopeKind{profile.ScopeTeam}})
 	}
 	return out, nil
 }

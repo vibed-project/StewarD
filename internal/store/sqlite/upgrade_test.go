@@ -235,3 +235,34 @@ func TestOpenRefusesNewerSchema(t *testing.T) {
 		t.Fatalf("Open = %v, want ErrNewerSchema", err)
 	}
 }
+
+// Migration 0010 carries each user's one team over into user_teams
+// (ADR-0023); users without a team get none.
+func TestUpgradeFillsUserTeams(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "steward.db")
+	old, err := Open(ctx, path, Options{migrateTo: 9})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range []struct{ owner, team string }{{"user:a", "platform"}, {"user:b", ""}} {
+		var team any
+		if u.team != "" {
+			team = u.team
+		}
+		if _, err := old.DB().ExecContext(ctx, `INSERT INTO users (owner_id, issuer, subject, name, team_id, roles, disabled, created_at, last_login_at)
+			VALUES (?, 'https://idp', ?, 'x', ?, '[]', 0, '2026-12-13T09:00:00.000Z', '2026-12-13T09:00:00.000Z')`, u.owner, u.owner, team); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old.Close()
+	s, err := Open(ctx, path, Options{})
+	if err != nil {
+		t.Fatalf("upgrade: %v", err)
+	}
+	defer s.Close()
+	a, _ := s.GetUser(ctx, "user:a")
+	b, _ := s.GetUser(ctx, "user:b")
+	if fmt.Sprint(a.TeamIDs) != "[platform]" || b.TeamIDs == nil || len(b.TeamIDs) != 0 {
+		t.Errorf("after upgrade: a %v, b %v", a.TeamIDs, b.TeamIDs)
+	}
+}

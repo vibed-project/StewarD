@@ -11,6 +11,6 @@ export const useSession = () => useContext(SessionContext);
 export function readableSpaces(me: Me): Space[] {
   if (me.mode !== "shared") return [OWN];
   const out: Space[] = [OWN, { kind: "org" }];
-  if (me.user?.team_id) out.push({ kind: "team", team: me.user.team_id });
+  for (const t of me.user?.team_ids ?? []) out.push({ kind: "team", team: t });
   return out;
 }

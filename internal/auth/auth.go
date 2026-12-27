@@ -46,9 +46,9 @@ var (
 )
 
 // Refusal reports whether err refuses a login (403), and its code:
-// not_allowed, ambiguous_team or disabled.
+// not_allowed or disabled.
 func Refusal(err error) (code string, ok bool) {
-	for _, r := range []error{identity.ErrNotAllowed, identity.ErrAmbiguousTeam, ErrDisabled} {
+	for _, r := range []error{identity.ErrNotAllowed, ErrDisabled} {
 		if errors.Is(err, r) {
 			return r.Error(), true
 		}
@@ -297,12 +297,12 @@ func (l *Login) Finish(ctx context.Context, code, state string) (string, store.U
 	if err := idt.Claims(&claims); err != nil {
 		return "", store.User{}, fmt.Errorf("%w: %v", ErrBadToken, err)
 	}
-	team, roles, err := l.cfg.Roles.Map(stringList(claims[l.cfg.GroupsClaim]))
+	teams, roles, err := l.cfg.Roles.Map(stringList(claims[l.cfg.GroupsClaim]))
 	if err != nil {
 		return "", store.User{}, err
 	}
 	u := store.User{OwnerID: identity.UserOwnerID(idt.Issuer, idt.Subject), Issuer: idt.Issuer, Subject: idt.Subject,
-		Name: displayName(claims, idt.Subject), TeamID: team, Roles: roles}
+		Name: displayName(claims, idt.Subject), TeamIDs: teams, Roles: roles}
 	var cookie string
 	err = l.store.InTx(ctx, func(tx store.Tx) error {
 		prev, err := tx.GetUser(ctx, u.OwnerID)

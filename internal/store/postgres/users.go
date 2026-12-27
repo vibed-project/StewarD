@@ -73,7 +73,38 @@ func (t *tx) GetUser(ctx context.Context, ownerID string) (store.User, error) {
 	if errors.Is(err, sql.ErrNoRows) {
 		return store.User{}, store.ErrNotFound
 	}
+	if err != nil {
+		return store.User{}, err
+	}
+	teams, err := t.userTeams(ctx, ownerID)
+	u.TeamIDs = teams[ownerID]
+	if u.TeamIDs == nil {
+		u.TeamIDs = []string{}
+	}
 	return u, err
+}
+
+// userTeams returns the teams of ownerID, or of every user for "",
+// sorted (ADR-0023).
+func (t *tx) userTeams(ctx context.Context, ownerID string) (map[string][]string, error) {
+	q, args := `SELECT owner_id, team_id FROM user_teams ORDER BY owner_id, team_id`, []any{}
+	if ownerID != "" {
+		q, args = `SELECT owner_id, team_id FROM user_teams WHERE owner_id = ? ORDER BY team_id`, []any{ownerID}
+	}
+	rows, err := t.q.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: user teams: %w", err)
+	}
+	defer rows.Close()
+	out := map[string][]string{}
+	for rows.Next() {
+		var o, id string
+		if err := rows.Scan(&o, &id); err != nil {
+			return nil, err
+		}
+		out[o] = append(out[o], id)
+	}
+	return out, rows.Err()
 }
 
 func (t *tx) ListUsers(ctx context.Context) ([]store.User, error) {
@@ -90,7 +121,20 @@ func (t *tx) ListUsers(ctx context.Context) ([]store.User, error) {
 		}
 		out = append(out, u)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	teams, err := t.userTeams(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		if out[i].TeamIDs = teams[out[i].OwnerID]; out[i].TeamIDs == nil {
+			out[i].TeamIDs = []string{}
+		}
+	}
+	return out, nil
 }
 
 func (t *tx) UpsertUser(ctx context.Context, u store.User) (store.User, error) {
@@ -108,11 +152,24 @@ func (t *tx) UpsertUser(ctx context.Context, u store.User) (store.User, error) {
 	if _, err := t.q.ExecContext(ctx, `INSERT INTO users (`+userColumns+`) VALUES (?, ?, ?, ?, ?, ?, false, ?, ?)
 		ON CONFLICT (owner_id) DO UPDATE SET issuer = excluded.issuer, subject = excluded.subject, name = excluded.name,
 		    team_id = excluded.team_id, roles = excluded.roles, last_login_at = excluded.last_login_at`,
-		u.OwnerID, u.Issuer, u.Subject, u.Name, nullIfEmpty(u.TeamID), string(roles), now, now); err != nil {
+		u.OwnerID, u.Issuer, u.Subject, u.Name, nullIfEmpty(u.SoleTeam()), string(roles), now, now); err != nil {
 		if isUniqueViolation(err) {
 			return store.User{}, store.ErrDuplicateKey
 		}
 		return store.User{}, fmt.Errorf("postgres: upsert user: %w", err)
+	}
+	// Teams are replaced as a set: leaving a team takes effect at login.
+	if _, err := t.q.ExecContext(ctx, `DELETE FROM user_teams WHERE owner_id = ?`, u.OwnerID); err != nil {
+		return store.User{}, fmt.Errorf("postgres: upsert user teams: %w", err)
+	}
+	for _, id := range u.TeamIDs {
+		if id == "" {
+			return store.User{}, errors.New("postgres: upsert user: empty team id")
+		}
+		if _, err := t.q.ExecContext(ctx, `INSERT INTO user_teams (owner_id, team_id) VALUES (?, ?) ON CONFLICT DO NOTHING`,
+			u.OwnerID, id); err != nil {
+			return store.User{}, fmt.Errorf("postgres: upsert user teams: %w", err)
+		}
 	}
 	return t.GetUser(ctx, u.OwnerID)
 }
@@ -139,13 +196,12 @@ func (t *tx) SetUserDisabled(ctx context.Context, ownerID string, disabled bool)
 func scanUser(r scanner) (store.User, error) {
 	var (
 		u     store.User
-		team  sql.NullString
+		team  sql.NullString // users.team_id, kept for one release; teams come from user_teams
 		roles string
 	)
 	if err := r.Scan(&u.OwnerID, &u.Issuer, &u.Subject, &u.Name, &team, &roles, &u.Disabled, &u.CreatedAt, &u.LastLoginAt); err != nil {
 		return store.User{}, err
 	}
-	u.TeamID = team.String
 	if err := json.Unmarshal([]byte(roles), &u.Roles); err != nil {
 		return store.User{}, fmt.Errorf("postgres: user %s roles: %w", u.OwnerID, err)
 	}

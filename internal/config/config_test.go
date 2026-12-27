@@ -81,7 +81,7 @@ func TestParseRefusals(t *testing.T) {
 		{"no database", "url_env: STEWARD_TEST_DB_URL", "exactly one"},
 		{"no client secret", "client_secret_file: /run/secrets/oidc", "client_secret_file are required"},
 		{"http issuer", "https://idp.example.org/realms/acme", "must be an https URL"},
-		{"group in two teams", "admins: [team-platform-leads]", "roles"},
+		{"empty group name", "admins: [team-platform-leads]", "roles"},
 		{"bad key", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "64 hex"},
 		{"bad mode", "mode: shared", "use local or shared"},
 		{"bad extra scope", "extra_scopes: [groups]", "oidc.extra_scopes"},
@@ -99,11 +99,16 @@ func TestParseRefusals(t *testing.T) {
 		"no client secret":         "",
 		"http issuer":              "http://idp.example.org/realms/acme",
 		"bad extra scope":          "extra_scopes: [\"two words\"]",
-		"group in two teams":       "admins: [team-platform-leads]\n    data:\n      members: [team-platform]",
+		"empty group name":         "admins: [\"\"]",
 		"bad key":                  "abcd",
 		"encryption without a key": "mode: shared\nencryption: {additional_key_files: [/x]}\n",
 		"encryption in local mode": "mode: local\nencryption: {key_file: /x}\n",
 		"bad mode":                 "mode: cluster",
+	}
+	// A group may map to several teams since M9 (ADR-0023).
+	if _, err := Parse([]byte(strings.Replace(shared, "admins: [team-platform-leads]",
+		"admins: [team-platform-leads]\n    data:\n      members: [team-platform]", 1))); err != nil {
+		t.Errorf("group in two teams: %v", err)
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

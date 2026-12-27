@@ -17,6 +17,7 @@ title: Glossary
 | Category | `style`, `preference`, `expectation`, `boundary` or `context`. |
 | Check | A `check_outcome` call, recorded in the ledger with its outcome, never the result. |
 | Client key | An agent's credential, `stwd_...`: `pending`, `approved` or `revoked`. |
+| Conflict | Entries of two of your teams with the same key, both delivered because neither team outranks the other; your own entry for that key settles it. |
 | Data key | One per user, team and the org, used to encrypt their content at rest; stored only wrapped by the master key. |
 | Decision | The answer to a read: `delivered`, `pending` or `denied`. |
 | Entry | One statement you author, with a category, scope, optional key and optional typed form. |

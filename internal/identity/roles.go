@@ -16,13 +16,12 @@ const (
 	RoleTeamAdminPrefix = "team_admin:"
 )
 
-// Login refusals (spec/shared-mode.md#login).
-var (
-	ErrNotAllowed    = errors.New("not_allowed")
-	ErrAmbiguousTeam = errors.New("ambiguous_team")
-)
+// ErrNotAllowed refuses a login outside allowed_groups
+// (spec/shared-mode.md#login).
+var ErrNotAllowed = errors.New("not_allowed")
 
-// RoleConfig maps OIDC groups to access, team and roles (ADR-0013).
+// RoleConfig maps OIDC groups to access, teams and roles (ADR-0013,
+// ADR-0023).
 type RoleConfig struct {
 	// AllowedGroups, when not empty, are the groups a user must be in
 	// (at least one) to sign in.
@@ -39,9 +38,9 @@ type TeamGroups struct {
 	Admins  []string `yaml:"admins" json:"admins"`
 }
 
-// Validate checks team ids and that no group maps to two teams.
+// Validate checks team ids and groups. A group may map to several teams
+// (ADR-0023).
 func (c RoleConfig) Validate() error {
-	owner := map[string]string{} // group → team
 	for _, id := range sortedTeams(c.Teams) {
 		if !profile.ValidID(id) {
 			return fmt.Errorf("roles: team id %q is malformed", id)
@@ -54,18 +53,14 @@ func (c RoleConfig) Validate() error {
 			if g == "" {
 				return fmt.Errorf("roles: team %q has an empty group name", id)
 			}
-			if other, ok := owner[g]; ok && other != id {
-				return fmt.Errorf("roles: group %q maps to teams %q and %q", g, other, id)
-			}
-			owner[g] = id
 		}
 	}
 	return nil
 }
 
-// Map returns the team ("" for none) and roles for a user in groups,
-// or ErrNotAllowed or ErrAmbiguousTeam. Roles are sorted.
-func (c RoleConfig) Map(groups []string) (team string, roles []string, err error) {
+// Map returns the teams and roles for a user in groups, or
+// ErrNotAllowed. Both are sorted and never nil.
+func (c RoleConfig) Map(groups []string) (teams, roles []string, err error) {
 	in := func(gs []string) bool {
 		for _, g := range gs {
 			if slices.Contains(groups, g) {
@@ -75,9 +70,9 @@ func (c RoleConfig) Map(groups []string) (team string, roles []string, err error
 		return false
 	}
 	if len(c.AllowedGroups) > 0 && !in(c.AllowedGroups) {
-		return "", nil, ErrNotAllowed
+		return nil, nil, ErrNotAllowed
 	}
-	roles = []string{}
+	teams, roles = []string{}, []string{}
 	if in(c.OrgAdmin) {
 		roles = append(roles, RoleOrgAdmin)
 	}
@@ -87,16 +82,13 @@ func (c RoleConfig) Map(groups []string) (team string, roles []string, err error
 		if !admin && !in(tg.Members) {
 			continue
 		}
-		if team != "" {
-			return "", nil, ErrAmbiguousTeam
-		}
-		team = id
+		teams = append(teams, id)
 		if admin {
 			roles = append(roles, RoleTeamAdminPrefix+id)
 		}
 	}
 	sort.Strings(roles)
-	return team, roles, nil
+	return teams, roles, nil
 }
 
 func sortedTeams(m map[string]TeamGroups) []string {

@@ -70,7 +70,10 @@ Output:
     key fingerprint and the access event id (in shared mode, a read with
     no key or an unknown key is recorded nowhere, and the header says so);
   - for `delivered`: the entries, grouped by category in delivery order,
-    each with its scope, id and version. A typed entry gets a second
+    each with its scope (a team entry also names its team: `[team
+    platform]`), id and version. An entry in a conflict between teams
+    gets a line naming the other entries
+    ([merge-rules.md](merge-rules.md#several-teams)). A typed entry gets a second
     line with its form: `form: template <name>, data <json>` or
     `form: custom JSON Schema <json>`, and for expectations a note that
     `check_outcome` can check it. A closing line points to

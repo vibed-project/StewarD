@@ -92,7 +92,7 @@ over HTTP at `/mcp` with a key; `stewardd mcp --remote` relays a stdio
 client to a shared StewarD. Every call is checked by identity first: a
 client key in local mode, and in shared mode also OIDC sign-in with
 roles from your provider's groups. `resolve` decides on the key and the
-grant, merges your entries (with your team's and your org's in shared
+grant, merges your entries (with your teams' and your org's in shared
 mode) and appends the access event to the ledger in one transaction.
 `check_outcome` checks a result against a typed expectation and is
 recorded too. Everything is stored per owner, in a SQLite file in local
