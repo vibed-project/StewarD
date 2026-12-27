@@ -322,8 +322,13 @@ new pods start; they are forward only, so take a database backup first
 
 `make kind-smoke` builds the image and installs the chart in a
 throwaway [kind](https://kind.sigs.k8s.io/) cluster, next to Postgres
-and Dex. It signs in through Dex, writes an entry, issues a key and
-resolves over `/mcp`, all with `curl`. It then checks the NetworkPolicy
-from a probe pod: Postgres and Dex reachable, the Kubernetes API not. `KEEP=1 make kind-smoke` keeps
-the cluster afterwards. Its values are a working example:
+and Dex, first with the last release's image. It signs in through Dex,
+writes an entry, issues a key and resolves over `/mcp`, all with `curl`.
+It then checks the NetworkPolicy from a probe pod: Postgres and Dex
+reachable, the Kubernetes API not. Last, it upgrades to the new image
+with a master key Secret, as in
+[Encrypt profiles at rest](encryption-at-rest.md), and checks that the
+entry is still delivered and no longer readable in Postgres.
+`KEEP=1 make kind-smoke` keeps the cluster afterwards; `FROM=` installs
+the new image directly. Its values are a working example:
 [`examples/kind-values.yaml`](https://github.com/vibed-project/StewarD/blob/main/deploy/helm/steward/examples/kind-values.yaml).

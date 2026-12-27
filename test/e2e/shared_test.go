@@ -30,9 +30,20 @@ import (
 type sharedServer struct {
 	base string
 	idp  *oidcfake.Server
+	logs *bytes.Buffer
+	stop func() // stops serve; also run at the end of the test
 }
 
-func startShared(t *testing.T) sharedServer {
+// sharedSetup is what outlives one run of serve: the database, the
+// issuer and the files. Each start gets a new port.
+type sharedSetup struct {
+	db     string
+	idp    *oidcfake.Server
+	dir    string
+	secret string
+}
+
+func newSharedSetup(t *testing.T) sharedSetup {
 	t.Helper()
 	dbURL := pgtest.Schema(t) // skips unless make test-e2e started Postgres
 	idp := oidcfake.New("steward", "e2e-secret")
@@ -42,6 +53,18 @@ func startShared(t *testing.T) sharedServer {
 	if err := os.WriteFile(secret, []byte("e2e-secret\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	return sharedSetup{db: dbURL, idp: idp, dir: dir, secret: secret}
+}
+
+func startShared(t *testing.T) sharedServer {
+	t.Helper()
+	return newSharedSetup(t).start(t, "")
+}
+
+// command writes a configuration with extra appended and returns serve
+// for it, with its base URL.
+func (u sharedSetup) command(t *testing.T, extra string) (*exec.Cmd, string) {
+	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -49,7 +72,7 @@ func startShared(t *testing.T) sharedServer {
 	addr := ln.Addr().String()
 	ln.Close()
 	base := "http://" + addr
-	cfg := filepath.Join(dir, "steward.yaml")
+	cfg := filepath.Join(u.dir, "steward.yaml")
 	if err := os.WriteFile(cfg, []byte(fmt.Sprintf(`mode: shared
 listen: %q
 public_url: %s
@@ -68,18 +91,50 @@ roles:
     data:
       members: [team-data]
       admins: [team-data-leads]
-`, addr, base, idp.URL, secret)), 0o600); err != nil {
+%s`, addr, base, u.idp.URL, u.secret, extra)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-
 	cmd := exec.Command(bin, "serve", "--config", cfg)
-	cmd.Env = append(os.Environ(), "STEWARD_E2E_DB="+dbURL)
-	var logs bytes.Buffer
-	cmd.Stderr = &logs
+	cmd.Env = append(os.Environ(), "STEWARD_E2E_DB="+u.db)
+	return cmd, base
+}
+
+// refuse runs serve and returns what it printed; it must exit with an
+// error before it is ready.
+func (u sharedSetup) refuse(t *testing.T, extra string) string {
+	t.Helper()
+	cmd, _ := u.command(t, extra)
+	done := make(chan struct{})
+	timer := time.AfterFunc(20*time.Second, func() {
+		select {
+		case <-done:
+		default:
+			cmd.Process.Kill()
+		}
+	})
+	defer timer.Stop()
+	out, err := cmd.CombinedOutput()
+	close(done)
+	if err == nil {
+		t.Errorf("serve started with:\n%s", extra)
+	}
+	return string(out)
+}
+
+func (u sharedSetup) start(t *testing.T, extra string) sharedServer {
+	t.Helper()
+	cmd, base := u.command(t, extra)
+	logs := new(bytes.Buffer)
+	cmd.Stderr = logs
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
+	stopped := false
+	stop := func() {
+		if stopped {
+			return
+		}
+		stopped = true
 		cmd.Process.Signal(syscall.SIGINT)
 		done := make(chan error, 1)
 		go func() { done <- cmd.Wait() }()
@@ -92,7 +147,8 @@ roles:
 			cmd.Process.Kill()
 			t.Error("serve did not stop on SIGINT")
 		}
-	})
+	}
+	t.Cleanup(stop)
 	deadline := time.Now().Add(20 * time.Second)
 	for {
 		resp, err := http.Get(base + "/readyz")
@@ -107,7 +163,7 @@ roles:
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	return sharedServer{base: base, idp: idp}
+	return sharedServer{base: base, idp: u.idp, logs: logs, stop: stop}
 }
 
 var noRedirect = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
