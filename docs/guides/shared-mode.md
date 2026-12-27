@@ -118,7 +118,8 @@ claim at each sign-in:
   sign-in, so a changed group membership applies at the next sign-in.
 
 After sign-in, the UI shows **My profile** (your entries, with the
-org's and your teams' read-only beside them), **Suggestions**,
+org's and your teams' read-only beside them, each team entry labelled
+with its team), **Suggestions**,
 **Agents** and **Who read what** for your own agents, **Organization**
 and **Team** for the shared entries, and **Users** for org admins.
 
@@ -137,8 +138,11 @@ Style (how to talk to the user):
   Conflicts with 01MAW08PHH4GA64G4PGHVESTQG from another of the user's teams; the user has not said which applies.
 ```
 
-The user settles it with their own entry for that key, which shadows
-both. Boundaries never conflict: every team's boundaries are delivered,
+In **My profile** both entries are marked *conflicts with team …*, and
+**Settle with my own entry** opens a new entry with that key. The
+user's own entry shadows both, and the marks go away. A user in several
+teams picks the team on the **Team** tab, and can edit only the teams
+they are an admin of. Boundaries never conflict: every team's boundaries are delivered,
 and of comparable typed ones the strictest wins. Details:
 [ADR-0023](https://github.com/vibed-project/StewarD/blob/main/docs/adr/ADR-0023-several-teams-per-user.md).
 
