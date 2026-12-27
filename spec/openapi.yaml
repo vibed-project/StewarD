@@ -82,7 +82,7 @@ paths:
   /v1/auth/callback:
     get:
       summary: Finish an OIDC login (shared mode only)
-      description: Sets steward_session and redirects to /. Refusals (not_allowed, ambiguous_team, disabled) answer 403 with an HTML error page.
+      description: Sets steward_session and redirects to /. Refusals (not_allowed, disabled) answer 403 with an HTML error page.
       security: []
       parameters:
         - { name: code, in: query, required: true, schema: { type: string } }
