@@ -25,6 +25,10 @@ const (
 	RunTokenPrefix = "v4.public."
 	// RunTokenIssuer is the iss claim of hiveD Keeper tokens.
 	RunTokenIssuer = "hived-keeper"
+	// RunTokenAudience is the aud claim of a Keeper token meant for
+	// StewarD. The Keeper mints one token per service, so a token for
+	// another service (hived, vibed, mindd, a Tool) is refused here.
+	RunTokenAudience = "steward"
 	// RunTokenSkew is how far the Keeper's clock may differ.
 	RunTokenSkew = 60 * time.Second
 
@@ -134,9 +138,10 @@ type RunClaims struct {
 	store.HivedAgent
 	AgentVersion string
 	Run          string
-	// OnBehalfOf is the OIDC subject of the user the Run acts for, if
-	// hiveD set it (proposed claim, ADR-0015).
-	OnBehalfOf string
+	// OnBehalfOf and OnBehalfOfIss are the OIDC subject and issuer of
+	// the person the Run acts for. hiveD sets both or neither; both
+	// empty means the Run acts for nobody in particular (ADR-0015).
+	OnBehalfOf, OnBehalfOfIss string
 }
 
 // Client is how the access event names the caller.
@@ -148,13 +153,15 @@ func (c RunClaims) Client() string {
 }
 
 type runClaims struct {
-	Use          string `json:"use"`
-	Hive         string `json:"hive"`
-	Colony       string `json:"colony"`
-	Agent        string `json:"agent"`
-	AgentVersion string `json:"agentVersion"`
-	Run          string `json:"run"`
-	OnBehalfOf   string `json:"onBehalfOf"`
+	Use           string          `json:"use"`
+	Hive          string          `json:"hive"`
+	Colony        string          `json:"colony"`
+	Agent         string          `json:"agent"`
+	AgentVersion  string          `json:"agentVersion"`
+	Run           string          `json:"run"`
+	OnBehalfOf    string          `json:"onBehalfOf"`
+	OnBehalfOfIss string          `json:"onBehalfOfIss"`
+	Aud           json.RawMessage `json:"aud"`
 }
 
 var errRunToken = errors.New("identity: not a valid run token")
@@ -205,8 +212,17 @@ func (v *RunTokens) Verify(token string) (RunClaims, error) {
 	if c.Use != "run" || c.Hive != hk.hive || !profile.ValidID(c.Colony) || !profile.ValidID(c.Agent) || c.Run == "" {
 		return RunClaims{}, fmt.Errorf("%w: claims", errRunToken)
 	}
+	// aud must be the one string "steward": a missing aud, a list or any
+	// other value is a token for some other service.
+	var aud string
+	if len(c.Aud) == 0 || json.Unmarshal(c.Aud, &aud) != nil || aud != RunTokenAudience {
+		return RunClaims{}, fmt.Errorf("%w: audience", errRunToken)
+	}
+	if (c.OnBehalfOf == "") != (c.OnBehalfOfIss == "") {
+		return RunClaims{}, fmt.Errorf("%w: onBehalfOf without onBehalfOfIss, or the reverse", errRunToken)
+	}
 	return RunClaims{HivedAgent: store.HivedAgent{Hive: c.Hive, Colony: c.Colony, Agent: c.Agent},
-		AgentVersion: c.AgentVersion, Run: c.Run, OnBehalfOf: c.OnBehalfOf}, nil
+		AgentVersion: c.AgentVersion, Run: c.Run, OnBehalfOf: c.OnBehalfOf, OnBehalfOfIss: c.OnBehalfOfIss}, nil
 }
 
 // NewBindingHash is the key hash of a new binding: random, so no

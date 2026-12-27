@@ -428,7 +428,7 @@ func TestLocalMeAndNoSharedRoutes(t *testing.T) {
 func runToken(t *testing.T, key paseto.V4AsymmetricSecretKey, kid string, claims map[string]any) string {
 	t.Helper()
 	c := map[string]any{"use": "run", "hive": "acme", "colony": "research", "agent": "profile-lane",
-		"agentVersion": "1.2.0", "run": "run-42", "session": "s-1", "attempt": 1}
+		"agentVersion": "1.2.0", "run": "run-42", "session": "s-1", "attempt": 1, "aud": identity.RunTokenAudience}
 	for k, v := range claims {
 		c[k] = v
 	}
@@ -502,11 +502,15 @@ func TestSharedBindHived(t *testing.T) {
 
 	// onBehalfOf another user: refused; the bound user: delivered.
 	other := caller
-	other.Key = runToken(t, key, "k1", map[string]any{"onBehalfOf": "bo"})
+	other.Key = runToken(t, key, "k1", map[string]any{"onBehalfOf": "bo", "onBehalfOfIss": f.idp.URL})
 	if v, _ := svc.Resolve(ctx, other, "task"); v.Access.Decision != "denied" {
 		t.Errorf("onBehalfOf bo: %s", v.Access.Decision)
 	}
-	other.Key = runToken(t, key, "k1", map[string]any{"onBehalfOf": "ada"})
+	other.Key = runToken(t, key, "k1", map[string]any{"aud": "mindd"})
+	if v, _ := svc.Resolve(ctx, other, "task"); v.Access.Decision != "denied" {
+		t.Errorf("token for mindD: %s", v.Access.Decision)
+	}
+	other.Key = runToken(t, key, "k1", map[string]any{"onBehalfOf": "ada", "onBehalfOfIss": f.idp.URL})
 	if v, _ := svc.Resolve(ctx, other, "task"); v.Access.Decision != "delivered" {
 		t.Errorf("onBehalfOf ada: %s", v.Access.Decision)
 	}

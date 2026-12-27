@@ -7,6 +7,15 @@ web UI may change in a minor version.
 
 ## Unreleased
 
+- **Breaking: hiveD run tokens need `aud: steward`.** StewarD now
+  refuses a run token unless its `aud` claim is the single string
+  `steward`, as hiveD's token contract requires. Tokens without `aud`
+  (from Keepers before the claim), with a list, or minted for another
+  service (`hived`, `vibed`, `mindd`, `routed`, `tool:<colony>/<tool>`)
+  are unknown credentials. hiveD sends `aud` from its next release
+  after v0.4.0: upgrade the Keeper before or together with StewarD.
+  `onBehalfOf` now needs `onBehalfOfIss`, and both must match the bound
+  user's OIDC subject and issuer; one without the other is refused.
 - **Encryption at rest in shared mode (M8, ADR-0020).** With
   `encryption.key_file` (Helm: `encryption.existingSecret`), entry
   values and schemas, suggestion drafts and reasons, and access request

@@ -69,16 +69,27 @@ hive that is not in `trusted_issuers` is refused with 400 `invalid`.
 
 ## 3. What happens on each Run
 
+The Keeper must send StewarD a token minted for it, with `aud:
+steward`. hiveD Keepers send `aud` from the release after v0.4.0;
+StewarD refuses tokens of older Keepers, so upgrade the Keeper before
+or with StewarD.
+
+
 The Run calls `<public_url>/mcp` with `Authorization: Bearer
 v4.public.…`. StewarD accepts the token if all of these hold:
 
 - the `kid` in its footer names a configured key of that hive, and the
   signature verifies;
 - issuer `hived-keeper`, `use` is `run`, and `hive` matches;
+- its audience `aud` is the single value `steward`. A token hiveD minted
+  for another service (the Keeper itself, vibeD, mindD, a Tool) is
+  refused, and so is a token without `aud`;
 - it is not expired and already valid (60 seconds of clock skew
   allowed);
 - an approved binding exists for its colony and agent;
-- if it carries `onBehalfOf`, that equals the bound user's OIDC subject.
+- if it names the person the Run acts for, with `onBehalfOf` and
+  `onBehalfOfIss`, those equal the bound user's OIDC subject and
+  issuer. One of the two without the other is refused.
 
 The read then works like any other agent's: it gets the bound user's
 profile under the binding's grant, and the user's ledger records the
