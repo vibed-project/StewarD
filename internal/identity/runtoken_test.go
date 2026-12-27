@@ -217,3 +217,63 @@ func TestSharedKeysWithRunTokens(t *testing.T) {
 	}
 	check("revoked binding", tok, KeyRevoked, owner)
 }
+
+// TestSharedKeysWithSPIFFE: a hive with a SPIFFE ID is accepted only over
+// mTLS from that ID; over mTLS only run tokens are accepted, and only from
+// the peer of their own hive; a hive without one works as before on the
+// main listener (ADR-0021).
+func TestSharedKeysWithSPIFFE(t *testing.T) {
+	s := openStore(t)
+	acme, beta, plain := newKeeper("acme", "k1"), newKeeper("beta", "k2"), newKeeper("plain", "k3")
+	acmeID, betaID := "spiffe://example.org/hived/acme/keeper", "spiffe://example.org/hived/beta/keeper"
+	ta, tb := acme.trusted(), beta.trusted()
+	ta.SPIFFEID, tb.SPIFFEID = acmeID, betaID
+	runs, err := NewRunTokens([]TrustedHive{ta, tb, plain.trusted()}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := runs.SPIFFEIDs(); strings.Join(got, ",") != acmeID+","+betaID {
+		t.Errorf("SPIFFEIDs = %v", got)
+	}
+	owner := UserOwnerID("https://idp", "ada")
+	if _, err := s.UpsertUser(ctx, store.User{OwnerID: owner, Issuer: "https://idp", Subject: "ada", Name: "Ada"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, hive := range []string{"acme", "beta", "plain"} {
+		h, _ := NewBindingHash()
+		agent := store.HivedAgent{Hive: hive, Colony: "research", Agent: "profile-lane"}
+		if _, err := s.CreateKey(ctx, owner, store.ClientKey{AgentID: "lane-" + hive, KeyHash: h, Fingerprint: Fingerprint(h),
+			Status: store.KeyApproved, Origin: store.KeyOriginHived, Client: "hived", Hived: &agent}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	key, _ := MintKey()
+	if _, err := s.CreateKey(ctx, owner, store.ClientKey{AgentID: "codex", KeyHash: Hash(key), Fingerprint: Fingerprint(Hash(key)),
+		Status: store.KeyApproved, Origin: store.KeyOriginIssued}); err != nil {
+		t.Fatal(err)
+	}
+	auth := SharedKeys{Runs: runs}
+	for _, c := range []struct {
+		name, peer, cred string
+		want             KeyCheck
+	}{
+		{"acme over mTLS from acme", acmeID, acme.sign(t, tokenOpts{}), KeyApproved},
+		{"acme on the main listener", "", acme.sign(t, tokenOpts{}), KeyUnknown},
+		{"acme over beta's SVID", betaID, acme.sign(t, tokenOpts{}), KeyUnknown},
+		{"beta over mTLS from beta", betaID, beta.sign(t, tokenOpts{}), KeyApproved},
+		{"hive without a SPIFFE ID on the main listener", "", plain.sign(t, tokenOpts{}), KeyApproved},
+		{"hive without a SPIFFE ID over mTLS", acmeID, plain.sign(t, tokenOpts{}), KeyUnknown},
+		{"client key on the main listener", "", key, KeyApproved},
+		{"client key over mTLS", acmeID, key, KeyUnknown},
+		{"no credential over mTLS", acmeID, "", KeyNone},
+		{"expired over mTLS", acmeID, acme.sign(t, tokenOpts{exp: time.Now().Add(-2 * time.Minute)}), KeyUnknown},
+		{"wrong issuer over mTLS", acmeID, acme.sign(t, tokenOpts{iss: "someone"}), KeyUnknown},
+		{"unknown kid over mTLS", acmeID, acme.sign(t, tokenOpts{kid: "k9"}), KeyUnknown},
+		{"onBehalfOf another user over mTLS", acmeID, acme.sign(t, tokenOpts{claims: map[string]any{"onBehalfOf": "bo"}}), KeyUnknown},
+	} {
+		a, err := auth.Authenticate(WithPeer(ctx, c.peer), s, c.cred, "")
+		if err != nil || a.Check != c.want {
+			t.Errorf("%s: %s, %v; want %s", c.name, a.Check, err, c.want)
+		}
+	}
+}

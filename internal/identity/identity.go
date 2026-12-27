@@ -33,6 +33,9 @@ type Caller struct {
 	Client       string // client or tool name, display only
 	SessionID    string // transport session, display only
 	Key          string // presented client key, "" if none
+	// Peer is the SPIFFE ID of the mTLS peer, set only by the mTLS
+	// listener from the verified certificate (ADR-0021); "" elsewhere.
+	Peer string
 }
 
 // Validate checks the caller's fields. A missing or malformed Key is not

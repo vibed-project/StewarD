@@ -37,9 +37,21 @@
 {{- range .keys }}
 {{- $keys = append $keys (dict "kid" .kid "public_key_hex" .publicKeyHex) }}
 {{- end }}
-{{- $issuers = append $issuers (dict "hive" .hive "keys" $keys) }}
+{{- $issuer := dict "hive" .hive "keys" $keys }}
+{{- if .spiffeID }}
+{{- $_ := set $issuer "spiffe_id" .spiffeID }}
+{{- end }}
+{{- $issuers = append $issuers $issuer }}
 {{- end }}
 {{- $_ := set $cfg "trusted_issuers" $issuers }}
+{{- end }}
+{{- with .Values.spiffe }}
+{{- if .enabled }}
+{{- $_ := set $cfg "spiffe" (dict
+  "trust_domain" (required "spiffe.trustDomain is required with spiffe.enabled" .trustDomain)
+  "socket" (printf "unix:///spiffe-workload-api/%s" .socketName)
+  "listen" (printf ":%d" (int .port))) }}
+{{- end }}
 {{- end }}
 apiVersion: v1
 kind: ConfigMap

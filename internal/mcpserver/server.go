@@ -87,6 +87,28 @@ func HTTPCaller() CallerFunc {
 	}
 }
 
+// HeaderPeer carries the verified SPIFFE ID of the mTLS peer from
+// spiffe.PeerHandler to MTLSCaller. PeerHandler replaces whatever the
+// client sent; HTTPCaller ignores it (ADR-0021).
+const HeaderPeer = "X-Steward-Spiffe-Peer"
+
+// MTLSCaller is HTTPCaller for the mTLS listener: the caller also carries
+// the peer's SPIFFE ID, which PeerHandler set from the verified
+// certificate. A request without one is refused.
+func MTLSCaller() CallerFunc {
+	base := HTTPCaller()
+	return func(ss *mcp.ServerSession, extra *mcp.RequestExtra) (identity.Caller, error) {
+		c, err := base(ss, extra)
+		if err != nil {
+			return c, err
+		}
+		if c.Peer = extra.Header.Get(HeaderPeer); c.Peer == "" {
+			return identity.Caller{}, errors.New("no verified SPIFFE peer on the request")
+		}
+		return c, nil
+	}
+}
+
 func clientName(ss *mcp.ServerSession) string {
 	if ss == nil {
 		return ""

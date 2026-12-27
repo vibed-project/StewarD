@@ -93,6 +93,29 @@ state. The access event records the binding's key id, `session_id =
 run` and `client = "hived:<agent>@<agentVersion>"` (`hived:<agent>`
 without a version), in place of what the client reported.
 
+### SPIFFE option (ADR-0021)
+
+Off unless the configuration has a `spiffe` block. Then:
+
+| Rule | |
+|---|---|
+| Configuration | `spiffe.trust_domain` (a trust domain name), `spiffe.listen` (host:port, not `listen`), `spiffe.socket` (Workload API address; default `$SPIFFE_ENDPOINT_SOCKET`). `trusted_issuers[].spiffe_id` is a SPIFFE ID in the trust domain, used once, and needs the `spiffe` block. At least one trusted issuer must have one. |
+| Start-up | waits up to 30 s for StewarD's first X.509-SVID, which must be in the trust domain; otherwise `serve` exits with an error |
+| Listener | TLS 1.3, server certificate: the current SVID (rotations apply to the next handshake); client certificate required, verified against the trust domain's bundle, and its SPIFFE ID must be a configured `spiffe_id`. Anything else fails the handshake. |
+| Routes | `/mcp`, `GET /healthz`, `GET /readyz`; everything else 404 |
+| Peer | taken from the verified client certificate by the listener; a request header of the same name is replaced. The main listener ignores it. |
+
+A run token's acceptance then also depends on the listener:
+
+| Credential | Main listener | mTLS listener, peer P |
+|---|---|---|
+| run token of a hive with `spiffe_id` S | unknown | accepted if P = S, else unknown |
+| run token of a hive without `spiffe_id` | as above | unknown |
+| client key | as above | unknown |
+
+All other run token checks are unchanged. The access event is recorded
+as for any run token; the peer is logged, not recorded.
+
 A user binds a hiveD agent with `POST /v1/agents/hived` (or the Agents
 page): an approved key with origin `hived`, and the default grant if the
 agent has none. The hive must have a trusted issuer (else 400

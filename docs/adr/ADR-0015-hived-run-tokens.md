@@ -38,7 +38,8 @@ get their own profile.
   `onBehalfOf`, it must equal the bound user's OIDC `sub` at the
   deployment's issuer, or the read is `denied`. A token without it is
   accepted under the binding alone.
-- SPIFFE IDs are not part of M4.
+- SPIFFE IDs are not part of M4. (Since added as an option:
+  [ADR-0021](ADR-0021-spiffe-workload-identity.md).)
 
 ## Limitation
 Without `onBehalfOf`, one bound hiveD agent serves exactly one user.

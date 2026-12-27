@@ -17,6 +17,8 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/spiffe/go-spiffe/v2/spiffeid"
+
 	"github.com/vibed-project/StewarD/internal/auth"
 	"github.com/vibed-project/StewarD/internal/identity"
 	"github.com/vibed-project/StewarD/internal/profile"
@@ -40,6 +42,30 @@ type Config struct {
 	Roles          Roles           `yaml:"roles"`
 	TrustedIssuers []TrustedIssuer `yaml:"trusted_issuers"`
 	Encryption     *Encryption     `yaml:"encryption"`
+	SPIFFE         *SPIFFE         `yaml:"spiffe"`
+}
+
+// SPIFFE turns on the mTLS listener for hiveD Keepers (ADR-0021).
+type SPIFFE struct {
+	TrustDomain string `yaml:"trust_domain"`
+	// Socket is the Workload API address; empty means the
+	// SPIFFE_ENDPOINT_SOCKET environment variable.
+	Socket string `yaml:"socket"`
+	Listen string `yaml:"listen"`
+}
+
+// SocketEnv is the standard variable naming the Workload API socket.
+const SocketEnv = "SPIFFE_ENDPOINT_SOCKET"
+
+// SPIFFESocket is the Workload API address: spiffe.socket or SocketEnv.
+func (c Config) SPIFFESocket() (string, error) {
+	if c.SPIFFE.Socket != "" {
+		return c.SPIFFE.Socket, nil
+	}
+	if v := strings.TrimSpace(os.Getenv(SocketEnv)); v != "" {
+		return v, nil
+	}
+	return "", fmt.Errorf("spiffe: set socket, or the environment variable %s", SocketEnv)
 }
 
 // RunTokens returns the verifier of hiveD run tokens, or nil when no
@@ -50,7 +76,7 @@ func (c Config) RunTokens() (*identity.RunTokens, error) {
 	}
 	hives := make([]identity.TrustedHive, 0, len(c.TrustedIssuers))
 	for _, ti := range c.TrustedIssuers {
-		h := identity.TrustedHive{Hive: ti.Hive}
+		h := identity.TrustedHive{Hive: ti.Hive, SPIFFEID: ti.SPIFFEID}
 		for _, k := range ti.Keys {
 			h.Keys = append(h.Keys, identity.TrustedKey{KID: k.KID, PublicKeyHex: k.PublicKeyHex})
 		}
@@ -140,6 +166,9 @@ type TeamGroups struct {
 type TrustedIssuer struct {
 	Hive string      `yaml:"hive"`
 	Keys []PublicKey `yaml:"keys"`
+	// SPIFFEID is the Keeper's SPIFFE ID; its run tokens are then
+	// accepted only over the mTLS listener from that ID (ADR-0021).
+	SPIFFEID string `yaml:"spiffe_id"`
 }
 
 // PublicKey is one Ed25519 verification key.
@@ -176,6 +205,9 @@ func Parse(b []byte) (Config, error) {
 	case ModeLocal:
 		if c.Encryption != nil {
 			return Config{}, errors.New("encryption is for shared mode; in local mode use disk encryption")
+		}
+		if c.SPIFFE != nil {
+			return Config{}, errors.New("spiffe is for shared mode")
 		}
 		if c.Listen == "" {
 			c.Listen = "127.0.0.1:7474"
@@ -228,6 +260,7 @@ func (c Config) validateShared() error {
 	if err := auth.CheckScopes(c.OIDC.ExtraScopes); err != nil {
 		errs = append(errs, fmt.Errorf("oidc.extra_scopes: %w", err))
 	}
+	errs = append(errs, c.validateSPIFFE()...)
 	hives := map[string]bool{}
 	for i, ti := range c.TrustedIssuers {
 		if !profile.ValidID(ti.Hive) || hives[ti.Hive] {
@@ -249,6 +282,47 @@ func (c Config) validateShared() error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// validateSPIFFE checks the spiffe block and the Keepers' SPIFFE IDs.
+func (c Config) validateSPIFFE() []error {
+	var errs []error
+	var td spiffeid.TrustDomain
+	if c.SPIFFE != nil {
+		var err error
+		if td, err = spiffeid.TrustDomainFromString(c.SPIFFE.TrustDomain); err != nil || c.SPIFFE.TrustDomain == "" {
+			errs = append(errs, fmt.Errorf("spiffe.trust_domain %q: must be a trust domain name such as example.org", c.SPIFFE.TrustDomain))
+		}
+		if _, _, err := net.SplitHostPort(c.SPIFFE.Listen); err != nil {
+			errs = append(errs, fmt.Errorf("spiffe.listen %q: required, host:port", c.SPIFFE.Listen))
+		} else if c.SPIFFE.Listen == c.Listen {
+			errs = append(errs, errors.New("spiffe.listen: must differ from listen"))
+		}
+	}
+	seen := map[string]bool{}
+	for i, ti := range c.TrustedIssuers {
+		if ti.SPIFFEID == "" {
+			continue
+		}
+		if c.SPIFFE == nil {
+			errs = append(errs, fmt.Errorf("trusted_issuers[%d].spiffe_id: needs a spiffe block", i))
+			continue
+		}
+		id, err := spiffeid.FromString(ti.SPIFFEID)
+		switch {
+		case err != nil:
+			errs = append(errs, fmt.Errorf("trusted_issuers[%d].spiffe_id %q: not a SPIFFE ID", i, ti.SPIFFEID))
+		case !td.IsZero() && !id.MemberOf(td):
+			errs = append(errs, fmt.Errorf("trusted_issuers[%d].spiffe_id %q: not in the trust domain %s", i, ti.SPIFFEID, td))
+		case seen[id.String()]:
+			errs = append(errs, fmt.Errorf("trusted_issuers[%d].spiffe_id %q: used twice", i, ti.SPIFFEID))
+		}
+		seen[ti.SPIFFEID] = true
+	}
+	if c.SPIFFE != nil && len(seen) == 0 {
+		errs = append(errs, errors.New("spiffe: no trusted_issuers entry has a spiffe_id, so the mTLS listener would accept nobody"))
+	}
+	return errs
 }
 
 // checkPublicURL requires scheme://host[:port] with no path; http only

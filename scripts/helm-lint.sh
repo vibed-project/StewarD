@@ -77,4 +77,20 @@ has '              - key: "2025-12"' "${out}" || fail "encryption on: additional
 if render -f "${CHART}/ci/all-values.yaml" --set encryption.existingSecret= >/dev/null 2>&1; then
 	fail "additional keys without a Secret should fail"
 fi
+# SPIFFE: off by default, else the mTLS port, the socket and the Keeper's ID.
+out="$(render -f "${CHART}/ci/gateway-values.yaml")"
+grep -qi "spiffe" <<<"${out}" && fail "spiffe off: rendered something for it"
+out="$(render -f "${CHART}/ci/all-values.yaml")"
+has "      trust_domain: example.org" "${out}" || fail "spiffe on: trust_domain not set"
+has "      socket: unix:///spiffe-workload-api/spire-agent.sock" "${out}" || fail "spiffe on: socket not set"
+has "      listen: :8444" "${out}" || fail "spiffe on: listen not set"
+has "      spiffe_id: spiffe://example.org/hived/acme/keeper" "${out}" || fail "spiffe on: Keeper ID not set"
+has "            driver: csi.spiffe.io" "${out}" || fail "spiffe on: CSI volume not mounted"
+has "    - name: spiffe" "${out}" || fail "spiffe on: no Service port"
+has "        - port: spiffe" "${out}" || fail "spiffe on: no NetworkPolicy ingress"
+out="$(render -f "${CHART}/ci/all-values.yaml" --set spiffe.csiDriver=)"
+has "            path: /run/spire/agent-sockets" "${out}" || fail "spiffe hostPath: not mounted"
+if render -f "${CHART}/ci/all-values.yaml" --set spiffe.trustDomain= >/dev/null 2>&1; then
+	fail "spiffe without trustDomain should fail"
+fi
 echo "helm-lint: ok"

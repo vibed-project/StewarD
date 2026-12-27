@@ -55,6 +55,11 @@ spec:
             - name: http
               containerPort: {{ .Values.containerPort }}
               protocol: TCP
+            {{- if .Values.spiffe.enabled }}
+            - name: spiffe
+              containerPort: {{ .Values.spiffe.port }}
+              protocol: TCP
+            {{- end }}
           startupProbe:
             httpGet:
               path: /healthz
@@ -98,6 +103,11 @@ spec:
               mountPath: /etc/steward/tls
               readOnly: true
             {{- end }}
+            {{- if .Values.spiffe.enabled }}
+            - name: spiffe-workload-api
+              mountPath: /spiffe-workload-api
+              readOnly: true
+            {{- end }}
             {{- if .Values.extraCA.configMap }}
             - name: ca
               mountPath: /etc/steward/ca
@@ -129,6 +139,20 @@ spec:
         - name: tls
           secret:
             secretName: {{ .Values.tls.existingSecret }}
+        {{- end }}
+        {{- with .Values.spiffe }}
+        {{- if .enabled }}
+        - name: spiffe-workload-api
+          {{- if .csiDriver }}
+          csi:
+            driver: {{ .csiDriver }}
+            readOnly: true
+          {{- else }}
+          hostPath:
+            path: {{ .hostPath }}
+            type: Directory
+          {{- end }}
+        {{- end }}
         {{- end }}
         {{- if .Values.extraCA.configMap }}
         - name: ca

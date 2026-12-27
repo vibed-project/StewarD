@@ -61,6 +61,10 @@ func (s SharedKeys) Authenticate(ctx context.Context, r Reader, credential, agen
 	if IsRunToken(credential) {
 		return s.authenticateRun(ctx, r, credential, agentID)
 	}
+	if credential != "" && PeerFrom(ctx) != "" {
+		// The mTLS listener is for hives: a client key is not accepted there.
+		return Authentication{Check: KeyUnknown}, nil
+	}
 	a, err := authenticateKey(ctx, credential, agentID, func(h string) (store.ClientKey, error) {
 		return r.FindKeyByHash(ctx, h)
 	})
@@ -89,10 +93,15 @@ func ofUser(ctx context.Context, r Reader, a Authentication) (store.User, Authen
 
 // authenticateRun maps a verified run token to its binding (ADR-0015).
 // A token that fails a check, has no binding, or names another user in
-// onBehalfOf is unknown.
+// onBehalfOf is unknown. So is a token of a hive with a SPIFFE ID that
+// did not come over mTLS from that ID, and any token over mTLS from
+// another peer (ADR-0021).
 func (s SharedKeys) authenticateRun(ctx context.Context, r Reader, token, agentID string) (Authentication, error) {
 	c, err := s.Runs.Verify(token)
 	if err != nil {
+		return Authentication{Check: KeyUnknown}, nil
+	}
+	if s.Runs.SPIFFEID(c.Hive) != PeerFrom(ctx) {
 		return Authentication{Check: KeyUnknown}, nil
 	}
 	k, err := r.FindBinding(ctx, c.HivedAgent)

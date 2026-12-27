@@ -38,10 +38,19 @@ roles:
       admins: [team-platform-leads]
 trusted_issuers:                  # optional (ADR-0015)
   - hive: acme
+    spiffe_id: spiffe://example.org/hived/acme/keeper  # optional (ADR-0021)
     keys:
       - kid: k1
         public_key_hex: "…64 hex characters…"
+spiffe:                           # optional (ADR-0021); off without it
+  trust_domain: example.org
+  socket: unix:///run/spire/agent-sockets/spire-agent.sock  # default: $SPIFFE_ENDPOINT_SOCKET
+  listen: ":7475"                 # the mTLS listener; must differ from listen
 ```
+
+- `spiffe` and `trusted_issuers[].spiffe_id` are specified in
+  [access.md](access.md#spiffe-option-adr-0021); `spiffe` with `mode: local` is
+  an error.
 
 - `encryption` (optional: the master key for encryption at rest) is
   specified in [encryption.md](encryption.md); with `mode: local` it is
