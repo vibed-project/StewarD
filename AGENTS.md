@@ -60,7 +60,16 @@ or the spec must be changed in the same commit.
 
 ## Milestones
 
-M1–M7 are complete; the latest release is 0.2.0. M8 is in progress:
+M1–M7 are complete; the latest release is 0.2.0. M9, several teams per
+user (ADR-0023), is complete: `identity.RoleConfig.Map` returns every
+team, `store.User.TeamIDs` is stored in `user_teams` (SQLite 0010,
+Postgres 0012; `users.team_id` is written only for exactly one team and
+goes in a later release), `resolve.Owners` reads every team, and
+`profile.Merge` delivers same-key entries of different teams side by
+side with `Conflict` (`leaders`). Views carry `team_id` and `conflict`;
+the web UI marks conflicts (`teamConflicts` in `ProfileView.tsx`). M10,
+several orgs per deployment, is planned. M8 is complete apart from the
+0.3.0 release:
 encryption at rest in shared mode, decided in ADR-0020 and specified in
 [spec/encryption.md](spec/encryption.md). `internal/seal` has the keys
 and the sealed format; the Postgres driver seals entry, suggestion and
@@ -69,8 +78,7 @@ with `Options.Keys`. A new column with content goes through
 `sealColumn` and `tx.open`, and into `TestNoContentInTheDatabase`. `Store.EncryptStored` encrypts
 rows stored before and rewraps data keys, at start and every 10 minutes
 (`housekeeping` in `cmd/stewardd`). The guide is
-`docs/guides/encryption-at-rest.md`. Left in M8: e2e, the 0.3.0
-release. M6 (CI and the first
+`docs/guides/encryption-at-rest.md`. M6 (CI and the first
 release, 0.1.0, ADR-0018) added CI on every PR, the release workflow,
 compatibility rules for 0.x, verification of imported ledgers and their import
 records, and the refusal of a newer database. M7 added
@@ -179,7 +187,7 @@ docs change is needed, say why in the PR description.
   run it after any store or shared-mode change.
 - `make test-e2e` builds `stewardd` and drives it with real stdio and
   HTTP MCP clients: the M1, M2, M3 and M7 done criteria in local mode
-  (`test-e2e-local`), then the M4, M5, M7 and M8 criteria in shared mode against a
+  (`test-e2e-local`), then the M4, M5, M7, M8 and M9 criteria in shared mode against a
   throwaway Postgres in podman with the fake OIDC issuer
   (`test-e2e-shared`). Run it before calling a change done. It sets
   XDG_CONFIG_HOME so key files never touch the real user's configuration.
