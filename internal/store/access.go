@@ -90,10 +90,11 @@ type AccessReader interface {
 	// unique across owners. Shared mode uses it to find the owner from a
 	// presented key (ADR-0014).
 	FindKeyByHash(ctx context.Context, keyHash string) (ClientKey, error)
-	// FindBinding returns the binding of a hiveD agent across owners: the
-	// one that is not revoked, else the newest. ErrNotFound if it was
-	// never bound.
-	FindBinding(ctx context.Context, a HivedAgent) (ClientKey, error)
+	// ListBindings returns every binding of a hiveD agent across owners:
+	// those that are not revoked first, then newest first. Each owner has
+	// at most one binding of an agent that is not revoked (ADR-0015).
+	// Empty, not nil, if it was never bound.
+	ListBindings(ctx context.Context, a HivedAgent) ([]ClientKey, error)
 	// ListKeys returns keys oldest first; agentID "" lists all agents.
 	ListKeys(ctx context.Context, ownerID, agentID string) ([]ClientKey, error)
 

@@ -473,8 +473,8 @@ func TestSharedBindHived(t *testing.T) {
 		k["hived"].(map[string]any)["agent"] != "profile-lane" {
 		t.Errorf("binding = %v", k)
 	}
-	if m := f.json(t, "POST", "/v1/agents/hived", bo, bind, 409); errCode(m) != "conflict" {
-		t.Errorf("bo binds the same agent: %v", m)
+	if m := f.json(t, "POST", "/v1/agents/hived", ada, bind, 409); errCode(m) != "conflict" {
+		t.Errorf("ada binds the same agent twice: %v", m)
 	}
 	if m := f.json(t, "POST", "/v1/agents/hived", ada, `{"agent_id":"a","hive":"globex","colony":"c","agent":"a"}`, 400); errCode(m) != "invalid" {
 		t.Errorf("untrusted hive: %v", m)
@@ -515,13 +515,44 @@ func TestSharedBindHived(t *testing.T) {
 		t.Errorf("onBehalfOf ada: %s", v.Access.Decision)
 	}
 
-	// Revoked: denied, and the agent can be bound again, here by bo.
-	f.json(t, "POST", "/v1/agents/mind-profile/revoke", ada, "", 200)
-	if v, _ := svc.Resolve(ctx, caller, "task"); v.Access.Decision != "denied" {
-		t.Errorf("after revoke: %s", v.Access.Decision)
-	}
+	// Several users per hiveD agent (ADR-0015, amended): bo binds the same
+	// agent. A token naming a person reads that person's profile only; a
+	// token naming no one is refused while two users have it bound.
+	f.json(t, "POST", "/v1/entries", bo, `{"scope":"user","category":"style","key":"tone","value":{"text":"Chatty."}}`, 201)
 	f.json(t, "POST", "/v1/agents/hived", bo, bind, 201)
+	for _, c := range []struct {
+		name, sub, iss        string
+		decision, owner, text string
+	}{
+		{"ada", "ada", f.idp.URL, "delivered", identity.UserOwnerID(f.idp.URL, "ada"), "Terse."},
+		{"bo", "bo", f.idp.URL, "delivered", identity.UserOwnerID(f.idp.URL, "bo"), "Chatty."},
+		{"ada at another issuer", "ada", "https://elsewhere", "denied", "", ""},
+		{"someone without a binding", "cy", f.idp.URL, "denied", "", ""},
+		{"nobody named", "", "", "denied", "", ""},
+	} {
+		named := caller
+		if c.sub != "" {
+			named.Key = runToken(t, key, "k1", map[string]any{"onBehalfOf": c.sub, "onBehalfOfIss": c.iss})
+		}
+		v, _ := svc.Resolve(ctx, named, "task")
+		if string(v.Access.Decision) != c.decision || v.OwnerID != c.owner || c.text != "" && (len(v.Entries) != 1 || v.Entries[0].Value.Text != c.text) {
+			t.Errorf("%s: %+v", c.name, v)
+		}
+	}
+
+	// Revoked: ada's Runs are denied, and with one binding left a token
+	// naming no one reads bo's profile, as with a single binding before.
+	f.json(t, "POST", "/v1/agents/mind-profile/revoke", ada, "", 200)
+	adaTok := caller
+	adaTok.Key = runToken(t, key, "k1", map[string]any{"onBehalfOf": "ada", "onBehalfOfIss": f.idp.URL})
+	if v, _ := svc.Resolve(ctx, adaTok, "task"); v.Access.Decision != "denied" {
+		t.Errorf("ada after revoke: %s", v.Access.Decision)
+	}
 	if v, _ := svc.Resolve(ctx, caller, "task"); v.Access.Decision != "delivered" || v.OwnerID != identity.UserOwnerID(f.idp.URL, "bo") {
-		t.Errorf("after rebinding to bo: %+v", v)
+		t.Errorf("nobody named, bo's binding left: %+v", v)
+	}
+	f.json(t, "POST", "/v1/agents/hived", ada, bind, 201)
+	if v, _ := svc.Resolve(ctx, adaTok, "task"); v.Access.Decision != "delivered" || v.OwnerID != identity.UserOwnerID(f.idp.URL, "ada") {
+		t.Errorf("ada after binding again: %+v", v)
 	}
 }

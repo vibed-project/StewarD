@@ -1215,8 +1215,10 @@ func testScopeMustFitOwner(t *testing.T, h Harness) {
 	}
 }
 
-// A hiveD agent has at most one binding that is not revoked, across
-// owners; FindBinding prefers it and otherwise returns the newest.
+// Each owner has at most one binding of a hiveD agent that is not
+// revoked, and several owners may bind the same agent (ADR-0015,
+// amended). ListBindings returns them across owners, those not revoked
+// first, then newest first.
 func testHivedBindings(t *testing.T, h Harness) {
 	s := h.Open(t)
 	agent := store.HivedAgent{Hive: "acme", Colony: "research", Agent: "profile-lane"}
@@ -1225,26 +1227,45 @@ func testHivedBindings(t *testing.T, h Harness) {
 		return s.CreateKey(ctx, owner, store.ClientKey{AgentID: "mind-profile", KeyHash: hexOf(c, 64), Fingerprint: hexOf(c, 16),
 			Status: store.KeyApproved, Origin: store.KeyOriginHived, Client: "hived", Hived: &a})
 	}
-	if _, err := s.FindBinding(ctx, agent); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("unbound: %v", err)
+	ids := func() []string {
+		t.Helper()
+		ks, err := s.ListBindings(ctx, agent)
+		if err != nil || ks == nil {
+			t.Fatalf("list bindings: %v, %v", ks, err)
+		}
+		out := []string{}
+		for _, k := range ks {
+			out = append(out, k.ID)
+		}
+		return out
+	}
+	if got := ids(); len(got) != 0 {
+		t.Fatalf("unbound: %v", got)
 	}
 	a, err := bind("user:a", 'a')
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := s.FindBinding(ctx, agent)
-	if err != nil || got.ID != a.ID || got.OwnerID != "user:a" || got.Hived == nil || *got.Hived != agent || got.Origin != store.KeyOriginHived {
-		t.Fatalf("find = %+v, %v", got, err)
+	ks, err := s.ListBindings(ctx, agent)
+	if err != nil || len(ks) != 1 || ks[0].ID != a.ID || ks[0].OwnerID != "user:a" || ks[0].Hived == nil || *ks[0].Hived != agent || ks[0].Origin != store.KeyOriginHived {
+		t.Fatalf("list = %+v, %v", ks, err)
 	}
 	if k, _ := s.GetKey(ctx, "user:a", a.ID); k.Hived == nil || *k.Hived != agent {
 		t.Errorf("GetKey lost the binding: %+v", k)
 	}
-	if _, err := bind("user:b", 'b'); !errors.Is(err, store.ErrDuplicateKey) {
-		t.Errorf("second active binding: %v", err)
+	if _, err := bind("user:a", 'b'); !errors.Is(err, store.ErrDuplicateKey) {
+		t.Errorf("second active binding of one owner: %v", err)
+	}
+	b, err := bind("user:b", 'c')
+	if err != nil {
+		t.Fatalf("another owner binds the same agent: %v", err)
+	}
+	if got := ids(); len(got) != 2 || got[0] != b.ID || got[1] != a.ID {
+		t.Errorf("two owners, newest first: %v", got)
 	}
 	other := agent
 	other.Agent = "other"
-	if _, err := s.CreateKey(ctx, "user:b", store.ClientKey{AgentID: "x", KeyHash: hexOf('c', 64), Fingerprint: hexOf('c', 16),
+	if _, err := s.CreateKey(ctx, "user:b", store.ClientKey{AgentID: "x", KeyHash: hexOf('f', 64), Fingerprint: hexOf('f', 16),
 		Status: store.KeyApproved, Origin: store.KeyOriginHived, Client: "hived", Hived: &other}); err != nil {
 		t.Errorf("another agent: %v", err)
 	}
@@ -1257,18 +1278,18 @@ func testHivedBindings(t *testing.T, h Harness) {
 			t.Errorf("%s accepted", name)
 		}
 	}
-	if _, err := s.RevokeKey(ctx, "user:a", a.ID); err != nil {
+	if _, err := s.RevokeKey(ctx, "user:b", b.ID); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := s.FindBinding(ctx, agent); err != nil || got.ID != a.ID || got.Status != store.KeyRevoked {
-		t.Errorf("after revoke = %+v, %v", got, err)
+	if got := ids(); len(got) != 2 || got[0] != a.ID || got[1] != b.ID {
+		t.Errorf("not revoked first: %v", got)
 	}
-	b, err := bind("user:b", 'e')
+	e, err := bind("user:b", 'e')
 	if err != nil {
 		t.Fatalf("rebind after revoke: %v", err)
 	}
-	if got, err := s.FindBinding(ctx, agent); err != nil || got.ID != b.ID || got.OwnerID != "user:b" {
-		t.Errorf("after rebind = %+v, %v", got, err)
+	if got := ids(); len(got) != 3 || got[0] != e.ID || got[1] != a.ID || got[2] != b.ID {
+		t.Errorf("after rebind: %v", got)
 	}
 	if ks, _ := s.ListKeys(ctx, "user:a", ""); len(ks) != 1 || ks[0].Hived == nil {
 		t.Errorf("list = %+v", ks)

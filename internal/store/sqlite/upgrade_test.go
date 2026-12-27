@@ -266,3 +266,42 @@ func TestUpgradeFillsUserTeams(t *testing.T) {
 		t.Errorf("after upgrade: a %v, b %v", a.TeamIDs, b.TeamIDs)
 	}
 }
+
+// Migration 0011 lets each owner bind the same hiveD agent (ADR-0015,
+// amended): a binding made before survives, and a second owner can then
+// bind the agent, but not the same owner twice.
+func TestUpgradeBindingsPerOwner(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "steward.db")
+	old, err := Open(ctx, path, Options{migrateTo: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent := store.HivedAgent{Hive: "acme", Colony: "research", Agent: "profile-lane"}
+	bind := func(s *Store, owner string, c byte) (store.ClientKey, error) {
+		a := agent
+		return s.CreateKey(ctx, owner, store.ClientKey{AgentID: "mind-profile", KeyHash: hex(c, 64), Fingerprint: hex(c, 16),
+			Status: store.KeyApproved, Origin: store.KeyOriginHived, Client: "hived", Hived: &a})
+	}
+	a, err := bind(old, "user:a", 'a')
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bind(old, "user:b", 'b'); !errors.Is(err, store.ErrDuplicateKey) {
+		t.Fatalf("before 0011, a second owner: %v", err)
+	}
+	old.Close()
+	s, err := Open(ctx, path, Options{})
+	if err != nil {
+		t.Fatalf("upgrade: %v", err)
+	}
+	defer s.Close()
+	if _, err := bind(s, "user:b", 'c'); err != nil {
+		t.Errorf("after 0011, a second owner: %v", err)
+	}
+	if _, err := bind(s, "user:a", 'd'); !errors.Is(err, store.ErrDuplicateKey) {
+		t.Errorf("after 0011, the same owner twice: %v", err)
+	}
+	if ks, err := s.ListBindings(ctx, agent); err != nil || len(ks) != 2 || ks[1].ID != a.ID {
+		t.Errorf("bindings = %+v, %v", ks, err)
+	}
+}

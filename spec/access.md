@@ -87,8 +87,19 @@ verifies it against the configured keys and fetches nothing.
 | `colony`, `agent`, `run` | present; `colony` and `agent` match `profile.ValidID` |
 | `aud` | the JSON string `steward`. A missing `aud`, a list (even `["steward"]`) and any other value, such as `hived`, `vibed`, `mindd` or `tool:<colony>/<tool>`, are refused |
 | `onBehalfOf`, `onBehalfOfIss` | both or neither; one without the other is refused |
-| binding | an `approved` key with origin `hived` and `hived = {hive, colony, agent}` from the claims |
+| binding | an `approved` key with origin `hived` and `hived = {hive, colony, agent}` from the claims, chosen as below (ADR-0024) |
 | `onBehalfOf`, `onBehalfOfIss` (optional) | if present, equal the binding owner's OIDC `sub` and `iss` |
+
+Which binding a token selects, among the bindings of its
+`(hive, colony, agent)`:
+
+| Token | Bindings | Selected |
+|---|---|---|
+| names a person (`onBehalfOfIss`, `onBehalfOf`) | that person has one | theirs: the one not revoked, else their newest. Owner `= UserOwnerID(onBehalfOfIss, onBehalfOf)` |
+| names a person | that person has none, or is not a user | none: unknown credential, whatever other users have bound |
+| names no one | exactly one is not revoked | that one |
+| names no one | none is active | the newest revoked one (so the read is `revoked`), or none if never bound |
+| names no one | two or more are not revoked, of different users | none: unknown credential |
 
 A token failing a check is an unknown credential, except a matching but
 `pending` or `revoked` binding, which is treated like a key in that
@@ -124,10 +135,10 @@ page): an approved key with origin `hived`, and the default grant if the
 agent has none. The hive must have a trusted issuer (else 400
 `invalid`). A binding holds no secret: its `key_hash` is random, so no
 presented key matches it, and a token finds its binding by
-`(hive, colony, agent)`. At most one binding of a hiveD agent is not
-revoked, across all users (409 `conflict`); once it is revoked, the
-agent can be bound again, by anyone. A token whose agent has only
-revoked bindings is checked against the newest.
+`(hive, colony, agent)` and the person it names, as above. Each user
+has at most one binding of a hiveD agent that is not revoked (409
+`conflict` for a second); other users may bind the same agent, and once
+a user's binding is revoked, that user can bind it again.
 
 ## Grant
 

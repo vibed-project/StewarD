@@ -97,8 +97,10 @@ migration 0007, Postgres only) and import (`internal/importer`,
 0008; spaces via `importer.ImportSpace`, `POST /v1/org/import`) are
 implemented. The mindD profile lane is specified in
 `spec/mindd-profile-lane.md` (mindD implements it). Several users per
-hiveD agent (ADR-0015 amended) waits for hiveD to agree on the
-`onBehalfOf` claim; it has no milestone until then. M4 added, per ADR-0013..0016 and
+hiveD agent (ADR-0024) is done: one binding per user (SQLite 0011,
+Postgres 0013), `store.ListBindings`, and `identity.bindingFor` picks
+the binding of the person the token names by `(onBehalfOfIss,
+onBehalfOf)`; a token naming no one needs a sole active binding. M4 added, per ADR-0013..0016 and
 [spec/shared-mode.md](spec/shared-mode.md): a Postgres driver behind
 `internal/store`, OIDC sign-in with server-side sessions, org and team
 entries edited by admins and read by members, keys issued per user,

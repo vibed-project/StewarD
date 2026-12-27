@@ -63,9 +63,10 @@ Content-Type: application/json
 {"agent_id": "hived-release-notes", "hive": "acme", "colony": "billing", "agent": "release-notes"}
 ```
 
-A hiveD agent can be bound by one user at a time (409 `conflict`
-otherwise). Once that binding is revoked, anyone can bind it again. A
-hive that is not in `trusted_issuers` is refused with 400 `invalid`.
+Several users can bind the same hiveD agent, each for themselves, with
+an agent id of their choosing. Binding it a second time while your
+first binding is not revoked is refused with 409 `conflict`. A hive
+that is not in `trusted_issuers` is refused with 400 `invalid`.
 
 ## 3. What happens on each Run
 
@@ -86,10 +87,9 @@ v4.public.…`. StewarD accepts the token if all of these hold:
   refused, and so is a token without `aud`;
 - it is not expired and already valid (60 seconds of clock skew
   allowed);
-- an approved binding exists for its colony and agent;
-- if it names the person the Run acts for, with `onBehalfOf` and
-  `onBehalfOfIss`, those equal the bound user's OIDC subject and
-  issuer. One of the two without the other is refused.
+- an approved binding exists for its colony and agent, chosen as in
+  [Whose profile a Run reads](#whose-profile-a-run-reads);
+- `onBehalfOf` and `onBehalfOfIss` come together or not at all.
 
 The read then works like any other agent's: it gets the bound user's
 profile under the binding's grant, and the user's ledger records the
@@ -124,12 +124,27 @@ Keeper to the new address in the same change. hiveD has not built the
 Keeper's side yet
 ([hiveD#75](https://github.com/vibed-project/hiveD/issues/75)).
 
-## Limitation
+## Whose profile a Run reads
 
-Without an `onBehalfOf` claim, a bound hiveD agent reads its binding
-user's profile on every Run, whoever started the Run. A colony agent
-that works for many users needs hiveD to send that claim; until then,
-bind such an agent only if its Runs really act for you.
+hiveD names the person a Run acts for in two claims of its token:
+`onBehalfOf`, their OIDC subject, and `onBehalfOfIss`, their OIDC
+issuer. StewarD uses the pair to pick the binding:
+
+| The token | Who has bound the agent | The Run reads |
+|---|---|---|
+| names Ada | Ada, and maybe others | Ada's profile, under Ada's binding and grant |
+| names Bo | others, not Bo | nothing: Bo has no binding, and no one else's is used |
+| names no one | only Ada | Ada's profile, as with one binding before |
+| names no one | Ada and Bo | nothing: the token does not say whose profile to read |
+
+A person is the pair of issuer and subject, so `ada` at another issuer
+is someone else. For the claims to match, StewarD's `oidc.issuer` must
+be the issuer hiveD's people sign in with, written the same way.
+
+If a hiveD agent's Runs do not name anyone yet, for example because
+the Keeper predates the claims, bind it for one person only: as soon as
+a second person binds it, those Runs get nothing. Have the hiveD
+operator set the agent's `onBehalfOf` first.
 
 ## mindD
 
@@ -138,6 +153,7 @@ but not built in mindD: once it is, it will read your profile the same
 way, forwarding the Run's token to StewarD, so the read needs your
 binding of that agent and follows its grant, and each read is in your
 ledger with the purpose `mindd recall: …`. mindD will not store your
-entries, and the limitation above will apply: bind a mindD-backed agent
-only if it acts for you alone. How mindD maps entries is specified in
+entries. Several people can bind the same mindD-backed agent: each
+Recall reads the profile of the person hiveD names in the token, as
+above. How mindD maps entries is specified in
 [spec/mindd-profile-lane.md](https://github.com/vibed-project/StewarD/blob/main/spec/mindd-profile-lane.md).

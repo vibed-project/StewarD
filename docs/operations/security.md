@@ -93,6 +93,7 @@ provider; agents present a key a user issued, or a hiveD run token.
 | A session cookie is stolen by a web page or sent over plain HTTP | `Secure`, `HttpOnly`, `SameSite=Lax`; cross-origin protection on state-changing requests; https only, except on localhost |
 | DNS rebinding or a forged Host header | Every request must address `public_url`'s host (403 `forbidden_host`) |
 | A forged or replayed hiveD token | Signature by a configured Keeper key for that hive, issuer, `use`, expiry with 60 s skew, and an approved binding. `onBehalfOf` and `onBehalfOfIss` must name the bound user, by subject and issuer |
+| A hiveD agent that several users bound reads the wrong person's profile | A token naming a person, by OIDC issuer and subject, reaches only that person's binding; a person without one gets nothing. A token naming no one is refused once two users have bound the agent |
 | A hiveD token minted for another service is replayed here | `aud` must be exactly `steward`: a token for the Keeper, vibeD, mindD, routeD or a Tool, or one without `aud`, is refused, so a tool server that receives a Run token cannot read profiles with it |
 | A stolen hiveD token used from another machine | Optional: with [SPIFFE](../reference/configuration.md#spiffe-workload-identity) and the hive's `spiffe_id`, its tokens are accepted only over mTLS from the Keeper's SVID; any other peer fails the handshake |
 | A database dump leaks credentials | Client keys, session ids and login states are stored as SHA-256 hashes only. The database URL and client secret come from files or environment, and are never logged |
@@ -131,9 +132,10 @@ to end against Postgres (`make test-e2e`).
   (by OIDC subject), but never the content. Its outage stops every
   agent's reads, and with `cache_ttl` a policy change applies only after
   that time. It is not asked for suggestions or checks.
-- **A hiveD agent without `onBehalfOf` acts for its binding.** Every Run
-  of a bound hiveD agent reads its user's profile, whoever started the
-  Run, until hiveD sends the claim.
+- **A hiveD agent without `onBehalfOf` acts for its only binding.** A
+  Run whose token names no one reads the profile of the one user who
+  bound the agent, whoever started the Run. Once several users bind it,
+  such Runs get nothing, so a user can stop them by binding the agent.
 - **An org admin can erase a disabled user's data.** Disabling and
   erasing are two steps, but both are the org admin's call. The
   `erasures` table keeps who did it.

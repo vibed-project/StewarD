@@ -532,7 +532,7 @@ func (h *Handler) bindHived(w http.ResponseWriter, r *http.Request) {
 	}
 	k, err := h.consent(r).BindHived(r.Context(), in.AgentID, store.HivedAgent{Hive: in.Hive, Colony: in.Colony, Agent: in.Agent})
 	if errors.Is(err, store.ErrDuplicateKey) {
-		writeError(w, http.StatusConflict, "conflict", "this hiveD agent is already bound; it must be revoked first")
+		writeError(w, http.StatusConflict, "conflict", "you have already bound this hiveD agent; revoke that binding first")
 		return
 	}
 	if err != nil {

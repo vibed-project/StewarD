@@ -110,8 +110,9 @@ func (s *Service) IssueKey(ctx context.Context, agentID string) (secret string, 
 
 // BindHived binds a hiveD agent to agentID for this owner (ADR-0015): an
 // approved key of origin hived that holds no secret, and the default
-// grant if the agent has no active one. A hiveD agent that is already
-// bound (to anyone) and not revoked gives store.ErrDuplicateKey.
+// grant if the agent has no active one. Other users may bind the same
+// hiveD agent; one this owner already bound and has not revoked gives
+// store.ErrDuplicateKey.
 func (s *Service) BindHived(ctx context.Context, agentID string, a store.HivedAgent) (k store.ClientKey, err error) {
 	if !profile.ValidID(agentID) {
 		return store.ClientKey{}, fmt.Errorf("%w: agent id %q: use letters, digits and . _ : - (at most 128)", grants.ErrInvalid, agentID)

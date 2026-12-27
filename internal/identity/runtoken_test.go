@@ -238,6 +238,120 @@ func TestSharedKeysWithRunTokens(t *testing.T) {
 	check("revoked binding", tok, KeyRevoked, owner)
 }
 
+// Several users may bind one hiveD agent (ADR-0015, amended). A token
+// that names a person, by OIDC issuer and subject, reaches that person's
+// binding only; a person without one is unknown, never another user's
+// binding. A token that names no one works as before while one user has
+// the agent bound, and is unknown once several have.
+func TestSharedKeysSeveralUsersPerAgent(t *testing.T) {
+	s := openStore(t)
+	acme := newKeeper("acme", "k1")
+	runs, err := NewRunTokens([]TrustedHive{acme.trusted()}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const idp, otherIdP = "https://idp", "https://other-idp"
+	users := map[string]string{}
+	for _, u := range []struct{ name, iss, sub string }{{"ada", idp, "ada"}, {"bo", idp, "bo"}, {"ada-elsewhere", otherIdP, "ada"}, {"cy", idp, "cy"}} {
+		owner := UserOwnerID(u.iss, u.sub)
+		if _, err := s.UpsertUser(ctx, store.User{OwnerID: owner, Issuer: u.iss, Subject: u.sub, Name: u.name}); err != nil {
+			t.Fatal(err)
+		}
+		users[u.name] = owner
+	}
+	agent := store.HivedAgent{Hive: "acme", Colony: "research", Agent: "profile-lane"}
+	bind := func(name string) store.ClientKey {
+		t.Helper()
+		h, _ := NewBindingHash()
+		a := agent
+		k, err := s.CreateKey(ctx, users[name], store.ClientKey{AgentID: "lane-" + name, KeyHash: h, Fingerprint: Fingerprint(h),
+			Status: store.KeyApproved, Origin: store.KeyOriginHived, Client: "hived", Hived: &a})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return k
+	}
+	obo := func(iss, sub string) string {
+		return acme.sign(t, tokenOpts{claims: map[string]any{"onBehalfOf": sub, "onBehalfOfIss": iss}})
+	}
+	nobody := acme.sign(t, tokenOpts{})
+	auth := SharedKeys{Runs: runs}
+	type want struct {
+		check KeyCheck
+		owner string
+	}
+	run := func(stage string, cases map[string]struct {
+		tok  string
+		want want
+	}) {
+		t.Helper()
+		for name, c := range cases {
+			a, err := auth.Authenticate(ctx, s, c.tok, "")
+			if err != nil || a.Check != c.want.check || a.OwnerID != c.want.owner {
+				t.Errorf("%s, %s: %s for %q, %v; want %s for %q", stage, name, a.Check, a.OwnerID, err, c.want.check, c.want.owner)
+			}
+			if c.want.owner != "" && (a.Key == nil || a.Key.OwnerID != c.want.owner) {
+				t.Errorf("%s, %s: key %+v", stage, name, a.Key)
+			}
+		}
+	}
+	type tc = struct {
+		tok  string
+		want want
+	}
+	unknown := want{KeyUnknown, ""}
+
+	adaKey := bind("ada")
+	run("one binding", map[string]tc{
+		"ada":                      {obo(idp, "ada"), want{KeyApproved, users["ada"]}},
+		"bo has no binding":        {obo(idp, "bo"), unknown},
+		"ada's sub at another iss": {obo(otherIdP, "ada"), unknown},
+		"nobody named":             {nobody, want{KeyApproved, users["ada"]}},
+	})
+
+	boKey := bind("bo")
+	run("two bindings", map[string]tc{
+		"ada":                      {obo(idp, "ada"), want{KeyApproved, users["ada"]}},
+		"bo":                       {obo(idp, "bo"), want{KeyApproved, users["bo"]}},
+		"ada's sub at another iss": {obo(otherIdP, "ada"), unknown},
+		"cy has no binding":        {obo(idp, "cy"), unknown},
+		"unknown person":           {obo(idp, "zed"), unknown},
+		"nobody named":             {nobody, unknown},
+	})
+	if a, _ := auth.Authenticate(ctx, s, obo(idp, "ada"), ""); a.Key == nil || a.Key.ID != adaKey.ID || a.Key.AgentID != "lane-ada" {
+		t.Errorf("ada's token reached %+v", a.Key)
+	}
+	if a, _ := auth.Authenticate(ctx, s, obo(idp, "bo"), ""); a.Key == nil || a.Key.ID != boKey.ID || a.Key.AgentID != "lane-bo" {
+		t.Errorf("bo's token reached %+v", a.Key)
+	}
+
+	bind("ada-elsewhere")
+	run("same sub at two issuers", map[string]tc{
+		"ada":           {obo(idp, "ada"), want{KeyApproved, users["ada"]}},
+		"ada elsewhere": {obo(otherIdP, "ada"), want{KeyApproved, users["ada-elsewhere"]}},
+	})
+
+	if _, err := s.RevokeKey(ctx, users["bo"], boKey.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SetUserDisabled(ctx, users["ada"], true); err != nil {
+		t.Fatal(err)
+	}
+	run("bo revoked, ada disabled", map[string]tc{
+		"ada":           {obo(idp, "ada"), want{KeyRevoked, users["ada"]}},
+		"bo":            {obo(idp, "bo"), want{KeyRevoked, users["bo"]}},
+		"ada elsewhere": {obo(otherIdP, "ada"), want{KeyApproved, users["ada-elsewhere"]}},
+		"nobody named":  {nobody, unknown},
+	})
+	if _, err := s.RevokeKey(ctx, users["ada"], adaKey.ID); err != nil {
+		t.Fatal(err)
+	}
+	run("one binding left", map[string]tc{
+		"nobody named": {nobody, want{KeyApproved, users["ada-elsewhere"]}},
+		"bo":           {obo(idp, "bo"), want{KeyRevoked, users["bo"]}},
+	})
+}
+
 // TestSharedKeysWithSPIFFE: a hive with a SPIFFE ID is accepted only over
 // mTLS from that ID; over mTLS only run tokens are accepted, and only from
 // the peer of their own hive; a hive without one works as before on the

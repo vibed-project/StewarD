@@ -208,9 +208,11 @@ UI and REST API (`admin.token`) sits next to it; client keys are in
   per user, and its operator can read every profile. Encryption at rest
   ([guide](docs/guides/encryption-at-rest.md))
   protects the database and its backups, not against the operator. The image is `ghcr.io/vibed-project/stewardd`.
-- **One user per hiveD agent.** A bound hiveD agent reads the profile
-  of the user who bound it on every Run. Several users per agent need
-  hiveD's `onBehalfOf` claim, which hiveD has not agreed on yet.
+- **hiveD agents read for the person hiveD names.** Several users can
+  bind one hiveD agent; a Run reads the profile of the person its token
+  names in `onBehalfOf` and `onBehalfOfIss`. A Run that names no one
+  reads only an agent that one user has bound, and gets nothing once
+  several have.
 - **Approval rules trust the agent.** A rule saves an agent's small
   suggestions without asking you; what the agent read can steer them.
   Rules never cover boundaries, deletes or restricted entries, stay in

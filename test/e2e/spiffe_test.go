@@ -23,11 +23,22 @@ import (
 	"github.com/vibed-project/StewarD/internal/spiffefake"
 )
 
-// runToken signs a hiveD run token as the Keeper does (ADR-0015).
-func runToken(t *testing.T, key paseto.V4AsymmetricSecretKey, kid, hive string) string {
+// runToken signs a hiveD run token as the Keeper does (ADR-0015); extra
+// claims replace the defaults, and a nil value drops one.
+func runToken(t *testing.T, key paseto.V4AsymmetricSecretKey, kid, hive string, extra ...map[string]any) string {
 	t.Helper()
-	claims, _ := json.Marshal(map[string]any{"use": "run", "hive": hive, "colony": "research", "agent": "profile-lane",
-		"agentVersion": "1.2.0", "run": "run-7", "attempt": 1, "aud": "steward"})
+	c := map[string]any{"use": "run", "hive": hive, "colony": "research", "agent": "profile-lane",
+		"agentVersion": "1.2.0", "run": "run-7", "attempt": 1, "aud": "steward"}
+	for _, m := range extra {
+		for k, v := range m {
+			if v == nil {
+				delete(c, k)
+			} else {
+				c[k] = v
+			}
+		}
+	}
+	claims, _ := json.Marshal(c)
 	footer, _ := json.Marshal(map[string]string{"kid": kid})
 	tok, err := paseto.NewTokenFromClaimsJSON(claims, footer)
 	if err != nil {

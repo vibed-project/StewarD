@@ -35,8 +35,8 @@ func (s *Store) FindKeyByHash(ctx context.Context, keyHash string) (store.Client
 	return s.reader().FindKeyByHash(ctx, keyHash)
 }
 
-func (s *Store) FindBinding(ctx context.Context, a store.HivedAgent) (store.ClientKey, error) {
-	return s.reader().FindBinding(ctx, a)
+func (s *Store) ListBindings(ctx context.Context, a store.HivedAgent) ([]store.ClientKey, error) {
+	return s.reader().ListBindings(ctx, a)
 }
 
 func (s *Store) ListKeys(ctx context.Context, ownerID, agentID string) ([]store.ClientKey, error) {
@@ -120,14 +120,23 @@ func (t *tx) FindKeyByHash(ctx context.Context, keyHash string) (store.ClientKey
 	return k, err
 }
 
-func (t *tx) FindBinding(ctx context.Context, a store.HivedAgent) (store.ClientKey, error) {
-	k, err := scanKey(t.q.QueryRowContext(ctx, `SELECT `+keyColumns+` FROM client_keys
+func (t *tx) ListBindings(ctx context.Context, a store.HivedAgent) ([]store.ClientKey, error) {
+	rows, err := t.q.QueryContext(ctx, `SELECT `+keyColumns+` FROM client_keys
 		WHERE origin = 'hived' AND hived_hive = ? AND hived_colony = ? AND hived_agent = ?
-		ORDER BY status = 'revoked', created_at DESC, id DESC LIMIT 1`, a.Hive, a.Colony, a.Agent))
-	if errors.Is(err, sql.ErrNoRows) {
-		return store.ClientKey{}, store.ErrNotFound
+		ORDER BY status = 'revoked', created_at DESC, id DESC`, a.Hive, a.Colony, a.Agent)
+	if err != nil {
+		return nil, fmt.Errorf("sqlite: list bindings: %w", err)
 	}
-	return k, err
+	defer rows.Close()
+	out := []store.ClientKey{}
+	for rows.Next() {
+		k, err := scanKey(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, k)
+	}
+	return out, rows.Err()
 }
 
 func (t *tx) oneKey(ctx context.Context, cond, ownerID, arg string) (store.ClientKey, error) {

@@ -333,7 +333,8 @@ function BindHived({ onBound }: { onBound: () => void }) {
       <p className="muted small">
         A hiveD agent needs no key: its Keeper signs a run token for each Run, and StewarD checks it. Bind the agent to
         you, and its Runs read your profile under the agent id you choose; each read lands in your ledger with the Run.
-        An agent can be bound to one person at a time.
+        Others can bind the same agent for themselves: a Run reads the profile of the person hiveD says it acts for. Once
+        two people have bound it, Runs that name no one get nothing.
       </p>
       <form
         className="form-row"

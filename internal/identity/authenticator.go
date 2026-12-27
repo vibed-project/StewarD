@@ -92,11 +92,16 @@ func ofUser(ctx context.Context, r Reader, a Authentication) (store.User, Authen
 }
 
 // authenticateRun maps a verified run token to its binding (ADR-0015).
-// A token that fails a check, has no binding, or names another person in
-// onBehalfOf and onBehalfOfIss is unknown: a person is their OIDC
-// (issuer, subject), so both must equal the bound user's. So is a token of a hive with a SPIFFE ID that
-// did not come over mTLS from that ID, and any token over mTLS from
-// another peer (ADR-0021).
+// A hiveD agent may have one binding per user. A token that names a
+// person in onBehalfOf and onBehalfOfIss selects that person's binding,
+// found by their OIDC (issuer, subject); one who has none is unknown, and
+// no other user's binding is ever used for them. A token that names no
+// one selects the agent's binding only while exactly one user has a
+// binding that is not revoked: with several it is unknown, because the
+// token cannot say whose profile to read. A token that fails a check is
+// unknown. So is a token of a hive with a SPIFFE ID that did not come
+// over mTLS from that ID, and any token over mTLS from another peer
+// (ADR-0021).
 func (s SharedKeys) authenticateRun(ctx context.Context, r Reader, token, agentID string) (Authentication, error) {
 	c, err := s.Runs.Verify(token)
 	if err != nil {
@@ -105,12 +110,9 @@ func (s SharedKeys) authenticateRun(ctx context.Context, r Reader, token, agentI
 	if s.Runs.SPIFFEID(c.Hive) != PeerFrom(ctx) {
 		return Authentication{Check: KeyUnknown}, nil
 	}
-	k, err := r.FindBinding(ctx, c.HivedAgent)
-	if errors.Is(err, store.ErrNotFound) {
-		return Authentication{Check: KeyUnknown}, nil
-	}
-	if err != nil {
-		return Authentication{}, err
+	k, ok, err := bindingFor(ctx, r, c)
+	if err != nil || !ok {
+		return Authentication{Check: KeyUnknown}, err
 	}
 	a := Authentication{Key: &k, OwnerID: k.OwnerID, Client: c.Client(), SessionID: c.Run}
 	switch {
@@ -133,6 +135,36 @@ func (s SharedKeys) authenticateRun(ctx context.Context, r Reader, token, agentI
 		return Authentication{Check: KeyUnknown}, nil
 	}
 	return a, nil
+}
+
+// bindingFor picks the binding a run token selects, if any: the named
+// person's own, not revoked if they have one, else their newest; or,
+// for a token that names no one, the agent's only binding that is not
+// revoked, else its newest revoked one when none is active.
+func bindingFor(ctx context.Context, r Reader, c RunClaims) (store.ClientKey, bool, error) {
+	ks, err := r.ListBindings(ctx, c.HivedAgent)
+	if err != nil {
+		return store.ClientKey{}, false, fmt.Errorf("identity: bindings of %s/%s/%s: %w", c.Hive, c.Colony, c.Agent, err)
+	}
+	if c.OnBehalfOf != "" {
+		owner := UserOwnerID(c.OnBehalfOfIss, c.OnBehalfOf)
+		for _, k := range ks {
+			if k.OwnerID == owner {
+				return k, true, nil
+			}
+		}
+		return store.ClientKey{}, false, nil
+	}
+	active := 0
+	for _, k := range ks {
+		if k.Status != store.KeyRevoked {
+			active++
+		}
+	}
+	if len(ks) == 0 || active > 1 {
+		return store.ClientKey{}, false, nil
+	}
+	return ks[0], true, nil
 }
 
 func authenticateKey(ctx context.Context, credential, agentID string, find func(hash string) (store.ClientKey, error)) (Authentication, error) {

@@ -16,6 +16,15 @@ web UI may change in a minor version.
   after v0.4.0: upgrade the Keeper before or together with StewarD.
   `onBehalfOf` now needs `onBehalfOfIss`, and both must match the bound
   user's OIDC subject and issuer; one without the other is refused.
+- **Several users per hiveD agent (ADR-0024).** Several users can now
+  bind the same hiveD agent, one binding each, where a second user got
+  409 `conflict`. A run token that names a person in `onBehalfOf` and
+  `onBehalfOfIss` reads that person's profile with their own binding
+  and grant; a person without a binding gets nothing, and no other
+  user's binding is used. A token that names no one works as before
+  while one user has the agent bound, and is refused once two or more
+  have. 409 `conflict` now means you already bound that agent.
+  Migrations: SQLite 0011, Postgres 0013.
 - **Encryption at rest in shared mode (M8, ADR-0020).** With
   `encryption.key_file` (Helm: `encryption.existingSecret`), entry
   values and schemas, suggestion drafts and reasons, and access request
@@ -73,7 +82,7 @@ and 0.1.0 refuses it afterwards. Agents, grants, keys, ledgers and
 exports keep working; no configuration changes.
 
 Not yet: several users per hiveD agent (waits for hiveD's `onBehalfOf`
-claim), the HCP mapping, encryption at rest.
+claim; since added, see Unreleased), the HCP mapping, encryption at rest.
 
 ### M7: approval rules
 
@@ -125,7 +134,7 @@ Install: `stewardd` for Linux and macOS (amd64, arm64) below, or the
 image `ghcr.io/vibed-project/stewardd:0.1.0`. See docs/install.md.
 
 Not yet: several users per hiveD agent (waits for hiveD's `onBehalfOf`
-claim), automatic approval rules, the HCP mapping, encryption at rest.
+claim; since added, see Unreleased), automatic approval rules, the HCP mapping, encryption at rest.
 
 ### M6: CI and a first release
 

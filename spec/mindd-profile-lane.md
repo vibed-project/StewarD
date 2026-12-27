@@ -91,21 +91,23 @@ Each `resolve` adds one record to the user's ledger
 never its text. A denied or pending read is recorded too. The user sees
 it on **Who read what**.
 
-## Whose profile: one user per binding until hiveD sends `onBehalfOf`
+## Whose profile: one binding per user, chosen by `onBehalfOf`
 
-In M4 a hiveD agent `(hive, colony, agent)` has at most one active
-binding, across all users, so every Run of that agent reads the profile
-of the user who bound it. A mindD agent that serves several users would
-therefore read one user's profile for all of them.
+A hiveD agent `(hive, colony, agent)` may have one binding per user
+([ADR-0024](../docs/adr/ADR-0024-several-users-per-hived-agent.md)).
+The run token mindd-context forwards names the person the Run acts for
+in `onBehalfOf` and `onBehalfOfIss`, and StewarD reads that person's
+profile with their binding and grant
+([access.md](access.md#hived-run-tokens-adr-0015)). A person without a
+binding gets nothing, never another user's profile. A token that names
+no one reads the profile of the agent's only binding, and nothing once
+two users have bound it.
 
-Until multi-user bindings exist, **mindD enables the lane only for an
-agent that acts for one user**, who binds it in StewarD. Multi-user
-bindings (one binding per user, chosen by the token's `onBehalfOf`
-claim; [ADR-0015](../docs/adr/ADR-0015-hived-run-tokens.md) is to be
-amended) wait for hiveD to agree on the claim's name and value, and
-come once it does (no milestone yet). mindD's acceptance test, two users asking the same
-question and each getting only their own profile and ledger record,
-needs them.
+So a mindD agent that serves several users needs hiveD to send the
+claims for every Run, and each user binds the agent in StewarD. mindD's
+acceptance test, two users asking the same question and each getting
+only their own profile and ledger record, is covered on StewarD's side
+by `TestM4HivedSeveralUsers` in `test/e2e`.
 
 ## Security notes
 

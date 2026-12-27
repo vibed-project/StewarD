@@ -2,6 +2,10 @@
 
 ## Status
 Accepted (2026-12-12). Decision D19 of the M4 plan.
+Amended by [ADR-0024](ADR-0024-several-users-per-hived-agent.md): a
+hiveD agent may have one binding per user, chosen by the token's
+`onBehalfOf` and `onBehalfOfIss`; "one user at a time" and the
+limitation below no longer hold.
 
 ## Context
 hiveD runs agents in Cells and gives each Run a PASETO v4.public token
@@ -56,9 +60,9 @@ get their own profile.
 ## Limitation
 Without `onBehalfOf`, one bound hiveD agent serves exactly one user.
 A colony agent that works for many users, such as mindD's profile lane,
-needs hiveD to add the claim. Then a binding can be keyed by
-`(hive, colony, agent, onBehalfOf)`; this ADR will be amended when
-hiveD agrees on the claim.
+needs hiveD to add the claim. (Resolved by
+[ADR-0024](ADR-0024-several-users-per-hived-agent.md): bindings are
+keyed by the person, `(onBehalfOfIss, onBehalfOf)`.)
 
 ## Options considered
 - *Leave run tokens out of M4.* Simpler, but mindD and hiveD would wait

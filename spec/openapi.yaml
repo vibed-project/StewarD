@@ -273,7 +273,7 @@ paths:
   /v1/agents/hived:
     post:
       summary: Bind a hiveD agent to the signed-in user (shared mode only, ADR-0015)
-      description: Creates an approved key with origin hived and, if the agent has no active grant, the default grant. 400 if no trusted issuer is configured for the hive.
+      description: Creates an approved key with origin hived and, if the agent has no active grant, the default grant. Several users may bind the same hiveD agent; a run token picks the binding of the person its onBehalfOf and onBehalfOfIss name. 400 if no trusted issuer is configured for the hive, 409 if the signed-in user already has a binding of that hiveD agent that is not revoked.
       requestBody:
         required: true
         content:

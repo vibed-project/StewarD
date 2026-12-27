@@ -56,7 +56,7 @@ answer 403 `forbidden`.
 | 404 | `not_found` | unknown id, or a shared-mode route in local mode |
 | 409 | `version_conflict` | an update or delete named an old version |
 | 409 | `stale` | approving a suggestion whose entry changed, without `rebase` |
-| 409 | `invalid_state`, `conflict` | a transition that is not allowed, a hiveD agent bound elsewhere |
+| 409 | `invalid_state`, `conflict` | a transition that is not allowed, a hiveD agent you have already bound |
 
 ## Entries
 
