@@ -105,7 +105,7 @@ to end against Postgres (`make test-e2e`).
 
 - **The operator sees everything.** Whoever runs the StewarD process or
   holds its master key can read every profile and ledger. Without
-  [encryption at rest](../reference/configuration.md#encryption-at-rest),
+  [encryption at rest](../guides/encryption-at-rest.md),
   which is off by default, so can whoever gets the database or a backup.
   With it, the database alone still shows categories, keys such as
   `tone`, names and the ledger.

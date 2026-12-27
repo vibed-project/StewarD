@@ -17,14 +17,17 @@ title: Glossary
 | Category | `style`, `preference`, `expectation`, `boundary` or `context`. |
 | Check | A `check_outcome` call, recorded in the ledger with its outcome, never the result. |
 | Client key | An agent's credential, `stwd_...`: `pending`, `approved` or `revoked`. |
+| Data key | One per user, team and the org, used to encrypt their content at rest; stored only wrapped by the master key. |
 | Decision | The answer to a read: `delivered`, `pending` or `denied`. |
 | Entry | One statement you author, with a category, scope, optional key and optional typed form. |
+| Encryption at rest | Shared mode, optional: content stored encrypted in Postgres, so the database alone does not reveal it. See [Encrypt profiles at rest](../guides/encryption-at-rest.md). |
 | Expectation | An outcome you expect, such as a definition of done. Checkable when typed. |
 | Fingerprint | A short form of a client key, such as `879f-16ba-de9c-401a`, to tell keys apart when you approve. |
 | Grant | What an approved agent may read: categories, scopes, restricted entries, expiry. |
 | Head | The last ledger record's `seq` and `hash`. Keep it elsewhere to detect removed records. |
 | Ledger | The append-only hash chain of every read and check. |
 | Local mode | One user on one machine, SQLite, loopback only. |
+| Master key | The deployment's key for encryption at rest, kept outside the database. It wraps the data keys; losing it loses every profile. Named in logs by a 16-character id. |
 | Owner | Whose data it is: `local` in local mode, one per user in shared mode, plus the org and each team. |
 | Proposal | An agent's suggested change, shown as a "suggestion" in the UI. |
 | Purpose | Why an agent reads, given with `resolve` and recorded. Self-reported. |

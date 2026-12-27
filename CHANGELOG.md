@@ -13,7 +13,8 @@ web UI may change in a minor version.
   reasons are stored encrypted, with one data key per owner wrapped by
   the master key. The first start with a key encrypts what is already
   stored; the master key can be changed. Off by default, with a warning
-  at start. Migration: Postgres 0010.
+  at start. Migration: Postgres 0010. New guide: *Encrypt profiles at
+  rest*.
 - **Internal failures are logged and not shown to agents.** An MCP tool
   that fails for a reason that is not about the request now returns a
   general error instead of StewarD's own error text, and the REST API

@@ -19,7 +19,7 @@ title: Data, backups and upgrades
 In local mode everything is in one SQLite file readable only by you,
 not encrypted by StewarD: use disk encryption. In shared mode it is in
 Postgres, and entries are encrypted if you
-[configure a master key](../reference/configuration.md#encryption-at-rest).
+[configure a master key](../guides/encryption-at-rest.md).
 Each user can
 [export their data](../guides/export-your-data.md) as one JSON file
 and [forget single entries](../guides/export-your-data.md#forget-an-entry)
@@ -68,7 +68,7 @@ To restore, stop StewarD and its clients and put the backup in place of
 Back up the Postgres database with your usual tooling, such as
 `pg_dump`. It holds everything: profiles, agents, ledgers, users and
 sessions. The configuration file and the secrets it names live outside
-it. With [encryption at rest](../reference/configuration.md#encryption-at-rest),
+it. With [encryption at rest](../guides/encryption-at-rest.md),
 a backup is useless without the master key: back the key up too, in a
 different place.
 

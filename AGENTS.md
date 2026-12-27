@@ -65,8 +65,9 @@ access request content (`encryption.go`, migration 0010) when opened
 with `Options.Keys`. A new column with content goes through
 `sealColumn` and `tx.open`, and into `TestNoContentInTheDatabase`. `Store.EncryptStored` encrypts
 rows stored before and rewraps data keys, at start and every 10 minutes
-(`housekeeping` in `cmd/stewardd`). Left in M8: the guide, e2e, the
-0.3.0 release. M6 (CI and the first
+(`housekeeping` in `cmd/stewardd`). The guide is
+`docs/guides/encryption-at-rest.md`. Left in M8: e2e, the 0.3.0
+release. M6 (CI and the first
 release, 0.1.0, ADR-0018) added CI on every PR, the release workflow,
 compatibility rules for 0.x, verification of imported ledgers and their import
 records, and the refusal of a newer database. M7 added
