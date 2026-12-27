@@ -5,7 +5,7 @@ import { ExportButton } from "./ExportButton";
 import { ImportButton } from "./ImportButton";
 import { formatTime, shortHash } from "./format";
 import { readableSpaces, useSession } from "./session";
-import { CATEGORY_LABEL, OWN, OWNER_AGENT } from "./types";
+import { CATEGORY_LABEL, OWN, OWNER_AGENT, scopeLabel } from "./types";
 import type { AccessEvent, Agent, Entry, ImportedLedger, VerifyResult } from "./types";
 
 type Kind = "" | "read" | "check" | "export" | "forget" | "import";
@@ -327,7 +327,7 @@ function EventRow({ ev, open, onToggle }: { ev: AccessEvent; open: boolean; onTo
                   </li>
                 ) : (
                   <li key={d.id + d.version}>
-                    <span className="chip">{CATEGORY_LABEL[d.category]}</span> <span className="chip scope">{d.scope}</span>{" "}
+                    <span className="chip">{CATEGORY_LABEL[d.category]}</span> <span className="chip scope">{scopeLabel(d)}</span>{" "}
                     {d.value.text} <span className="muted small">v{d.version}</span>
                   </li>
                 ),

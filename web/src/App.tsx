@@ -154,7 +154,7 @@ export function App() {
             <ProfileView
               intro={
                 shared
-                  ? "Your own entries, plus what your org and team set for everyone (read-only here). Your entries override theirs for the same key, except boundaries, which always add up."
+                  ? "Your own entries, plus what your org and your teams set for everyone (read-only here). Your entries override theirs for the same key, except boundaries, which always add up."
                   : undefined
               }
               onShowReads={(id) => {

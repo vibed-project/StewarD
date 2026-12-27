@@ -6,11 +6,33 @@ import { formatTime } from "./format";
 import { draftFrom, emptyDraft, EntryForm, formLabel, toInput, TypedSummary } from "./EntryForm";
 import type { Draft } from "./EntryForm";
 import { readableSpaces, useSession } from "./session";
-import { CATEGORIES, CATEGORY_HINT, CATEGORY_LABEL, isEditableScope, OWN, SOURCE_PREFIX, undoable } from "./types";
+import { CATEGORIES, CATEGORY_HINT, CATEGORY_LABEL, isEditableScope, OWN, scopeLabel, SOURCE_PREFIX, teamOf, undoable } from "./types";
 import type { Entry, Proposal, Space } from "./types";
 
 const SCOPE_RANK: Record<string, number> = { org: 1, team: 2, user: 3, workspace: 4, agent: 5 };
-const scopeRank = (s: string) => SCOPE_RANK[s.split(":")[0] ?? ""] ?? 9;
+const scopeRank = (s: string) => SCOPE_RANK[s.split(/[: ]/)[0] ?? ""] ?? 9;
+
+/**
+ * Same-key entries of two or more of the user's teams with no user entry
+ * for the key: the user's agents get all of them (merge-rules.md#several-teams).
+ * Returns, per entry id, the other teams in the conflict.
+ */
+export function teamConflicts(entries: Entry[]): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  const groups = new Map<string, Entry[]>();
+  for (const e of entries) {
+    if (!e.key || e.category === "boundary") continue;
+    const k = `${e.category}\u0000${e.key}`;
+    groups.set(k, [...(groups.get(k) ?? []), e]);
+  }
+  for (const g of groups.values()) {
+    if (g.some((e) => e.scope === "user")) continue;
+    const teams = g.filter((e) => teamOf(e));
+    if (new Set(teams.map(teamOf)).size < 2) continue;
+    for (const e of teams) out.set(e.id, [...new Set(teams.map(teamOf).filter((t) => t !== teamOf(e)))].sort());
+  }
+  return out;
+}
 
 /**
  * The entries of one space. The own profile (space OWN) also shows, read-only,
@@ -60,11 +82,12 @@ export function ProfileView({
   }, [load]);
 
   const scopes = useMemo(() => {
-    const s = new Set((entries ?? []).map((e) => e.scope));
+    const s = new Set((entries ?? []).map(scopeLabel));
     return [...s].sort((a, b) => scopeRank(a) - scopeRank(b) || a.localeCompare(b));
   }, [entries]);
+  const conflicts = useMemo(() => (own ? teamConflicts(entries ?? []) : new Map<string, string[]>()), [own, entries]);
 
-  const visible = (entries ?? []).filter((e) => scopeFilter === "all" || e.scope === scopeFilter);
+  const visible = (entries ?? []).filter((e) => scopeFilter === "all" || scopeLabel(e) === scopeFilter);
 
   const save = async () => {
     if (!editing) return;
@@ -157,7 +180,12 @@ export function ProfileView({
       {CATEGORIES.map((cat) => {
         const items = visible
           .filter((e) => e.category === cat)
-          .sort((a, b) => scopeRank(a.scope) - scopeRank(b.scope) || (a.key ?? "").localeCompare(b.key ?? ""));
+          .sort(
+            (a, b) =>
+              scopeRank(a.scope) - scopeRank(b.scope) ||
+              scopeLabel(a).localeCompare(scopeLabel(b)) ||
+              (a.key ?? "").localeCompare(b.key ?? ""),
+          );
         const creatingHere = editing && editing.id === null && editing.draft.category === cat;
         return (
           <section key={cat} className={`category cat-${cat}`}>
@@ -194,6 +222,12 @@ export function ProfileView({
                     onShowReads={onShowReads && (() => onShowReads(e.id))}
                     rule={byRule.get(`${e.id}@${e.version}`)}
                     onUndo={undo}
+                    conflict={conflicts.get(e.id)}
+                    onSettle={
+                      canWrite
+                        ? () => setEditing({ id: null, draft: { ...emptyDraft(e.category, "user"), key: e.key ?? "" } })
+                        : undefined
+                    }
                   />
                 ),
               )}
@@ -215,16 +249,34 @@ function EntryRow(props: {
   /** The rule approval that wrote this version, if any. */
   rule?: Proposal;
   onUndo: (p: Proposal) => void;
+  /** Other teams setting the same key, when the user has no entry for it. */
+  conflict?: string[];
+  onSettle?: () => void;
 }) {
-  const { entry: e, editable, rule } = props;
+  const { entry: e, editable, rule, conflict } = props;
   const [confirming, setConfirming] = useState<"" | "delete" | "forget">("");
-  const setBy = e.scope === "org" ? "your org's admins" : e.scope === "team" ? "your team's admins" : "you";
+  const setBy =
+    e.scope === "org"
+      ? "your org's admins"
+      : e.scope === "team"
+        ? teamOf(e)
+          ? `the admins of team ${teamOf(e)}`
+          : "your team's admins"
+        : "you";
   return (
     <li className="entry">
       <div className="entry-text">{e.value.text}</div>
       <TypedSummary entry={e} />
       <div className="entry-meta">
-        <span className="chip scope">{e.scope}</span>
+        <span className="chip scope">{scopeLabel(e)}</span>
+        {conflict && (
+          <span
+            className="chip warn"
+            title="Your teams disagree and neither outranks the other, so your agents get both. Your own entry for this key settles it."
+          >
+            conflicts with team {conflict.join(", team ")}
+          </span>
+        )}
         {e.key && <span className="chip">key {e.key}</span>}
         {formLabel(e) && <span className="chip form">{formLabel(e)}</span>}
         {e.source.startsWith(SOURCE_PREFIX) && (
@@ -247,6 +299,11 @@ function EntryRow(props: {
         {props.onShowReads && (
           <button className="link" onClick={props.onShowReads}>
             Who read this
+          </button>
+        )}
+        {conflict && props.onSettle && (
+          <button className="link" title="Add your own entry with this key; it wins over both teams" onClick={props.onSettle}>
+            Settle with my own entry
           </button>
         )}
         {editable ? (
