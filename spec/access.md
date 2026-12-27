@@ -85,8 +85,10 @@ verifies it against the configured keys and fetches nothing.
 | `hive` | the configured hive |
 | `exp`, `nbf` | `nbf <= now + 60 s`, `now - 60 s < exp` |
 | `colony`, `agent`, `run` | present; `colony` and `agent` match `profile.ValidID` |
+| `aud` | the JSON string `steward`. A missing `aud`, a list (even `["steward"]`) and any other value, such as `hived`, `vibed`, `mindd` or `tool:<colony>/<tool>`, are refused |
+| `onBehalfOf`, `onBehalfOfIss` | both or neither; one without the other is refused |
 | binding | an `approved` key with origin `hived` and `hived = {hive, colony, agent}` from the claims |
-| `onBehalfOf` (optional) | if present, equals the binding owner's OIDC `sub` |
+| `onBehalfOf`, `onBehalfOfIss` (optional) | if present, equal the binding owner's OIDC `sub` and `iss` |
 
 A token failing a check is an unknown credential, except a matching but
 `pending` or `revoked` binding, which is treated like a key in that

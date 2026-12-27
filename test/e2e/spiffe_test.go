@@ -27,7 +27,7 @@ import (
 func runToken(t *testing.T, key paseto.V4AsymmetricSecretKey, kid, hive string) string {
 	t.Helper()
 	claims, _ := json.Marshal(map[string]any{"use": "run", "hive": hive, "colony": "research", "agent": "profile-lane",
-		"agentVersion": "1.2.0", "run": "run-7", "attempt": 1})
+		"agentVersion": "1.2.0", "run": "run-7", "attempt": 1, "aud": "steward"})
 	footer, _ := json.Marshal(map[string]string{"kid": kid})
 	tok, err := paseto.NewTokenFromClaimsJSON(claims, footer)
 	if err != nil {

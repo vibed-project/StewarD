@@ -92,8 +92,9 @@ func ofUser(ctx context.Context, r Reader, a Authentication) (store.User, Authen
 }
 
 // authenticateRun maps a verified run token to its binding (ADR-0015).
-// A token that fails a check, has no binding, or names another user in
-// onBehalfOf is unknown. So is a token of a hive with a SPIFFE ID that
+// A token that fails a check, has no binding, or names another person in
+// onBehalfOf and onBehalfOfIss is unknown: a person is their OIDC
+// (issuer, subject), so both must equal the bound user's. So is a token of a hive with a SPIFFE ID that
 // did not come over mTLS from that ID, and any token over mTLS from
 // another peer (ADR-0021).
 func (s SharedKeys) authenticateRun(ctx context.Context, r Reader, token, agentID string) (Authentication, error) {
@@ -128,7 +129,7 @@ func (s SharedKeys) authenticateRun(ctx context.Context, r Reader, token, agentI
 	if err != nil || a.Key == nil {
 		return a, err
 	}
-	if c.OnBehalfOf != "" && c.OnBehalfOf != u.Subject {
+	if c.OnBehalfOf != "" && (c.OnBehalfOf != u.Subject || c.OnBehalfOfIss != u.Issuer) {
 		return Authentication{Check: KeyUnknown}, nil
 	}
 	return a, nil

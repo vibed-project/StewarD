@@ -13,8 +13,8 @@ import (
 
 // keeper signs run tokens the way hiveD's Keeper does
 // (hiveD/internal/identity/token.go): claims use, hive, colony, agent,
-// agentVersion, run, session, attempt; iss hived-keeper; kid in the
-// footer.
+// agentVersion, run, session, attempt; aud steward; iss hived-keeper;
+// kid in the footer.
 type keeper struct {
 	hive, kid string
 	key       paseto.V4AsymmetricSecretKey
@@ -40,7 +40,7 @@ type tokenOpts struct {
 func (k keeper) sign(t *testing.T, o tokenOpts) string {
 	t.Helper()
 	c := map[string]any{"use": "run", "hive": k.hive, "colony": "research", "agent": "profile-lane",
-		"agentVersion": "1.2.0", "run": "run-42", "session": "s-1", "attempt": 1}
+		"agentVersion": "1.2.0", "run": "run-42", "session": "s-1", "attempt": 1, "aud": RunTokenAudience}
 	for key, v := range o.claims {
 		if v == nil {
 			delete(c, key)
@@ -93,7 +93,8 @@ func TestRunTokenVerify(t *testing.T) {
 		c.Run != "run-42" || c.Client() != "hived:profile-lane@1.2.0" || c.OnBehalfOf != "" {
 		t.Fatalf("valid token = %+v, %v", c, err)
 	}
-	if c, err := v.Verify(acme.sign(t, tokenOpts{claims: map[string]any{"onBehalfOf": "ada"}})); err != nil || c.OnBehalfOf != "ada" {
+	if c, err := v.Verify(acme.sign(t, tokenOpts{claims: map[string]any{"onBehalfOf": "ada", "onBehalfOfIss": "https://idp"}})); err != nil ||
+		c.OnBehalfOf != "ada" || c.OnBehalfOfIss != "https://idp" {
 		t.Errorf("onBehalfOf = %+v, %v", c, err)
 	}
 	stranger := paseto.NewV4AsymmetricSecretKey()
@@ -113,6 +114,19 @@ func TestRunTokenVerify(t *testing.T) {
 		"tampered":                     tok[:len(tok)-8] + "AAAAAAAA",
 		"too large":                    RunTokenPrefix + strings.Repeat("A", maxRunTokenBytes),
 		"not a run token":              "stwd_abc",
+		"no audience":                  acme.sign(t, tokenOpts{claims: map[string]any{"aud": nil}}),
+		"empty audience":               acme.sign(t, tokenOpts{claims: map[string]any{"aud": ""}}),
+		"audience as a list":           acme.sign(t, tokenOpts{claims: map[string]any{"aud": []string{"steward"}}}),
+		"audience list of two":         acme.sign(t, tokenOpts{claims: map[string]any{"aud": []string{"steward", "mindd"}}}),
+		"audience not a string":        acme.sign(t, tokenOpts{claims: map[string]any{"aud": 1}}),
+		"audience of another case":     acme.sign(t, tokenOpts{claims: map[string]any{"aud": "StewarD"}}),
+		"token for the Keeper":         acme.sign(t, tokenOpts{claims: map[string]any{"aud": "hived"}}),
+		"token for vibeD":              acme.sign(t, tokenOpts{claims: map[string]any{"aud": "vibed"}}),
+		"token for mindD":              acme.sign(t, tokenOpts{claims: map[string]any{"aud": "mindd"}}),
+		"token for routeD":             acme.sign(t, tokenOpts{claims: map[string]any{"aud": "routed"}}),
+		"token for a Tool":             acme.sign(t, tokenOpts{claims: map[string]any{"aud": "tool:acme/x"}}),
+		"onBehalfOf without issuer":    acme.sign(t, tokenOpts{claims: map[string]any{"onBehalfOf": "ada"}}),
+		"onBehalfOfIss without sub":    acme.sign(t, tokenOpts{claims: map[string]any{"onBehalfOfIss": "https://idp"}}),
 	}
 	for name, tok := range tests {
 		if _, err := v.Verify(tok); err == nil {
@@ -190,8 +204,14 @@ func TestSharedKeysWithRunTokens(t *testing.T) {
 	if a.Key == nil || a.Key.ID != k.ID || a.Key.AgentID != "mind-profile" || a.Client != "hived:profile-lane@1.2.0" || a.SessionID != "run-42" {
 		t.Errorf("bound: %+v", a)
 	}
-	check("onBehalfOf the bound user", acme.sign(t, tokenOpts{claims: map[string]any{"onBehalfOf": "ada"}}), KeyApproved, owner)
-	check("onBehalfOf another user", acme.sign(t, tokenOpts{claims: map[string]any{"onBehalfOf": "bo"}}), KeyUnknown, "")
+	obo := func(iss, sub string) string {
+		return acme.sign(t, tokenOpts{claims: map[string]any{"onBehalfOf": sub, "onBehalfOfIss": iss}})
+	}
+	check("onBehalfOf the bound user", obo("https://idp", "ada"), KeyApproved, owner)
+	check("onBehalfOf another user", obo("https://idp", "bo"), KeyUnknown, "")
+	check("onBehalfOf the same sub at another issuer", obo("https://other-idp", "ada"), KeyUnknown, "")
+	check("onBehalfOf without its issuer", acme.sign(t, tokenOpts{claims: map[string]any{"onBehalfOf": "ada"}}), KeyUnknown, "")
+	check("token for mindD", acme.sign(t, tokenOpts{claims: map[string]any{"aud": "mindd"}}), KeyUnknown, "")
 	check("other colony", acme.sign(t, tokenOpts{claims: map[string]any{"colony": "ops"}}), KeyUnknown, "")
 	check("stdio agent mismatch", tok, KeyApproved, owner) // HTTP: the binding decides the agent
 	if a, _ := auth.Authenticate(ctx, s, tok, "someone-else"); a.Check != KeyWrongAgent {
@@ -269,7 +289,8 @@ func TestSharedKeysWithSPIFFE(t *testing.T) {
 		{"expired over mTLS", acmeID, acme.sign(t, tokenOpts{exp: time.Now().Add(-2 * time.Minute)}), KeyUnknown},
 		{"wrong issuer over mTLS", acmeID, acme.sign(t, tokenOpts{iss: "someone"}), KeyUnknown},
 		{"unknown kid over mTLS", acmeID, acme.sign(t, tokenOpts{kid: "k9"}), KeyUnknown},
-		{"onBehalfOf another user over mTLS", acmeID, acme.sign(t, tokenOpts{claims: map[string]any{"onBehalfOf": "bo"}}), KeyUnknown},
+		{"onBehalfOf another user over mTLS", acmeID, acme.sign(t, tokenOpts{claims: map[string]any{"onBehalfOf": "bo", "onBehalfOfIss": "https://idp"}}), KeyUnknown},
+		{"token for vibeD over mTLS", acmeID, acme.sign(t, tokenOpts{claims: map[string]any{"aud": "vibed"}}), KeyUnknown},
 	} {
 		a, err := auth.Authenticate(WithPeer(ctx, c.peer), s, c.cred, "")
 		if err != nil || a.Check != c.want {

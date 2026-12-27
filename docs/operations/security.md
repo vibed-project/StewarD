@@ -92,7 +92,8 @@ provider; agents present a key a user issued, or a hiveD run token.
 | Login is forged or replayed | Authorization code flow with PKCE, a one-time `state` and a `nonce`; the ID token's issuer, audience, expiry and signature are checked |
 | A session cookie is stolen by a web page or sent over plain HTTP | `Secure`, `HttpOnly`, `SameSite=Lax`; cross-origin protection on state-changing requests; https only, except on localhost |
 | DNS rebinding or a forged Host header | Every request must address `public_url`'s host (403 `forbidden_host`) |
-| A forged or replayed hiveD token | Signature by a configured Keeper key for that hive, issuer, `use`, expiry with 60 s skew, and an approved binding. An `onBehalfOf` claim must name the bound user |
+| A forged or replayed hiveD token | Signature by a configured Keeper key for that hive, issuer, `use`, expiry with 60 s skew, and an approved binding. `onBehalfOf` and `onBehalfOfIss` must name the bound user, by subject and issuer |
+| A hiveD token minted for another service is replayed here | `aud` must be exactly `steward`: a token for the Keeper, vibeD, mindD, routeD or a Tool, or one without `aud`, is refused, so a tool server that receives a Run token cannot read profiles with it |
 | A stolen hiveD token used from another machine | Optional: with [SPIFFE](../reference/configuration.md#spiffe-workload-identity) and the hive's `spiffe_id`, its tokens are accepted only over mTLS from the Keeper's SVID; any other peer fails the handshake |
 | A database dump leaks credentials | Client keys, session ids and login states are stored as SHA-256 hashes only. The database URL and client secret come from files or environment, and are never logged |
 | A database dump or backup reveals what people wrote | With a master key configured, entries, suggestions and agents' reasons are stored encrypted (AES-256-GCM), each bound to its owner and record. Changed or swapped content fails the read |

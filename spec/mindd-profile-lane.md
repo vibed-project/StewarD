@@ -16,7 +16,7 @@ agents learned, and offers what concerns the user back as suggestions.
 |---|---|
 | Server | A shared StewarD ([shared-mode.md](shared-mode.md)) with `trusted_issuers` for the hive |
 | Transport | MCP over HTTP at `<public_url>/mcp` ([mcp.md](mcp.md)) |
-| Credential | `Authorization: Bearer <run token>`: the hiveD run token the caller sent to mindd-context, forwarded unchanged. mindD holds no StewarD key |
+| Credential | `Authorization: Bearer <run token>`: a hiveD run token with `aud: steward`, which the caller sent to mindd-context, forwarded unchanged. mindD holds no StewarD key. A token minted for mindD (`aud: mindd`) or for a Tool is refused by StewarD, so the Keeper must mint one for StewarD, for example as a Tool credential with `runToken: {audience: steward}` |
 | Tool | `resolve` with `{"purpose": ...}` |
 | Workspace | None: mindD sends no `X-Steward-Workspace`, so `workspace:` entries are not delivered |
 | When | At most once per Recall that runs the profile lane |
@@ -109,10 +109,13 @@ needs them.
 
 ## Security notes
 
-- The run token mindd-context forwards is the bearer hiveD issued for
-  the Run, so it works at StewarD and at mindD alike. That is accepted:
-  run tokens live at most an hour, and the user's grant limits what any
-  holder reads.
+- The run token mindd-context forwards is minted for StewarD (`aud:
+  steward`), so it works at StewarD and nowhere else, and a token meant
+  for mindD itself (`aud: mindd`) is refused at StewarD. Whoever holds
+  the forwarded token, mindD included, can read the profile with it
+  until it expires. That is accepted: run tokens live at most an hour
+  (5 minutes when the Tool Broker mints them), and the user's grant
+  limits what any holder reads.
 - Restricted entries reach mindD only if the user's grant for that
   agent includes them. Because mindD stores no profile items, they
   leave mindD with the Recall.
