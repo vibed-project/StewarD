@@ -15,7 +15,7 @@ archive per platform and a `SHA256SUMS` file. Download yours, check it
 and put `stewardd` on your `PATH`:
 
 ```sh
-VERSION=0.2.0
+VERSION=0.3.0
 OS=$(uname -s | tr A-Z a-z)                              # linux or darwin
 ARCH=$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/') # amd64 or arm64
 NAME=stewardd_${VERSION}_${OS}_${ARCH}
@@ -32,8 +32,8 @@ stewardd version
 ```
 
 ```
-stewardd_0.2.0_linux_amd64.tar.gz: OK
-stewardd v0.2.0 (commit …, built …)
+stewardd_0.3.0_linux_amd64.tar.gz: OK
+stewardd v0.3.0 (commit …, built …)
 ```
 
 From 0.2.0 on, `SHA256SUMS` is also signed by the repository's release
@@ -111,7 +111,7 @@ linux/arm64, signed with [cosign](https://docs.sigstore.dev/) by the
 release workflow. To check the signature:
 
 ```sh
-cosign verify ghcr.io/vibed-project/stewardd:0.2.0 \
+cosign verify ghcr.io/vibed-project/stewardd:0.3.0 \
   --certificate-identity-regexp '^https://github.com/vibed-project/StewarD/.github/workflows/release.yml@refs/tags/v' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```

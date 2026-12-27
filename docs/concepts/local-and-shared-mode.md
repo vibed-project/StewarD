@@ -72,4 +72,6 @@ local profile along, see
 ## Not in shared mode yet
 
 Several organizations per deployment (planned) and several users per
-hiveD agent (waiting for hiveD).
+hiveD agent: a binding is one user's, and a Run that hiveD marks as
+acting for someone else gets nothing
+([One user per agent](../guides/hived-agents.md#one-user-per-agent)).
