@@ -60,16 +60,15 @@ or the spec must be changed in the same commit.
 
 ## Milestones
 
-M1–M7 are complete; the latest release is 0.2.0. M9, several teams per
-user (ADR-0023), is complete: `identity.RoleConfig.Map` returns every
+M1–M9 are complete; the latest release is 0.3.0. M9, several teams per
+user (ADR-0023), ended with 0.3.0: `identity.RoleConfig.Map` returns every
 team, `store.User.TeamIDs` is stored in `user_teams` (SQLite 0010,
 Postgres 0012; `users.team_id` is written only for exactly one team and
 goes in a later release), `resolve.Owners` reads every team, and
 `profile.Merge` delivers same-key entries of different teams side by
 side with `Conflict` (`leaders`). Views carry `team_id` and `conflict`;
 the web UI marks conflicts (`teamConflicts` in `ProfileView.tsx`). M10,
-several orgs per deployment, is planned. M8 is complete apart from the
-0.3.0 release:
+several orgs per deployment, is planned. M8, which ended with 0.3.0, is
 encryption at rest in shared mode, decided in ADR-0020 and specified in
 [spec/encryption.md](spec/encryption.md). `internal/seal` has the keys
 and the sealed format; the Postgres driver seals entry, suggestion and
@@ -104,9 +103,10 @@ migration 0007, Postgres only) and import (`internal/importer`,
 `stewardd import`, `POST /v1/import`; SQLite migration 0007, Postgres
 0008; spaces via `importer.ImportSpace`, `POST /v1/org/import`) are
 implemented. The mindD profile lane is specified in
-`spec/mindd-profile-lane.md` (mindD implements it). Several users per
-hiveD agent (ADR-0015 amended) waits for hiveD to agree on the
-`onBehalfOf` claim; it has no milestone until then. M4 added, per ADR-0013..0016 and
+`spec/mindd-profile-lane.md` (mindD implements it). hiveD sends
+`onBehalfOf` and `onBehalfOfIss` from v0.5.0; StewarD only checks that
+they name the bound user (`identity` authenticator). Several users per
+hiveD agent (ADR-0015 amended) has no milestone. M4 added, per ADR-0013..0016 and
 [spec/shared-mode.md](spec/shared-mode.md): a Postgres driver behind
 `internal/store`, OIDC sign-in with server-side sessions, org and team
 entries edited by admins and read by members, keys issued per user,

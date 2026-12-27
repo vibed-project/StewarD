@@ -11,7 +11,7 @@ this context asks StewarD for it, and StewarD records each read in an
 append-only, hash-chained ledger, so you can always see which agent read
 what, when, and for what purpose.
 
-> **Status: pre-alpha, latest release 0.2.0.** M1 (local MVP), M2 (consent and identity) and
+> **Status: pre-alpha, latest release 0.3.0.** M1 (local MVP), M2 (consent and identity) and
 > M3 (proposals and typed contracts) are complete for one user on one
 > machine: per-client keys you approve, grants per agent, typed
 > expectations and boundaries, and agents that suggest changes you
@@ -21,7 +21,13 @@ what, when, and for what purpose.
 > [export, import and erase your data](docs/guides/export-your-data.md),
 > and M7 adds [approval rules](docs/guides/approval-rules.md): small
 > suggestions from an agent you choose are saved without asking, and you
-> can undo them. See [Limits](#limits).
+> can undo them. In shared mode, M8 adds
+> [encryption at rest](docs/guides/encryption-at-rest.md) and M9 lets a
+> user be in several teams. Two options are off by default: a
+> [SPIFFE mTLS listener](docs/guides/hived-agents.md#over-spiffe-mtls)
+> for hiveD Keepers and a
+> [central policy decision point](docs/guides/policy-decision-point.md).
+> See [Limits](#limits).
 
 ## What it is, and what it is not
 
@@ -204,13 +210,14 @@ UI and REST API (`admin.token`) sits next to it; client keys are in
   are delivered to agents, and `check_outcome` checks what an agent
   reports about its own result. Whether the agent follows them, or
   reports honestly, is up to the agent.
-- **Shared mode** serves one organization per deployment and one team
-  per user, and its operator can read every profile. Encryption at rest
+- **Shared mode** serves one organization per deployment, and its
+  operator can read every profile. Encryption at rest
   ([guide](docs/guides/encryption-at-rest.md))
   protects the database and its backups, not against the operator. The image is `ghcr.io/vibed-project/stewardd`.
 - **One user per hiveD agent.** A bound hiveD agent reads the profile
-  of the user who bound it on every Run. Several users per agent need
-  hiveD's `onBehalfOf` claim, which hiveD has not agreed on yet.
+  of the user who bound it. A Run whose `onBehalfOf` names someone else
+  gets nothing; a Run without the claim reads the binding user's
+  profile. Several users per agent are not built.
 - **Approval rules trust the agent.** A rule saves an agent's small
   suggestions without asking you; what the agent read can steer them.
   Rules never cover boundaries, deletes or restricted entries, stay in

@@ -131,9 +131,9 @@ to end against Postgres (`make test-e2e`).
   (by OIDC subject), but never the content. Its outage stops every
   agent's reads, and with `cache_ttl` a policy change applies only after
   that time. It is not asked for suggestions or checks.
-- **A hiveD agent without `onBehalfOf` acts for its binding.** Every Run
-  of a bound hiveD agent reads its user's profile, whoever started the
-  Run, until hiveD sends the claim.
+- **A hiveD agent without `onBehalfOf` acts for its binding.** hiveD
+  sends the claim from v0.5.0 when a Run acts for a person; a Run that
+  acts for nobody still reads the binding user's profile.
 - **An org admin can erase a disabled user's data.** Disabling and
   erasing are two steps, but both are the org admin's call. The
   `erasures` table keeps who did it.

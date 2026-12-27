@@ -7,15 +7,50 @@ web UI may change in a minor version.
 
 ## Unreleased
 
+Nothing yet.
+
+## 0.3.0 — 2026-12-27
+
+Shared mode can now store profiles encrypted, and a user can be in
+several teams. Two options, both off by default, connect StewarD to the
+rest of a platform: a SPIFFE mTLS listener for hiveD Keepers and a
+central policy decision point. hiveD Run tokens must now be minted for
+StewarD.
+
+Install: `stewardd` for Linux and macOS (amd64, arm64) below, or the
+image `ghcr.io/vibed-project/stewardd:0.3.0`. See docs/install.md.
+
+Upgrading from 0.2.0: hiveD first. StewarD 0.3.0 accepts a hiveD Run
+token only if its `aud` is the single string `steward`, and hiveD's
+Keeper sends it from hiveD v0.5.0. Upgrade the Keeper to v0.5.0 before
+or together with StewarD; an older Keeper's Runs get nothing. A token
+with `onBehalfOf` must also carry `onBehalfOfIss`. Then back up and
+replace the binary or image. The database migrates when 0.3.0 opens it
+(SQLite schema 10, Postgres 12), and 0.2.0 refuses it afterwards.
+`/v1/me` and the users list gain `team_ids`; `team_id` is deprecated
+and is null for a user in several teams. A sign-in that was refused
+with `ambiguous_team` now succeeds, as a member of all its teams.
+Agents, grants, keys, ledgers and exports keep working. Encryption,
+SPIFFE and the PDP stay off until you configure them.
+
+Not yet: several organizations per deployment, several users per hiveD
+agent (a binding is still one user's, and a Run on behalf of someone
+else gets nothing), the HCP mapping.
+
+### hiveD Run tokens
+
 - **Breaking: hiveD run tokens need `aud: steward`.** StewarD now
   refuses a run token unless its `aud` claim is the single string
   `steward`, as hiveD's token contract requires. Tokens without `aud`
   (from Keepers before the claim), with a list, or minted for another
   service (`hived`, `vibed`, `mindd`, `routed`, `tool:<colony>/<tool>`)
-  are unknown credentials. hiveD sends `aud` from its next release
-  after v0.4.0: upgrade the Keeper before or together with StewarD.
+  are unknown credentials. hiveD sends `aud` from v0.5.0: upgrade
+  the Keeper before or together with StewarD.
   `onBehalfOf` now needs `onBehalfOfIss`, and both must match the bound
   user's OIDC subject and issuer; one without the other is refused.
+
+### M8: encryption at rest
+
 - **Encryption at rest in shared mode (M8, ADR-0020).** With
   `encryption.key_file` (Helm: `encryption.existingSecret`), entry
   values and schemas, suggestion drafts and reasons, and access request
@@ -24,6 +59,9 @@ web UI may change in a minor version.
   stored; the master key can be changed. Off by default, with a warning
   at start. Migration: Postgres 0010. New guide: *Encrypt profiles at
   rest*.
+
+### Options: SPIFFE and a policy decision point
+
 - **SPIFFE workload identity, optional (#26, ADR-0021).** With a
   `spiffe` block (Helm: `spiffe.enabled`), `serve` gets an X.509-SVID
   from the SPIFFE Workload API and opens a second listener that serves
@@ -41,6 +79,9 @@ web UI may change in a minor version.
   Off by default: without `pdp`, StewarD makes no authorization call.
   Migrations: SQLite 0009, Postgres 0011. New guide: *Ask a central
   policy decision point*.
+
+### M9: several teams per user
+
 - **Several teams per user (M9, ADR-0023).** A sign-in whose groups map
   to more than one team now succeeds, where it was refused with
   `ambiguous_team`, and a group may map to several teams. Agents get the
@@ -51,6 +92,9 @@ web UI may change in a minor version.
   deprecated. Migrations: SQLite 0010, Postgres 0012. In the web UI,
   team entries name their team, entries in a conflict are marked, and
   **Settle with my own entry** starts the entry that resolves it.
+
+### Errors
+
 - **Internal failures are logged and not shown to agents.** An MCP tool
   that fails for a reason that is not about the request now returns a
   general error instead of StewarD's own error text, and the REST API
