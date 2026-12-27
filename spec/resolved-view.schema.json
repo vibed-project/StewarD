@@ -133,6 +133,17 @@
               "type": "string"
             },
             "description": "Boundaries this one replaced because it is at least as strict (ADR-0010)."
+          },
+          "team_id": {
+            "type": "string",
+            "description": "Shared mode, team entries only: the team the entry comes from (M9, ADR-0023)."
+          },
+          "conflict": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Only when team entries of several teams have the same category and key and nothing stronger does: the ids of the other delivered entries in the conflict, sorted (M9, merge-rules.md#several-teams)."
           }
         }
       }
