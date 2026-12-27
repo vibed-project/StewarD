@@ -194,6 +194,12 @@ export interface Me {
 export type Space = { kind: "own" } | { kind: "org" } | { kind: "team"; team: string };
 export const OWN: Space = { kind: "own" };
 
+/** The team of a shared-mode team entry, from its owner (ADR-0023). */
+export const teamOf = (e: Pick<Entry, "scope" | "owner_id">) =>
+  e.scope === "team" && e.owner_id.startsWith("team:") ? e.owner_id.slice(5) : "";
+/** The scope as the UI shows it: team entries name their team. */
+export const scopeLabel = (e: Pick<Entry, "scope" | "owner_id">) => (teamOf(e) ? `team ${teamOf(e)}` : e.scope);
+
 export const isOrgAdmin = (u?: User) => !!u?.roles.includes("org_admin");
 export const isTeamAdmin = (u: User | undefined, team: string) => !!u?.roles.includes("team_admin:" + team);
 

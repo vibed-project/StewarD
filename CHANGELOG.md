@@ -39,7 +39,9 @@ web UI may change in a minor version.
   user has none, both are delivered, each with `team_id` and with the
   other in a new `conflict` field. `/v1/me` and the users list gain
   `team_ids`; `team_id` is null for a user in several teams and is
-  deprecated. Migrations: SQLite 0010, Postgres 0012.
+  deprecated. Migrations: SQLite 0010, Postgres 0012. In the web UI,
+  team entries name their team, entries in a conflict are marked, and
+  **Settle with my own entry** starts the entry that resolves it.
 - **Internal failures are logged and not shown to agents.** An MCP tool
   that fails for a reason that is not about the request now returns a
   general error instead of StewarD's own error text, and the REST API
