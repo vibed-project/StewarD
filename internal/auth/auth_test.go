@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -107,7 +108,7 @@ func TestLoginCreatesUserAndSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if u.OwnerID != identity.UserOwnerID(f.idp.URL, "ada") || u.Name != "Ada" || u.TeamID != "platform" ||
+	if u.OwnerID != identity.UserOwnerID(f.idp.URL, "ada") || u.Name != "Ada" || u.SoleTeam() != "platform" ||
 		!slices.Equal(u.Roles, []string{"org_admin", "team_admin:platform"}) || u.Issuer != f.idp.URL || u.Subject != "ada" {
 		t.Fatalf("user = %+v", u)
 	}
@@ -126,8 +127,18 @@ func TestLoginCreatesUserAndSession(t *testing.T) {
 	// A second login updates team and roles from the new groups.
 	_, u2, err := f.signIn(t, oidcfake.Identity{Subject: "ada", Claims: map[string]any{"preferred_username": "ada.l"},
 		Groups: []string{"steward-users", "team-data"}})
-	if err != nil || u2.OwnerID != u.OwnerID || u2.TeamID != "data" || len(u2.Roles) != 0 || u2.Name != "ada.l" {
+	if err != nil || u2.OwnerID != u.OwnerID || u2.SoleTeam() != "data" || len(u2.Roles) != 0 || u2.Name != "ada.l" {
 		t.Errorf("second login = %+v, %v", u2, err)
+	}
+	// Groups of two teams make a member of both (ADR-0023); leaving one
+	// takes effect at the next login.
+	_, u3, err := f.signIn(t, oidcfake.Identity{Subject: "ada", Groups: []string{"steward-users", "team-data", "platform-leads"}})
+	if err != nil || fmt.Sprint(u3.TeamIDs) != "[data platform]" || fmt.Sprint(u3.Roles) != "[team_admin:platform]" {
+		t.Errorf("two teams = %+v, %v", u3, err)
+	}
+	stored, _ := f.st.GetUser(ctx, u.OwnerID)
+	if fmt.Sprint(stored.TeamIDs) != "[data platform]" {
+		t.Errorf("stored teams = %v", stored.TeamIDs)
 	}
 }
 
@@ -153,7 +164,6 @@ func TestLoginRefusals(t *testing.T) {
 	}{
 		{"not in allowed groups", oidcfake.Identity{Subject: "eve", Groups: []string{"team-data"}}, "not_allowed"},
 		{"no groups claim", oidcfake.Identity{Subject: "eve"}, "not_allowed"},
-		{"two teams", oidcfake.Identity{Subject: "cy", Groups: []string{"steward-users", "team-data", "team-platform"}}, "ambiguous_team"},
 		{"disabled", oidcfake.Identity{Subject: "bo", Name: "Bo B.", Groups: []string{"steward-users"}}, "disabled"},
 	}
 	for _, tt := range tests {
@@ -311,7 +321,7 @@ func TestLoginExtraScopes(t *testing.T) {
 		t.Errorf("scope = %q", got)
 	}
 	_, user, err := with.signIn(t, ada)
-	if err != nil || user.TeamID != "data" || !slices.Equal(user.Roles, []string{"org_admin"}) {
+	if err != nil || user.SoleTeam() != "data" || !slices.Equal(user.Roles, []string{"org_admin"}) {
 		t.Errorf("with the groups scope = %+v, %v", user, err)
 	}
 }
@@ -333,7 +343,7 @@ func TestNewLoginChecksConfig(t *testing.T) {
 	st, _ := sqlite.Open(ctx, filepath.Join(t.TempDir(), "s.db"), sqlite.Options{})
 	defer st.Close()
 	bad := roles
-	bad.Teams = map[string]identity.TeamGroups{"a": {Members: []string{"g"}}, "b": {Members: []string{"g"}}}
+	bad.Teams = map[string]identity.TeamGroups{"a": {Members: []string{""}}}
 	for name, cfg := range map[string]Config{
 		"no issuer":       {ClientID: "steward", RedirectURL: "https://x/cb"},
 		"no redirect":     {Issuer: idp.URL, ClientID: "steward"},

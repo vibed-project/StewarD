@@ -58,7 +58,7 @@ trusted_issuers:
 | `oidc.allowed_groups` | any user | Only members of these groups may sign in. |
 | `oidc.extra_scopes` | none | Scopes to request besides `openid` and `profile`, such as `groups` for providers that send groups only when asked (Dex, Okta). Each a valid OAuth scope token, named once. |
 | `roles.org_admin` | | Groups whose members are org admins. |
-| `roles.teams.<team>.members`, `.admins` | | Per team id, the groups of its members and of its admins. A group maps to one team only. |
+| `roles.teams.<team>.members`, `.admins` | | Per team id, the groups of its members and of its admins. A group may map to several teams; a user is in every team their groups name. |
 | `encryption.key_file` | off | File with the master key for [encryption at rest](#encryption-at-rest): 32 random bytes in base64. |
 | `encryption.additional_key_files` | none | Other master keys to accept, while the master key is being changed. |
 | `pdp.url` | off | AuthZEN base URL of a [policy decision point](#policy-decision-point) asked before agents receive entries. https, or http on localhost. |

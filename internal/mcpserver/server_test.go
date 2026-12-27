@@ -441,3 +441,25 @@ func TestRenderWithheld(t *testing.T) {
 		t.Errorf("without a policy: %q", out)
 	}
 }
+
+// Team entries name their team, and conflicting ones say so (ADR-0023).
+func TestRenderTeams(t *testing.T) {
+	out := Render(resolve.View{AgentID: "a", AccessEventID: "E", Access: resolve.Access{Decision: ledger.DecisionDelivered},
+		Entries: []resolve.Entry{
+			{ID: "P", Version: 1, Scope: profile.TeamScope(), Category: profile.CategoryStyle, Key: "tone", Value: profile.Value{Text: "Terse."}, TeamID: "platform", Conflict: []string{"D"}},
+			{ID: "D", Version: 2, Scope: profile.TeamScope(), Category: profile.CategoryStyle, Key: "tone", Value: profile.Value{Text: "Friendly."}, TeamID: "data", Conflict: []string{"P"}},
+			{ID: "U", Version: 1, Scope: profile.UserScope(), Category: profile.CategoryContext, Value: profile.Value{Text: "Go."}},
+		}})
+	for _, want := range []string{
+		"- Terse. [team platform] (id P, version 1)\n  Conflicts with D from another of the user's teams; the user has not said which applies.\n",
+		"- Friendly. [team data] (id D, version 2)\n  Conflicts with P",
+		"- Go. [user] (id U, version 1)\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("render lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Count(out, "Conflicts") != 2 {
+		t.Errorf("render = %s", out)
+	}
+}

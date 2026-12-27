@@ -128,9 +128,8 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 
 // refusals are the login error page texts per refusal code.
 var refusals = map[string]string{
-	"not_allowed":    "Your account is not in a group that may use this StewarD. Ask your administrator.",
-	"ambiguous_team": "Your groups map to more than one StewarD team. Ask your administrator to fix the group mapping.",
-	"disabled":       "Your StewarD account is disabled. Ask your administrator.",
+	"not_allowed": "Your account is not in a group that may use this StewarD. Ask your administrator.",
+	"disabled":    "Your StewarD account is disabled. Ask your administrator.",
 }
 
 func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
@@ -184,10 +183,12 @@ func loginPage(w http.ResponseWriter, status int, msg string) {
 
 // ---- me and users
 
-// userView is a user as the API shows it: team_id null for no team.
+// userView is a user as the API shows it. team_id, deprecated since M9,
+// is the team when there is exactly one, else null (ADR-0023).
 type userView struct {
 	OwnerID     string    `json:"owner_id"`
 	Name        string    `json:"name"`
+	TeamIDs     []string  `json:"team_ids"`
 	TeamID      *string   `json:"team_id"`
 	Roles       []string  `json:"roles"`
 	Disabled    bool      `json:"disabled"`
@@ -196,10 +197,13 @@ type userView struct {
 }
 
 func viewUser(u store.User) userView {
-	v := userView{OwnerID: u.OwnerID, Name: u.Name, Roles: u.Roles, Disabled: u.Disabled,
+	v := userView{OwnerID: u.OwnerID, Name: u.Name, TeamIDs: u.TeamIDs, Roles: u.Roles, Disabled: u.Disabled,
 		CreatedAt: u.CreatedAt, LastLoginAt: u.LastLoginAt}
-	if u.TeamID != "" {
-		v.TeamID = &u.TeamID
+	if t := u.SoleTeam(); t != "" {
+		v.TeamID = &t
+	}
+	if v.TeamIDs == nil {
+		v.TeamIDs = []string{}
 	}
 	if v.Roles == nil {
 		v.Roles = []string{}
@@ -330,7 +334,7 @@ func (h *Handler) teamSpace(r *http.Request) (spaceRef, error) {
 	}
 	u := userOf(r)
 	return spaceRef{owner: profile.TeamOwner(id), kind: profile.ScopeTeam,
-		canRead:   u.TeamID == id || hasRole(u, identity.RoleOrgAdmin),
+		canRead:   slices.Contains(u.TeamIDs, id) || hasRole(u, identity.RoleOrgAdmin),
 		canWrite:  hasRole(u, identity.RoleTeamAdminPrefix+id),
 		writeRole: "admins of team " + id}, nil
 }

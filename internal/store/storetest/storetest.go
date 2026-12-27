@@ -1039,31 +1039,39 @@ func testUsers(t *testing.T, h Harness) {
 		t.Fatalf("missing user: %v", err)
 	}
 	u, err := s.UpsertUser(ctx, store.User{OwnerID: "user:a", Issuer: "https://idp", Subject: "a", Name: "Ada",
-		TeamID: "platform", Roles: []string{"team_admin:platform"}})
+		TeamIDs: []string{"platform", "data"}, Roles: []string{"team_admin:platform"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if u.Disabled || u.TeamID != "platform" || len(u.Roles) != 1 || u.CreatedAt.IsZero() || !u.CreatedAt.Equal(u.LastLoginAt) {
+	if u.Disabled || fmt.Sprint(u.TeamIDs) != "[data platform]" || u.SoleTeam() != "" || len(u.Roles) != 1 || u.CreatedAt.IsZero() || !u.CreatedAt.Equal(u.LastLoginAt) {
 		t.Fatalf("created = %+v", u)
 	}
 	if _, err := s.SetUserDisabled(ctx, "user:a", true); err != nil {
 		t.Fatal(err)
 	}
-	// A later login updates name, team, roles and last login; it keeps
-	// created_at and the disabled flag.
+	// A later login updates name, teams (as a set), roles and last login;
+	// it keeps created_at and the disabled flag.
+	one, err := s.UpsertUser(ctx, store.User{OwnerID: "user:a", Issuer: "https://idp", Subject: "a", Name: "Ada", TeamIDs: []string{"data"}})
+	if err != nil || fmt.Sprint(one.TeamIDs) != "[data]" || one.SoleTeam() != "data" {
+		t.Fatalf("left platform = %+v %v", one, err)
+	}
 	again, err := s.UpsertUser(ctx, store.User{OwnerID: "user:a", Issuer: "https://idp", Subject: "a", Name: "Ada L."})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if again.Name != "Ada L." || again.TeamID != "" || len(again.Roles) != 0 || again.Roles == nil ||
+	if again.Name != "Ada L." || again.TeamIDs == nil || len(again.TeamIDs) != 0 || len(again.Roles) != 0 || again.Roles == nil ||
 		!again.Disabled || !again.CreatedAt.Equal(u.CreatedAt) || !again.LastLoginAt.After(u.LastLoginAt) {
 		t.Errorf("updated = %+v", again)
 	}
 	if _, err := s.UpsertUser(ctx, store.User{OwnerID: "user:b", Issuer: "https://idp", Subject: "b", Name: "Bo"}); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := s.UpsertUser(ctx, store.User{OwnerID: "user:b", Issuer: "https://idp", Subject: "b", Name: "Bo", TeamIDs: []string{"sec", "data"}}); err != nil {
+		t.Fatal(err)
+	}
 	list, err := s.ListUsers(ctx)
-	if err != nil || len(list) != 2 || list[0].OwnerID != "user:b" {
+	if err != nil || len(list) != 2 || list[0].OwnerID != "user:b" || fmt.Sprint(list[0].TeamIDs) != "[data sec]" ||
+		list[1].TeamIDs == nil || len(list[1].TeamIDs) != 0 {
 		t.Errorf("list = %+v, %v", list, err)
 	}
 	if _, err := s.UpsertUser(ctx, store.User{OwnerID: "user:c", Issuer: "https://idp", Subject: "a", Name: "x"}); !errors.Is(err, store.ErrDuplicateKey) {

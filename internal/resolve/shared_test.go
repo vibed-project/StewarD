@@ -40,7 +40,7 @@ func setupShared(t *testing.T) sharedFixture {
 func (f sharedFixture) user(t *testing.T, name, team string) (string, identity.Caller) {
 	t.Helper()
 	owner := identity.UserOwnerID("https://idp", name)
-	if _, err := f.st.UpsertUser(ctx, store.User{OwnerID: owner, Issuer: "https://idp", Subject: name, Name: name, TeamID: team}); err != nil {
+	if _, err := f.st.UpsertUser(ctx, store.User{OwnerID: owner, Issuer: "https://idp", Subject: name, Name: name, TeamIDs: teams(team)}); err != nil {
 		t.Fatal(err)
 	}
 	key, _, err := identity.IssueKey(ctx, f.st, owner, "claude-code", "")
@@ -181,7 +181,7 @@ func TestSharedResolveReadsUserOrgAndTeam(t *testing.T) {
 	}
 	// The team comes from the stored user: after a new login moves ada to
 	// data, her next read carries data's tone, not platform's.
-	if _, err := f.st.UpsertUser(ctx, store.User{OwnerID: ada, Issuer: "https://idp", Subject: "ada", Name: "ada", TeamID: "data"}); err != nil {
+	if _, err := f.st.UpsertUser(ctx, store.User{OwnerID: ada, Issuer: "https://idp", Subject: "ada", Name: "ada", TeamIDs: []string{"data"}}); err != nil {
 		t.Fatal(err)
 	}
 	v := f.resolve(t, adaAgent)
@@ -350,5 +350,84 @@ func TestSharedRequestAccess(t *testing.T) {
 	}
 	if reqs, _ := f.st.ListRequests(ctx, bo, ""); len(reqs) != 0 {
 		t.Errorf("bo sees requests: %+v", reqs)
+	}
+}
+
+// teams is the team set of a user in team, or none for "".
+func teams(team string) []string {
+	if team == "" {
+		return nil
+	}
+	return []string{team}
+}
+
+// A user in two teams (ADR-0023): same-key entries of both teams arrive
+// side by side, each naming the other in conflict and carrying its team;
+// boundaries of both arrive; the user's own entry settles a conflict;
+// leaving a team at the next login drops its entries.
+func TestSharedSeveralTeams(t *testing.T) {
+	f := setupShared(t)
+	ada, agent := f.user(t, "ada", "platform")
+	if _, err := f.st.UpsertUser(ctx, store.User{OwnerID: ada, Issuer: "https://idp", Subject: "ada", Name: "ada",
+		TeamIDs: []string{"platform", "data"}}); err != nil {
+		t.Fatal(err)
+	}
+	orgTone := f.add(t, "org", profile.OrgScope(), profile.CategoryStyle, "tone", "Neutral.")
+	platTone := f.add(t, "team:platform", profile.TeamScope(), profile.CategoryStyle, "tone", "Terse.")
+	dataTone := f.add(t, "team:data", profile.TeamScope(), profile.CategoryStyle, "tone", "Friendly.")
+	platRule := f.add(t, "team:platform", profile.TeamScope(), profile.CategoryBoundary, "deploys", "No deploys on Friday.")
+	dataRule := f.add(t, "team:data", profile.TeamScope(), profile.CategoryBoundary, "deploys", "No deploys without a ticket.")
+	f.add(t, "team:sec", profile.TeamScope(), profile.CategoryStyle, "tone", "Formal.") // not ada's team
+
+	byID := func(v View) map[string]Entry {
+		m := map[string]Entry{}
+		for _, e := range v.Entries {
+			m[e.ID] = e
+		}
+		return m
+	}
+	v := f.resolve(t, agent)
+	if got := ids(v); !slices.Equal(got, sorted(platTone, dataTone, platRule, dataRule)) {
+		t.Fatalf("delivered %v", got)
+	}
+	m := byID(v)
+	if p, d := m[platTone.ID], m[dataTone.ID]; p.TeamID != "platform" || d.TeamID != "data" ||
+		!slices.Equal(p.Conflict, []string{dataTone.ID}) || !slices.Equal(d.Conflict, []string{platTone.ID}) ||
+		!slices.Equal(p.Shadowed, []string{orgTone.ID}) || !slices.Equal(d.Shadowed, []string{orgTone.ID}) {
+		t.Errorf("tones: %+v %+v", p, d)
+	}
+	if r := m[platRule.ID]; r.Conflict != nil || r.TeamID != "platform" {
+		t.Errorf("boundaries are never in conflict: %+v", r)
+	}
+	if evs := f.ledger(t, ada); !slices.Equal(refIDs(evs[len(evs)-1].Entries), ids(v)) {
+		t.Errorf("ledger = %+v", evs[len(evs)-1])
+	}
+	// The JSON carries team_id and conflict only where they apply.
+	raw, _ := json.Marshal(v)
+	var back struct {
+		Entries []map[string]any `json:"entries"`
+	}
+	_ = json.Unmarshal(raw, &back)
+	for _, e := range back.Entries {
+		if _, ok := e["conflict"]; ok != (e["category"] == "style") {
+			t.Errorf("conflict field on %v", e)
+		}
+	}
+
+	own := f.add(t, ada, profile.UserScope(), profile.CategoryStyle, "tone", "Long answers are fine.")
+	m = byID(f.resolve(t, agent))
+	if o, ok := m[own.ID]; !ok || o.Conflict != nil || o.TeamID != "" || !slices.Equal(o.Shadowed, append(sorted(platTone, dataTone), orgTone.ID)) {
+		t.Errorf("own entry: %+v", o)
+	}
+	if _, ok := m[platTone.ID]; ok {
+		t.Error("a shadowed team entry was delivered")
+	}
+
+	if _, err := f.st.UpsertUser(ctx, store.User{OwnerID: ada, Issuer: "https://idp", Subject: "ada", Name: "ada",
+		TeamIDs: []string{"platform"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := ids(f.resolve(t, agent)); !slices.Equal(got, sorted(own, platRule)) {
+		t.Errorf("after leaving data: %v", got)
 	}
 }

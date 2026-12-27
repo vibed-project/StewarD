@@ -170,6 +170,9 @@ export const CATEGORY_HINT: Record<Category, string> = {
 export interface User {
   owner_id: string;
   name: string;
+  /** The user's teams, sorted (M9, ADR-0023). */
+  team_ids: string[];
+  /** @deprecated since M9: the team when team_ids has exactly one. */
   team_id: string | null;
   /** org_admin, team_admin:<team> */
   roles: string[];

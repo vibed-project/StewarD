@@ -37,7 +37,7 @@ export function App() {
   const signedIn = useCallback(async () => {
     const m = await api.me();
     setMe(m);
-    setTeam(m.user?.team_id ?? m.teams?.[0] ?? "");
+    setTeam(m.user?.team_ids?.[0] ?? m.teams?.[0] ?? "");
     setAuth("in");
   }, []);
 
@@ -70,7 +70,7 @@ export function App() {
 
   const shared = me.mode === "shared";
   const user = me.user;
-  const teamChoices = isOrgAdmin(user) ? (me.teams ?? []) : user?.team_id ? [user.team_id] : [];
+  const teamChoices = isOrgAdmin(user) ? (me.teams ?? []) : (user?.team_ids ?? []);
   const tabs: { id: Tab; label: string; badge?: number }[] = [
     { id: "profile", label: shared ? "My profile" : "Profile" },
     { id: "proposals", label: "Suggestions", badge: suggestions },

@@ -20,14 +20,18 @@ type Caller struct {
 // Resolved is one delivered entry with the ids of same-key entries it
 // shadowed (weaker scopes, never boundaries) and, for typed boundaries,
 // the ids of boundaries it replaced because it is at least as strict
-// (ADR-0010). Both slices are never nil.
+// (ADR-0010). Both slices are never nil. Conflict, nil unless set, lists
+// the other team entries with the same key delivered beside it because
+// they come from different teams (ADR-0023).
 type Resolved struct {
 	Entry     Entry
 	Shadowed  []string
 	Tightened []string
+	Conflict  []string
 }
 
-// Merge applies spec/merge-rules.md to one owner's entries for caller.
+// Merge applies spec/merge-rules.md to the candidate entries for caller:
+// one owner's, or in shared mode a user's with their org's and teams'.
 // It is pure and deterministic: the result does not depend on input order.
 func Merge(entries []Entry, caller Caller) []Resolved {
 	type groupKey struct {
@@ -64,18 +68,31 @@ func Merge(entries []Entry, caller Caller) []Resolved {
 	}
 
 	for _, g := range groups {
-		// Strongest scope first; ties (which the store forbids) broken by id.
+		// Strongest scope first, then id. Within one owner the store forbids
+		// ties; across owners they happen only between teams (ADR-0023).
 		sort.Slice(g, func(i, j int) bool {
 			if ri, rj := g[i].Scope.Rank(), g[j].Scope.Rank(); ri != rj {
 				return ri > rj
 			}
 			return g[i].ID < g[j].ID
 		})
-		shadowed := make([]string, 0, len(g)-1)
-		for _, e := range g[1:] {
+		n := leaders(g)
+		shadowed := make([]string, 0, len(g)-n)
+		for _, e := range g[n:] {
 			shadowed = append(shadowed, e.ID)
 		}
-		out = append(out, Resolved{Entry: g[0], Shadowed: shadowed, Tightened: []string{}})
+		for i, e := range g[:n] {
+			r := Resolved{Entry: e, Shadowed: shadowed, Tightened: []string{}}
+			if n > 1 {
+				r.Conflict = make([]string, 0, n-1)
+				for j, o := range g[:n] {
+					if j != i {
+						r.Conflict = append(r.Conflict, o.ID)
+					}
+				}
+			}
+			out = append(out, r)
+		}
 	}
 	for _, g := range comparable {
 		out = append(out, tighten(g)...)
@@ -83,6 +100,27 @@ func Merge(entries []Entry, caller Caller) []Resolved {
 
 	sort.Slice(out, func(i, j int) bool { return less(out[i].Entry, out[j].Entry) })
 	return out
+}
+
+// leaders is how many entries at the start of g, sorted strongest first,
+// are delivered: all team entries at the top when they come from more
+// than one team, otherwise one.
+func leaders(g []Entry) int {
+	if g[0].Scope.Kind != ScopeTeam {
+		return 1
+	}
+	n, owners := 0, map[string]bool{}
+	for _, e := range g {
+		if e.Scope.Kind != ScopeTeam {
+			break
+		}
+		n++
+		owners[e.OwnerID] = true
+	}
+	if len(owners) < 2 {
+		return 1
+	}
+	return n
 }
 
 // candidate reports whether e can take part in a resolve for caller.

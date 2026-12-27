@@ -430,3 +430,73 @@ func TestMergeTypedBoundaries(t *testing.T) {
 		})
 	}
 }
+
+// Several teams per user: spec/merge-rules.md#several-teams, matrix 13–17.
+func TestMergeSeveralTeams(t *testing.T) {
+	in := func(owner string, x Entry) Entry { x.OwnerID = owner; return x }
+	team := func(id, owner string, c Category, key string) Entry {
+		return in("team:"+owner, e(id, TeamScope(), c, key))
+	}
+	S, B := CategoryStyle, CategoryBoundary
+	// "id>shadowed!conflict~tightened"
+	show := func(rs []Resolved) []string {
+		out := make([]string, 0, len(rs))
+		for _, r := range rs {
+			s := r.Entry.ID
+			if len(r.Shadowed) > 0 {
+				s += ">" + strings.Join(r.Shadowed, ",")
+			}
+			if r.Conflict != nil {
+				s += "!" + strings.Join(r.Conflict, ",")
+			}
+			if len(r.Tightened) > 0 {
+				s += "~" + strings.Join(r.Tightened, ",")
+			}
+			out = append(out, s)
+		}
+		return out
+	}
+	tests := []struct {
+		name    string
+		entries []Entry
+		want    []string
+	}{
+		{"13 two teams, nothing stronger: both, in conflict; org shadowed", []Entry{
+			in("org", e("o", OrgScope(), S, "tone")), team("p", "platform", S, "tone"), team("d", "data", S, "tone")},
+			[]string{"d>o!p", "p>o!d"}},
+		{"14 a user entry settles it", []Entry{
+			team("p", "platform", S, "tone"), team("d", "data", S, "tone"), in("user:x", e("u", UserScope(), S, "tone"))},
+			[]string{"u>d,p"}},
+		{"15 three teams", []Entry{
+			team("p", "platform", S, "tone"), team("d", "data", S, "tone"), team("s", "sec", S, "tone")},
+			[]string{"d!p,s", "p!d,s", "s!d,p"}},
+		{"one team: as before", []Entry{
+			in("org", e("o", OrgScope(), S, "tone")), team("p", "platform", S, "tone")},
+			[]string{"p>o"}},
+		{"different keys: no conflict", []Entry{
+			team("p", "platform", S, "tone"), team("d", "data", S, "length")},
+			[]string{"d", "p"}},
+		{"16 plain boundaries of two teams: both, no conflict", []Entry{
+			team("p", "platform", B, "git"), team("d", "data", B, "git")},
+			[]string{"d", "p"}},
+		{"17 typed boundaries across teams: the stricter", []Entry{
+			in("team:platform", typed("p", TeamScope(), B, "git", "forbidden_actions", fa("a"))),
+			in("team:data", typed("d", TeamScope(), B, "git", "forbidden_actions", fa("a", "b")))},
+			[]string{"d~p"}},
+		{"17 equally strict: the lower id", []Entry{
+			in("team:platform", typed("p", TeamScope(), B, "git", "forbidden_actions", fa("a"))),
+			in("team:data", typed("d", TeamScope(), B, "git", "forbidden_actions", fa("a")))},
+			[]string{"d~p"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for i := 0; i < 5; i++ {
+				es := append([]Entry(nil), tt.entries...)
+				rand.Shuffle(len(es), func(a, b int) { es[a], es[b] = es[b], es[a] })
+				if got := show(Merge(es, claude)); !reflect.DeepEqual(got, tt.want) {
+					t.Fatalf("got %v, want %v", got, tt.want)
+				}
+			}
+		})
+	}
+}

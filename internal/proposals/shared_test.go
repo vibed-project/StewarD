@@ -26,7 +26,7 @@ func TestSharedProposals(t *testing.T) {
 	}
 	defer st.Close()
 	owner := identity.UserOwnerID("https://idp", "ada")
-	if _, err := st.UpsertUser(ctx, store.User{OwnerID: owner, Issuer: "https://idp", Subject: "ada", Name: "Ada", TeamID: "platform"}); err != nil {
+	if _, err := st.UpsertUser(ctx, store.User{OwnerID: owner, Issuer: "https://idp", Subject: "ada", Name: "Ada", TeamIDs: []string{"platform"}}); err != nil {
 		t.Fatal(err)
 	}
 	key, _, err := identity.IssueKey(ctx, st, owner, "claude-code", "")

@@ -2,6 +2,7 @@ package identity
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -89,27 +90,36 @@ func TestRoleConfig(t *testing.T) {
 	tests := []struct {
 		name      string
 		groups    []string
-		wantTeam  string
+		wantTeams string
 		wantRoles []string
 		wantErr   error
 	}{
-		{"not in allowed groups", []string{"team-platform"}, "", nil, ErrNotAllowed},
-		{"member, no team", []string{"steward-users"}, "", []string{}, nil},
-		{"team member", []string{"steward-users", "team-data"}, "data", []string{}, nil},
-		{"team admin is a member", []string{"steward-users", "platform-leads"}, "platform", []string{"team_admin:platform"}, nil},
-		{"admin and member group of one team", []string{"steward-users", "platform-leads", "team-platform"}, "platform", []string{"team_admin:platform"}, nil},
-		{"org admin", []string{"steward-users", "steward-admins"}, "", []string{"org_admin"}, nil},
-		{"org admin and team admin", []string{"steward-users", "steward-admins", "platform-leads"}, "platform", []string{"org_admin", "team_admin:platform"}, nil},
-		{"two teams", []string{"steward-users", "team-data", "team-platform"}, "", nil, ErrAmbiguousTeam},
-		{"unknown groups ignored", []string{"steward-users", "other"}, "", []string{}, nil},
+		{"not in allowed groups", []string{"team-platform"}, "[]", nil, ErrNotAllowed},
+		{"member, no team", []string{"steward-users"}, "[]", []string{}, nil},
+		{"team member", []string{"steward-users", "team-data"}, "[data]", []string{}, nil},
+		{"team admin is a member", []string{"steward-users", "platform-leads"}, "[platform]", []string{"team_admin:platform"}, nil},
+		{"admin and member group of one team", []string{"steward-users", "platform-leads", "team-platform"}, "[platform]", []string{"team_admin:platform"}, nil},
+		{"org admin", []string{"steward-users", "steward-admins"}, "[]", []string{"org_admin"}, nil},
+		{"org admin and team admin", []string{"steward-users", "steward-admins", "platform-leads"}, "[platform]", []string{"org_admin", "team_admin:platform"}, nil},
+		{"two teams", []string{"steward-users", "team-data", "team-platform"}, "[data platform]", []string{}, nil},
+		{"admin of one team, member of another", []string{"steward-users", "team-data", "platform-leads"}, "[data platform]", []string{"team_admin:platform"}, nil},
+		{"unknown groups ignored", []string{"steward-users", "other"}, "[]", []string{}, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			team, roles, err := cfg.Map(tt.groups)
-			if !errors.Is(err, tt.wantErr) || team != tt.wantTeam || !slices.Equal(roles, tt.wantRoles) {
-				t.Errorf("Map = %q %v %v; want %q %v %v", team, roles, err, tt.wantTeam, tt.wantRoles, tt.wantErr)
+			teams, roles, err := cfg.Map(tt.groups)
+			if !errors.Is(err, tt.wantErr) || fmt.Sprint(teams) != tt.wantTeams || !slices.Equal(roles, tt.wantRoles) {
+				t.Errorf("Map = %v %v %v; want %s %v %v", teams, roles, err, tt.wantTeams, tt.wantRoles, tt.wantErr)
 			}
 		})
+	}
+	// A group may map to several teams (ADR-0023).
+	shared := RoleConfig{Teams: map[string]TeamGroups{"a": {Members: []string{"g"}}, "b": {Admins: []string{"g"}}}}
+	if err := shared.Validate(); err != nil {
+		t.Errorf("group in two teams: %v", err)
+	}
+	if teams, roles, _ := shared.Map([]string{"g"}); fmt.Sprint(teams, roles) != "[a b] [team_admin:b]" {
+		t.Errorf("group in two teams: %v %v", teams, roles)
 	}
 	if _, _, err := (RoleConfig{}).Map(nil); err != nil {
 		t.Errorf("no allowed groups means anyone: %v", err)
@@ -117,7 +127,6 @@ func TestRoleConfig(t *testing.T) {
 	for name, bad := range map[string]RoleConfig{
 		"bad team id":        {Teams: map[string]TeamGroups{"Platform Team": {Members: []string{"g"}}}},
 		"team without group": {Teams: map[string]TeamGroups{"a": {}}},
-		"group in two teams": {Teams: map[string]TeamGroups{"a": {Members: []string{"g"}}, "b": {Admins: []string{"g"}}}},
 		"empty group":        {Teams: map[string]TeamGroups{"a": {Members: []string{""}}}},
 	} {
 		if err := bad.Validate(); err == nil {

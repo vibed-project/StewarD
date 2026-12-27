@@ -344,9 +344,17 @@ func Render(v resolve.View) string {
 				fmt.Fprintf(&b, "\n%s:\n", ct.title)
 				first = false
 			}
-			fmt.Fprintf(&b, "- %s [%s] (id %s, version %d)\n", strings.ReplaceAll(e.Value.Text, "\n", "\n  "), e.Scope, e.ID, e.Version)
+			scope := e.Scope.String()
+			if e.TeamID != "" {
+				scope += " " + e.TeamID
+			}
+			fmt.Fprintf(&b, "- %s [%s] (id %s, version %d)\n", strings.ReplaceAll(e.Value.Text, "\n", "\n  "), scope, e.ID, e.Version)
 			if f := renderForm(e); f != "" {
 				fmt.Fprintf(&b, "  %s\n", f)
+			}
+			if len(e.Conflict) > 0 {
+				fmt.Fprintf(&b, "  Conflicts with %s from another of the user's teams; the user has not said which applies.\n",
+					strings.Join(e.Conflict, ", "))
 			}
 		}
 	}

@@ -6,17 +6,27 @@ import (
 )
 
 // User is a person signed in to a shared StewarD (spec/shared-mode.md).
-// Team and roles are those of the user's last login (ADR-0013).
+// Teams and roles are those of the user's last login (ADR-0013,
+// ADR-0023).
 type User struct {
 	OwnerID     string    `json:"owner_id"`
 	Issuer      string    `json:"-"`
 	Subject     string    `json:"-"`
 	Name        string    `json:"name"`
-	TeamID      string    `json:"team_id"` // "" for no team
-	Roles       []string  `json:"roles"`   // org_admin, team_admin:<id>
+	TeamIDs     []string  `json:"team_ids"` // sorted, never nil when read
+	Roles       []string  `json:"roles"`    // org_admin, team_admin:<id>
 	Disabled    bool      `json:"disabled"`
 	CreatedAt   time.Time `json:"created_at"`
 	LastLoginAt time.Time `json:"last_login_at"`
+}
+
+// SoleTeam is the user's team when there is exactly one, else "": the
+// deprecated team_id of the API and of users.team_id (ADR-0023).
+func (u User) SoleTeam() string {
+	if len(u.TeamIDs) == 1 {
+		return u.TeamIDs[0]
+	}
+	return ""
 }
 
 // Session is a signed-in browser (ADR-0014). Only the SHA-256 of the
@@ -46,8 +56,9 @@ type UserReader interface {
 
 // UserWriter changes users, sessions and login states.
 type UserWriter interface {
-	// UpsertUser creates the user or updates issuer, subject, name, team,
-	// roles and last login. Disabled and created_at are kept.
+	// UpsertUser creates the user or updates issuer, subject, name, teams
+	// (replaced as a set), roles and last login. Disabled and created_at
+	// are kept.
 	UpsertUser(ctx context.Context, u User) (User, error)
 	// SetUserDisabled sets the flag; disabling also ends the user's
 	// sessions.

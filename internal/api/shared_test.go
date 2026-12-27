@@ -167,14 +167,21 @@ func TestSharedLoginMeAndLogout(t *testing.T) {
 	ada := f.signIn(t, "ada", "steward-admins", "team-platform-leads")
 	me := f.json(t, "GET", "/v1/me", ada, "", 200)
 	u, _ := me["user"].(map[string]any)
-	if me["mode"] != "shared" || u["name"] != "ada" || u["team_id"] != "platform" ||
+	if me["mode"] != "shared" || u["name"] != "ada" || u["team_id"] != "platform" || fmt.Sprint(u["team_ids"]) != "[platform]" ||
 		u["owner_id"] != identity.UserOwnerID(f.idp.URL, "ada") || len(u["roles"].([]any)) != 2 || fmt.Sprint(me["teams"]) != "[data platform]" ||
 		fmt.Sprint(me["hives"]) != "[]" {
 		t.Errorf("me = %v", me)
 	}
 	cy := f.signIn(t, "cy")
-	if u := f.json(t, "GET", "/v1/me", cy, "", 200)["user"].(map[string]any); u["team_id"] != nil || len(u["roles"].([]any)) != 0 {
+	if u := f.json(t, "GET", "/v1/me", cy, "", 200)["user"].(map[string]any); u["team_id"] != nil || len(u["roles"].([]any)) != 0 ||
+		fmt.Sprint(u["team_ids"]) != "[]" {
 		t.Errorf("no team: %v", u)
+	}
+	// Several teams (ADR-0023): team_ids lists both, team_id is null.
+	eve := f.signIn(t, "eve", "team-data", "team-platform-leads")
+	if u := f.json(t, "GET", "/v1/me", eve, "", 200)["user"].(map[string]any); u["team_id"] != nil ||
+		fmt.Sprint(u["team_ids"]) != "[data platform]" || fmt.Sprint(u["roles"]) != "[team_admin:platform]" {
+		t.Errorf("two teams: %v", u)
 	}
 	// The admin-token exchange does not exist in shared mode.
 	f.json(t, "POST", "/v1/session", ada, `{"token":"x"}`, 404)
@@ -188,14 +195,18 @@ func TestSharedLoginMeAndLogout(t *testing.T) {
 
 func TestSharedLoginRefusals(t *testing.T) {
 	f := setupSharedAPI(t)
+	f.signIn(t, "eve", "team-platform")
+	if _, err := f.st.SetUserDisabled(ctx, identity.UserOwnerID(f.idp.URL, "eve"), true); err != nil {
+		t.Fatal(err)
+	}
 	resp := f.callback(t, oidcfake.Identity{Subject: "eve", Groups: []string{"team-platform", "team-data"}})
 	b, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode != 403 || !strings.Contains(string(b), "more than one StewarD team") ||
+	if resp.StatusCode != 403 || !strings.Contains(string(b), "disabled") ||
 		!strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") || len(resp.Cookies()) != 0 {
-		t.Errorf("ambiguous team: %d %s", resp.StatusCode, b)
+		t.Errorf("disabled: %d %s", resp.StatusCode, b)
 	}
-	if us, _ := f.st.ListUsers(ctx); len(us) != 0 {
-		t.Errorf("a refused login stored a user: %+v", us)
+	if us, _ := f.st.ListUsers(ctx); len(us) != 1 || fmt.Sprint(us[0].TeamIDs) != "[platform]" {
+		t.Errorf("a refused login changed the user: %+v", us)
 	}
 	if resp := f.req(t, "GET", "/v1/auth/callback?code=c&state=forged", "", ""); resp.StatusCode != 400 {
 		t.Errorf("forged state: %d", resp.StatusCode)
@@ -245,10 +256,11 @@ func TestSharedUsersAreIsolated(t *testing.T) {
 // The permission table of spec/shared-mode.md.
 func TestSharedPermissions(t *testing.T) {
 	f := setupSharedAPI(t)
-	admin := f.signIn(t, "ada", "steward-admins")    // org admin, no team
-	lead := f.signIn(t, "lu", "team-platform-leads") // platform admin
-	member := f.signIn(t, "cy", "team-platform")     // platform member
-	other := f.signIn(t, "bo", "team-data")          // data member
+	admin := f.signIn(t, "ada", "steward-admins")                  // org admin, no team
+	lead := f.signIn(t, "lu", "team-platform-leads")               // platform admin
+	member := f.signIn(t, "cy", "team-platform")                   // platform member
+	other := f.signIn(t, "bo", "team-data")                        // data member
+	both := f.signIn(t, "eve", "team-data", "team-platform-leads") // data member, platform admin
 	orgBody := `{"scope":"org","category":"boundary","key":"deploys","value":{"text":"No deploys on Friday."}}`
 	teamBody := `{"scope":"team","category":"style","key":"tone","value":{"text":"Terse."}}`
 
@@ -271,6 +283,9 @@ func TestSharedPermissions(t *testing.T) {
 		{"member reads own team", member, "GET", "/v1/teams/platform/entries/" + teamID, "", 200, ""},
 		{"member writes own team", member, "POST", "/v1/teams/platform/entries", teamBody, 403, "forbidden"},
 		{"other team reads", other, "GET", "/v1/teams/platform/entries", "", 403, "forbidden"},
+		{"member of two teams reads one", both, "GET", "/v1/teams/data/entries", "", 200, ""},
+		{"member of two teams reads the other", both, "GET", "/v1/teams/platform/entries", "", 200, ""},
+		{"admin of one team writes the other", both, "POST", "/v1/teams/data/entries", teamBody, 403, "forbidden"},
 		{"org admin reads any team", admin, "GET", "/v1/teams/platform/entries", "", 200, ""},
 		{"org admin writes a team", admin, "POST", "/v1/teams/data/entries", teamBody, 403, "forbidden"},
 		{"unknown team", admin, "GET", "/v1/teams/nope/entries", "", 404, "not_found"},
@@ -292,13 +307,13 @@ func TestSharedPermissions(t *testing.T) {
 	}
 	// The users list carries no profile, agent or ledger data.
 	us := f.json(t, "GET", "/v1/users", admin, "", 200)["users"].([]any)
-	if len(us) != 4 {
+	if len(us) != 5 {
 		t.Fatalf("users = %v", us)
 	}
 	for _, u := range us {
 		for k := range u.(map[string]any) {
 			switch k {
-			case "owner_id", "name", "team_id", "roles", "disabled", "created_at", "last_login_at":
+			case "owner_id", "name", "team_ids", "team_id", "roles", "disabled", "created_at", "last_login_at":
 			default:
 				t.Errorf("user field %q", k)
 			}
