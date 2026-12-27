@@ -13,7 +13,7 @@ import (
 	"github.com/vibed-project/StewarD/internal/store"
 )
 
-const eventColumns = `id, owner_id, seq, ts, agent_id, identity_verified, client, session_id, workspace_id, purpose, entries, grant_id, decision, key_id, kind, outcome, error_count, prev_hash, hash, import_head`
+const eventColumns = `id, owner_id, seq, ts, agent_id, identity_verified, client, session_id, workspace_id, purpose, entries, grant_id, decision, key_id, kind, outcome, error_count, prev_hash, hash, import_head, withheld`
 
 func (s *Store) ListEvents(ctx context.Context, ownerID string, f store.LedgerFilter) ([]ledger.Event, error) {
 	return s.reader().ListEvents(ctx, ownerID, f)
@@ -130,10 +130,18 @@ func (t *tx) AppendEvent(ctx context.Context, d ledger.Draft) (ledger.Event, err
 		}
 		importHead = string(b)
 	}
+	var withheld any
+	if len(e.Withheld) > 0 {
+		b, err := json.Marshal(e.Withheld)
+		if err != nil {
+			return ledger.Event{}, err
+		}
+		withheld = string(b)
+	}
 	if _, err := t.q.ExecContext(ctx,
-		`INSERT INTO access_events (`+eventColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO access_events (`+eventColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		e.ID, e.OwnerID, e.Seq, ts(e.TS), e.AgentID, e.IdentityVerified, e.Client, e.SessionID,
-		e.WorkspaceID, e.Purpose, string(entries), grant, decision, keyID, kind, outcomeV, errCount, e.PrevHash, e.Hash, importHead); err != nil {
+		e.WorkspaceID, e.Purpose, string(entries), grant, decision, keyID, kind, outcomeV, errCount, e.PrevHash, e.Hash, importHead, withheld); err != nil {
 		return ledger.Event{}, fmt.Errorf("postgres: append event: %w", err)
 	}
 	return e, nil
@@ -150,9 +158,10 @@ func scanEvent(r scanner) (ledger.Event, error) {
 		outcome  sql.NullString
 		errCount sql.NullInt64
 		ihead    sql.NullString
+		withheld sql.NullString
 	)
 	if err := r.Scan(&e.ID, &e.OwnerID, &e.Seq, &e.TS, &e.AgentID, &e.IdentityVerified, &e.Client, &e.SessionID,
-		&e.WorkspaceID, &e.Purpose, &entries, &grant, &decision, &keyID, &kind, &outcome, &errCount, &e.PrevHash, &e.Hash, &ihead); err != nil {
+		&e.WorkspaceID, &e.Purpose, &entries, &grant, &decision, &keyID, &kind, &outcome, &errCount, &e.PrevHash, &e.Hash, &ihead, &withheld); err != nil {
 		return ledger.Event{}, err
 	}
 	e.TS = e.TS.UTC()
@@ -170,6 +179,11 @@ func scanEvent(r scanner) (ledger.Event, error) {
 		e.ImportHead = new(ledger.ImportHead)
 		if err := json.Unmarshal([]byte(ihead.String), e.ImportHead); err != nil {
 			return ledger.Event{}, fmt.Errorf("postgres: event %s import_head: %w", e.ID, err)
+		}
+	}
+	if withheld.Valid {
+		if err := json.Unmarshal([]byte(withheld.String), &e.Withheld); err != nil {
+			return ledger.Event{}, fmt.Errorf("postgres: event %s withheld: %w", e.ID, err)
 		}
 	}
 	if grant.Valid {

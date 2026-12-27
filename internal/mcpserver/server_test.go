@@ -428,3 +428,16 @@ func TestRenderEmptyProfile(t *testing.T) {
 		t.Errorf("render = %q", out)
 	}
 }
+
+func TestRenderWithheld(t *testing.T) {
+	w := []resolve.Withheld{{Category: profile.CategoryContext, Scope: "user"}, {Category: profile.CategoryStyle, Scope: "agent:codex"}}
+	out := Render(resolve.View{AgentID: "a", AccessEventID: "E", Access: resolve.Access{Decision: ledger.DecisionDelivered},
+		Entries: []resolve.Entry{}, Withheld: w})
+	if !strings.Contains(out, "Withheld by the organization's policy, not shown to you: context [user], style [agent:codex].") ||
+		strings.Contains(out, "has not shared") {
+		t.Errorf("render = %q", out)
+	}
+	if out := Render(resolve.View{AgentID: "a", AccessEventID: "E", Access: resolve.Access{Decision: ledger.DecisionDelivered}, Entries: []resolve.Entry{}}); strings.Contains(out, "Withheld") {
+		t.Errorf("without a policy: %q", out)
+	}
+}

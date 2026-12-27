@@ -136,6 +136,32 @@
           }
         }
       }
+    },
+    "withheld": {
+      "type": "array",
+      "description": "Set only when a policy decision point is configured and withheld something (ADR-0022, access.md): the categories and scopes kept back, never their content. When the read is denied by the policy, entries is empty and every group is listed.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "category",
+          "scope"
+        ],
+        "properties": {
+          "category": {
+            "enum": [
+              "style",
+              "preference",
+              "expectation",
+              "boundary",
+              "context"
+            ]
+          },
+          "scope": {
+            "type": "string"
+          }
+        }
+      }
     }
   }
 }

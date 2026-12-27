@@ -22,6 +22,16 @@ web UI may change in a minor version.
   (Helm: `spiffeID`). A hive with a SPIFFE ID is then accepted only
   there, still with its run token. Off by default; nothing changes
   without it.
+- **Option: a central policy decision point (#27, ADR-0022).** With
+  `pdp.url`, a read asks your PDP through the OpenID AuthZEN API, once
+  per category and scope, before an agent receives entries. It can
+  withhold what the grant allows, never add anything; a withheld
+  boundary or no answer within `pdp.timeout` delivers nothing. The view
+  and the ledger gain an optional `withheld` field (absent without a
+  PDP, so earlier hashes are unchanged), and **Who read what** shows it.
+  Off by default: without `pdp`, StewarD makes no authorization call.
+  Migrations: SQLite 0009, Postgres 0011. New guide: *Ask a central
+  policy decision point*.
 - **Internal failures are logged and not shown to agents.** An MCP tool
   that fails for a reason that is not about the request now returns a
   general error instead of StewarD's own error text, and the REST API

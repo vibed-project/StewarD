@@ -56,6 +56,11 @@ export interface AccessEvent {
   import_head?: { owner_id: string; seq: number; hash: string };
   outcome?: "pass" | "fail";
   error_count?: number;
+  /**
+   * Reads only, and only with a policy decision point (ADR-0022): what the
+   * organization's policy kept back, and why.
+   */
+  withheld?: { category: Category; scope: string; entries: EntryRef[]; reason: string }[];
   client: string;
   session_id: string;
   workspace_id: string;

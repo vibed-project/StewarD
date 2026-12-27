@@ -1067,6 +1067,17 @@ components:
             owner_id: { type: string }
             seq: { type: integer, minimum: 1 }
             hash: { type: string }
+        withheld:
+          type: array
+          description: Reads with a policy decision point only (ADR-0022); what the PDP kept back and why
+          items:
+            type: object
+            required: [category, scope, entries, reason]
+            properties:
+              category: { type: string }
+              scope: { type: string }
+              entries: { type: array, items: { type: object, properties: { id: { type: string }, version: { type: integer } } } }
+              reason: { type: string }
         client: { type: string }
         session_id: { type: string }
         workspace_id: { type: string }

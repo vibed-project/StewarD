@@ -11,11 +11,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/vibed-project/StewarD/internal/authz"
 	"github.com/vibed-project/StewarD/internal/contracts"
 	"github.com/vibed-project/StewarD/internal/grants"
 	"github.com/vibed-project/StewarD/internal/identity"
@@ -53,6 +55,14 @@ type Access struct {
 	Message        string          `json:"message"`
 }
 
+// Withheld names a category and scope a policy decision point withheld
+// from this read (ADR-0022). The agent learns that something was kept
+// back, not what.
+type Withheld struct {
+	Category profile.Category `json:"category"`
+	Scope    string           `json:"scope"`
+}
+
 // View is the resolved profile for one caller (spec/merge-rules.md).
 type View struct {
 	OwnerID          string    `json:"owner_id"`
@@ -63,6 +73,9 @@ type View struct {
 	ResolvedAt       time.Time `json:"resolved_at"`
 	Access           Access    `json:"access"`
 	Entries          []Entry   `json:"entries"`
+	// Withheld is set only when a policy decision point withheld
+	// something (ADR-0022).
+	Withheld []Withheld `json:"withheld,omitempty"`
 }
 
 // Service resolves profiles. Local mode has a single owner (ADR-0005);
@@ -73,6 +86,11 @@ type Service struct {
 	owners Owners
 	// Now is the clock used to decide whether a grant has expired.
 	Now func() time.Time
+	// Policy, when set, is asked before entries are delivered and can
+	// only withhold some of them (ADR-0022). nil: no call, as before.
+	Policy authz.Decider
+	// Log receives policy decision point failures; nil means slog.Default().
+	Log *slog.Logger
 }
 
 // New returns a local-mode Service for ownerID backed by st.
@@ -146,6 +164,21 @@ func (s *Service) Resolve(ctx context.Context, caller identity.Caller, purpose s
 			}
 			merged := profile.Merge(grants.Filter(entries, *d.grant, d.agentID), profile.Caller{
 				AgentID: d.agentID, WorkspaceID: caller.WorkspaceID, IncludeRestricted: d.grant.IncludeRestricted})
+			if s.Policy != nil && len(merged) > 0 {
+				p, err := s.askPolicy(ctx, tx, d, merged)
+				if err != nil {
+					return err
+				}
+				merged, draft.Withheld, view.Withheld = p.kept, p.withheld, p.view
+				if p.denied != "" {
+					// Nothing is delivered: the read is denied, as without a grant.
+					view.Access = Access{Decision: ledger.DecisionDenied, KeyFingerprint: d.access.KeyFingerprint, Message: p.denied}
+					draft.Decision = ledger.DecisionDenied
+					d.grant = nil
+				} else if len(p.withheld) > 0 {
+					view.Access.Message += " The organization's policy withheld some entries; withheld lists their categories and scopes."
+				}
+			}
 			for _, r := range merged {
 				e := r.Entry
 				view.Entries = append(view.Entries, Entry{
@@ -154,8 +187,10 @@ func (s *Service) Resolve(ctx context.Context, caller identity.Caller, purpose s
 				})
 				draft.Entries = append(draft.Entries, ledger.EntryRef{ID: e.ID, Version: e.Version})
 			}
-			gid := d.grant.ID
-			draft.GrantID = &gid
+			if d.grant != nil {
+				gid := d.grant.ID
+				draft.GrantID = &gid
+			}
 		}
 
 		if d.owner == "" {

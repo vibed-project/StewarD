@@ -502,3 +502,68 @@ func TestImportRecords(t *testing.T) {
 		})
 	}
 }
+
+// withheld (ADR-0022) is in the hashed form when set, sorted like every
+// other key, and absent otherwise, so earlier hashes are unchanged.
+func TestWithheldIsHashed(t *testing.T) {
+	d := draft("plan the week", EntryRef{ID: "E1", Version: 3})
+	d.Withheld = []Withheld{{Category: "context", Scope: "user", Entries: []EntryRef{{ID: "E2", Version: 1}}, Reason: "Health data stays with HR."}}
+	e, err := Next(nil, d, "EV1", t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"agent_id":"claude-code","client":"claude-code","decision":"delivered","entries":[{"id":"E1","version":3}],` +
+		`"grant_id":null,"id":"EV1","identity_verified":false,"owner_id":"local","prev_hash":"` + GenesisHash + `",` +
+		`"purpose":"plan the week","seq":1,"session_id":"s1","ts":"2026-11-29T09:30:00.123Z",` +
+		`"withheld":[{"category":"context","entries":[{"id":"E2","version":1}],"reason":"Health data stays with HR.","scope":"user"}],"workspace_id":""}`
+	got, err := Canonical(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != want {
+		t.Fatalf("canonical =\n%s\nwant\n%s", got, want)
+	}
+	e.Withheld[0].Reason = "Allowed."
+	if r := Verify([]Event{e}, nil); r.OK {
+		t.Error("changing a withheld reason was not detected")
+	}
+	plain, _ := Next(nil, draft("plan the week"), "EV1", t0)
+	if c, _ := Canonical(plain); strings.Contains(string(c), "withheld") {
+		t.Errorf("a read without a policy decision point hashes withheld: %s", c)
+	}
+}
+
+func TestDraftWithheldRules(t *testing.T) {
+	w := func() Withheld {
+		return Withheld{Category: "context", Scope: "user", Entries: []EntryRef{{ID: "E2", Version: 1}}, Reason: "No."}
+	}
+	for name, mut := range map[string]func(*Draft){
+		"no category":  func(d *Draft) { x := w(); x.Category = ""; d.Withheld = []Withheld{x} },
+		"no scope":     func(d *Draft) { x := w(); x.Scope = ""; d.Withheld = []Withheld{x} },
+		"no entries":   func(d *Draft) { x := w(); x.Entries = nil; d.Withheld = []Withheld{x} },
+		"bad entry":    func(d *Draft) { x := w(); x.Entries[0].Version = 0; d.Withheld = []Withheld{x} },
+		"no reason":    func(d *Draft) { x := w(); x.Reason = " "; d.Withheld = []Withheld{x} },
+		"long reason":  func(d *Draft) { x := w(); x.Reason = strings.Repeat("x", 257); d.Withheld = []Withheld{x} },
+		"on a pending": func(d *Draft) { d.Decision, d.Entries, d.Withheld = DecisionPending, nil, []Withheld{w()} },
+		"on a check":   func(d *Draft) { d.Kind, d.Decision, d.Withheld = KindCheck, "", []Withheld{w()} },
+		"on an owner event": func(d *Draft) {
+			d.Kind, d.AgentID, d.Decision, d.Entries, d.Purpose, d.Client, d.SessionID = KindExport, OwnerAgent, "", nil, "export", ClientREST, ""
+			d.Withheld = []Withheld{w()}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := draft("p", EntryRef{ID: "E1", Version: 1})
+			mut(&d)
+			if err := d.Validate(); err == nil {
+				t.Error("accepted")
+			}
+		})
+	}
+	for _, dec := range []Decision{DecisionDelivered, DecisionDenied} {
+		d := draft("p")
+		d.Decision, d.Withheld = dec, []Withheld{w()}
+		if err := d.Validate(); err != nil {
+			t.Errorf("%s with withheld: %v", dec, err)
+		}
+	}
+}

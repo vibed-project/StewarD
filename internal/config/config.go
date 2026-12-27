@@ -11,15 +11,18 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"strings"
+	"time"
 
 	"go.yaml.in/yaml/v3"
 
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
 
 	"github.com/vibed-project/StewarD/internal/auth"
+	"github.com/vibed-project/StewarD/internal/authz"
 	"github.com/vibed-project/StewarD/internal/identity"
 	"github.com/vibed-project/StewarD/internal/profile"
 	"github.com/vibed-project/StewarD/internal/seal"
@@ -43,6 +46,7 @@ type Config struct {
 	TrustedIssuers []TrustedIssuer `yaml:"trusted_issuers"`
 	Encryption     *Encryption     `yaml:"encryption"`
 	SPIFFE         *SPIFFE         `yaml:"spiffe"`
+	PDP            *PDP            `yaml:"pdp"`
 }
 
 // SPIFFE turns on the mTLS listener for hiveD Keepers (ADR-0021).
@@ -66,6 +70,40 @@ func (c Config) SPIFFESocket() (string, error) {
 		return v, nil
 	}
 	return "", fmt.Errorf("spiffe: set socket, or the environment variable %s", SocketEnv)
+}
+
+// PDP is the optional central policy decision point, asked through the
+// AuthZEN API before a resolve delivers entries (ADR-0022). Without it
+// StewarD makes no authorization call.
+type PDP struct {
+	URL       string        `yaml:"url"`
+	Timeout   time.Duration `yaml:"timeout"`
+	CacheTTL  time.Duration `yaml:"cache_ttl"`
+	Batch     *bool         `yaml:"batch"`
+	TokenFile string        `yaml:"token_file"`
+}
+
+// Limits of the pdp settings.
+const (
+	MaxPDPTimeout  = 30 * time.Second
+	MaxPDPCacheTTL = time.Hour
+)
+
+// Policy returns the policy decision point client, or nil without one.
+func (c Config) Policy() (*authz.PDP, error) {
+	if c.PDP == nil {
+		return nil, nil
+	}
+	p := &authz.PDP{BaseURL: strings.TrimSuffix(c.PDP.URL, "/"), Timeout: c.PDP.Timeout, CacheTTL: c.PDP.CacheTTL,
+		Batch: c.PDP.Batch == nil || *c.PDP.Batch, Client: &http.Client{}}
+	if c.PDP.TokenFile != "" {
+		t, err := readSecret(c.PDP.TokenFile, "pdp.token_file")
+		if err != nil {
+			return nil, err
+		}
+		p.Token = t
+	}
+	return p, nil
 }
 
 // RunTokens returns the verifier of hiveD run tokens, or nil when no
@@ -209,6 +247,9 @@ func Parse(b []byte) (Config, error) {
 		if c.SPIFFE != nil {
 			return Config{}, errors.New("spiffe is for shared mode")
 		}
+		if c.PDP != nil {
+			return Config{}, errors.New("pdp is for shared mode")
+		}
 		if c.Listen == "" {
 			c.Listen = "127.0.0.1:7474"
 		}
@@ -225,6 +266,9 @@ func Parse(b []byte) (Config, error) {
 	}
 	if c.OIDC.GroupsClaim == "" {
 		c.OIDC.GroupsClaim = "groups"
+	}
+	if c.PDP != nil && c.PDP.Timeout == 0 {
+		c.PDP.Timeout = authz.DefaultTimeout
 	}
 	if err := c.validateShared(); err != nil {
 		return Config{}, err
@@ -253,6 +297,18 @@ func (c Config) validateShared() error {
 	}
 	if c.Encryption != nil && c.Encryption.KeyFile == "" {
 		errs = append(errs, errors.New("encryption: key_file is required"))
+	}
+	if p := c.PDP; p != nil {
+		if u, err := url.Parse(p.URL); err != nil || u.Host == "" || u.RawQuery != "" || u.User != nil ||
+			u.Scheme != "https" && !(u.Scheme == "http" && Loopback(u.Host)) {
+			errs = append(errs, fmt.Errorf("pdp.url %q: must be an https URL (http only for localhost) with no query", p.URL))
+		}
+		if p.Timeout < 0 || p.Timeout > MaxPDPTimeout {
+			errs = append(errs, fmt.Errorf("pdp.timeout %s: must be more than 0 and at most %s", p.Timeout, MaxPDPTimeout))
+		}
+		if p.CacheTTL < 0 || p.CacheTTL > MaxPDPCacheTTL {
+			errs = append(errs, fmt.Errorf("pdp.cache_ttl %s: must be between 0 (no cache) and %s", p.CacheTTL, MaxPDPCacheTTL))
+		}
 	}
 	if err := c.RoleConfig().Validate(); err != nil {
 		errs = append(errs, fmt.Errorf("roles: %w", err))

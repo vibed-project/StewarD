@@ -4,7 +4,8 @@ Normative source: [ADR-0004](../docs/adr/ADR-0004-ledger-hash-chain.md);
 M2 fields: [ADR-0006](../docs/adr/ADR-0006-local-client-keys.md),
 [ADR-0007](../docs/adr/ADR-0007-grants-and-consent.md), [access.md](access.md);
 check records: [ADR-0012](../docs/adr/ADR-0012-outcome-checks-in-the-ledger.md);
-owner events (M5: `export`, `forget` and `import`): [ADR-0017](../docs/adr/ADR-0017-data-portability.md).
+owner events (M5: `export`, `forget` and `import`): [ADR-0017](../docs/adr/ADR-0017-data-portability.md);
+`withheld` (option, a policy decision point): [ADR-0022](../docs/adr/ADR-0022-policy-decision-point.md).
 
 ## AccessEvent
 
@@ -22,6 +23,7 @@ owner events (M5: `export`, `forget` and `import`): [ADR-0017](../docs/adr/ADR-0
 | outcome | `pass` \| `fail` | Checks only |
 | error_count | integer ≥ 0 | Checks only |
 | import_head | `{owner_id, seq, hash}` | `import` events only, when the imported chain was not empty: its owner and head |
+| withheld | array of `{category, scope, entries, reason}` | Reads only, and only when a policy decision point withheld something (access.md). One item per category and scope kept back: the `{id, version}` of its entries and the reason, 1..256 characters. **Omitted** otherwise |
 | client | string | MCP client name from `initialize`, or `rest` |
 | session_id | string | MCP session id; for stdio, one id generated per process |
 | workspace_id | string | Empty when none |
@@ -40,7 +42,8 @@ hash = lower_hex( SHA-256( raw_bytes(prev_hash) || JCS(event_without_hash) ) )
 - `raw_bytes(prev_hash)` is the 32-byte decoding of the hex string.
 - `JCS` is RFC 8785. `event_without_hash` contains every field above
   except `hash`, including `prev_hash`. Omitted fields (`decision`,
-  `key_id` on M1 records; `kind`, `outcome`, `error_count` on reads) are
+  `key_id` on M1 records; `kind`, `outcome`, `error_count` on reads;
+  `withheld` on every record without it) are
   left out of it, so earlier records keep their hashes; `grant_id` is
   always present, as `null` when unset.
 - **Check records** (ADR-0012) have `kind: "check"`, `purpose:

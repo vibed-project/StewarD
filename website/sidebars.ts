@@ -41,6 +41,7 @@ const sidebars: SidebarsConfig = {
         'guides/move-to-shared',
         'guides/deploy-kubernetes',
         'guides/encryption-at-rest',
+        'guides/policy-decision-point',
         'guides/hived-agents',
       ],
     },

@@ -321,8 +321,17 @@ func Render(v resolve.View) string {
 		fmt.Fprintf(&b, "\n%s\n", v.Access.Message)
 		return b.String()
 	}
+	if len(v.Withheld) > 0 {
+		groups := make([]string, len(v.Withheld))
+		for i, w := range v.Withheld {
+			groups[i] = fmt.Sprintf("%s [%s]", w.Category, w.Scope)
+		}
+		fmt.Fprintf(&b, "\nWithheld by the organization's policy, not shown to you: %s.\n", strings.Join(groups, ", "))
+	}
 	if len(v.Entries) == 0 {
-		b.WriteString("\nThe user has not shared any profile entries with you.\n")
+		if len(v.Withheld) == 0 {
+			b.WriteString("\nThe user has not shared any profile entries with you.\n")
+		}
 		return b.String()
 	}
 	for _, ct := range categoryTitles {

@@ -108,13 +108,16 @@ and records the read with its purpose.
 (Shortened to two entries.) Entries come in category order (boundary,
 style, preference, expectation, context), then weakest scope first.
 `shadowed` lists entries this one replaced; `tightened` lists weaker
-typed boundaries this stricter one replaced.
+typed boundaries this stricter one replaced. With a
+[policy decision point](../guides/policy-decision-point.md), `withheld`
+lists the categories and scopes it kept back, for example
+`[{"category": "context", "scope": "user"}]`; without one it is absent.
 
 | `access.decision` | When | `entries` |
 |---|---|---|
 | `delivered` | approved key and active grant | the granted entries |
 | `pending` | the key waits for approval; `access.message` names the fingerprint | empty |
-| `denied` | no key, unknown or revoked key, or no active grant; `access.message` says which | empty |
+| `denied` | no key, unknown or revoked key, or no active grant; or a policy decision point denied a boundary or did not answer. `access.message` says which | empty |
 
 The text part renders the same, grouped by category, as shown in the
 [Quickstart](../quickstart.md#5-see-what-the-agent-gets).
