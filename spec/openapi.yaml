@@ -1107,7 +1107,8 @@ components:
       properties:
         owner_id: { type: string }
         name: { type: string }
-        team_id: { type: [string, "null"] }
+        team_ids: { type: array, items: { type: string }, description: "The user's teams from the last login, sorted (M9, ADR-0023)" }
+        team_id: { type: [string, "null"], deprecated: true, description: "The team when team_ids has exactly one, else null. Deprecated since M9" }
         roles: { type: array, items: { type: string, description: "org_admin or team_admin:<id>" } }
         disabled: { type: boolean }
         created_at: { type: string, format: date-time }

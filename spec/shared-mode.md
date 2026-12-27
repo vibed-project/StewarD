@@ -4,7 +4,8 @@ Normative sources:
 [ADR-0013](../docs/adr/ADR-0013-shared-mode-tenancy-and-owners.md) (tenancy, owners, roles),
 [ADR-0014](../docs/adr/ADR-0014-shared-mode-identity-and-sessions.md) (sessions, agent credentials),
 [ADR-0015](../docs/adr/ADR-0015-hived-run-tokens.md) (hiveD run tokens),
-[ADR-0016](../docs/adr/ADR-0016-postgres-driver.md) (Postgres). Status: M4.
+[ADR-0016](../docs/adr/ADR-0016-postgres-driver.md) (Postgres),
+[ADR-0023](../docs/adr/ADR-0023-several-teams-per-user.md) (several teams per user, M9). Status: M4; several teams per user: M9, being implemented.
 
 ## Configuration
 
@@ -56,7 +57,7 @@ spiffe:                           # optional (ADR-0021); off without it
   specified in [encryption.md](encryption.md); with `mode: local` it is
   an error.
 - Team ids match `profile.ValidID`.
-- A group may map to at most one team.
+- A group may map to several teams (M9; before, to at most one).
 - A team admin is also a member of that team.
 - `mode: local` ignores everything else except `listen` (which must be a
   loopback address); `--db` and the admin token work as before.
@@ -83,7 +84,8 @@ kind (400 `invalid`). `org` and `team` entries must not be `restricted`.
 | owner_id | string | primary key |
 | issuer, subject | string | from the ID token |
 | name | string | `name` claim, else `preferred_username`, else the subject; at most 128 characters; display only |
-| team_id | string or null | from the last login |
+| team_ids | array of team ids, sorted | from the last login; empty for none (M9) |
+| team_id | string or null | the team when `team_ids` has exactly one, else null. Deprecated since M9 |
 | roles | array | `org_admin`, `team_admin:<id>`; from the last login |
 | disabled | boolean | set by an org admin |
 | created_at, last_login_at | RFC 3339 | |
@@ -100,11 +102,12 @@ kind (400 `invalid`). `org` and `team` entries must not be `restricted`.
    | Code | When |
    |---|---|
    | `not_allowed` | `allowed_groups` is set and the user is in none of them |
-   | `ambiguous_team` | the groups map to more than one team |
    | `disabled` | the user is disabled |
 
-   A refused login changes nothing that is stored.
-4. Otherwise the user record is created or updated (team, roles, name,
+   A refused login changes nothing that is stored. Until M9, a login
+   whose groups mapped to more than one team was refused
+   (`ambiguous_team`); since M9 the user is a member of all of them.
+4. Otherwise the user record is created or updated (teams, roles, name,
    `last_login_at`), a session is created and the browser is sent to
    `/`.
 
@@ -120,14 +123,14 @@ kind (400 `invalid`). `org` and `team` entries must not be `restricted`.
 
 ## Permissions
 
-| Route group | member | team admin (own team) | org admin |
+| Route group | member | team admin (of that team) | org admin |
 |---|---|---|---|
 | `/v1/me` | yes | yes | yes |
 | own entries, agents, keys, grants, requests, proposals, approval rules, ledger (the M3 and M7 routes) | yes | yes | yes |
 | `GET /v1/org/entries…` | yes | yes | yes |
 | writes to `/v1/org/entries…` | no | no | yes |
-| `GET /v1/teams/{id}/entries…` | own team | own team | any team |
-| writes to `/v1/teams/{id}/entries…` | no | own team | no |
+| `GET /v1/teams/{id}/entries…` | own teams | own teams | any team |
+| writes to `/v1/teams/{id}/entries…` | no | that team | no |
 | `/v1/users…` | no | no | yes |
 
 - Forbidden: 403 `forbidden`.
@@ -147,13 +150,14 @@ The UI reads `GET /v1/me` and the `X-Steward-Mode` header to choose
 between the admin-token login (local) and "Sign in" through
 `/v1/auth/login` (shared). In shared mode it shows:
 
-- My profile: the user's own entries, with the org's and their team's
-  entries read-only beside them, and who sets those.
+- My profile: the user's own entries, with the org's and each of their
+  teams' entries read-only beside them, under the team's name, and who
+  sets those. Entries in a conflict are marked.
 - Suggestions, Agents, Who read what: as in local mode, for the user's
   own agents and ledger. Keys are issued here; there are no pending keys.
 - Organization: org entries, editable by org admins.
-- Team: the user's team, editable by its admins; org admins choose any
-  team to read.
+- Team: one of the user's teams, chosen when there are several,
+  editable by its admins; org admins choose any team to read.
 - Users (org admins): the user list, disable and enable, and erase for
   disabled users (shown as "erased" afterwards).
 - Who read what: "Erase my account", with a typed confirmation.
@@ -161,7 +165,8 @@ between the admin-token login (local) and "Sign in" through
 
 
 For an agent of user `u`, the candidate entries are the non-deleted
-entries of `u`, of `org` and of `team:<u.team_id>` (if any). The grant
+entries of `u`, of `org` and of `team:<id>` for each id in
+`u.team_ids`. The grant
 filter (access.md) and merge (merge-rules.md) then run unchanged. A
 disabled user's agents are `denied`. From each owner only its own scope
 kinds are read (user: user, workspace, agent; org: org; team: team), the

@@ -1,14 +1,16 @@
 # Merge rules
 
-Normative source: [ADR-0003](../docs/adr/ADR-0003-merge-and-boundary-rule.md).
+Normative source: [ADR-0003](../docs/adr/ADR-0003-merge-and-boundary-rule.md);
+several teams per user: [ADR-0023](../docs/adr/ADR-0023-several-teams-per-user.md) (M9).
 
 ## Input
 
 - The non-deleted entries that pass the caller's grant filter
   ([access.md](access.md), M2): in local mode the `local` owner's; in
-  shared mode the user's, the `org` owner's and the user's team's
-  ([shared-mode.md](shared-mode.md#resolve), M4). Merge does not look at
-  owners; only the scope ranks. The filter runs before merge, so an
+  shared mode the user's, the `org` owner's and those of each of the
+  user's teams ([shared-mode.md](shared-mode.md#resolve), M4; several
+  teams M9). Merge ranks by scope only; owners matter only to tell
+  teams apart ([Several teams](#several-teams)). The filter runs before merge, so an
   entry the agent may not see never shadows one it may. Only a
   `delivered` decision merges anything.
 - The caller: `agent_id` (required) and `workspace_id` (optional).
@@ -37,8 +39,25 @@ deleted, and it passed the grant filter (which decides about
 | style, preference, expectation, context | Highest rank wins; others listed as `shadowed` | All delivered |
 | boundary | **All delivered** (never shadowed), except typed boundaries a comparator can order: see [Typed boundaries](#typed-boundaries) | All delivered |
 
-Two entries with the same `(category, key)` at the same scope cannot exist;
-the store rejects the second write.
+Two entries with the same `(category, key)` at the same scope cannot exist
+in one owner; the store rejects the second write. Across owners this
+happens only at `team` scope, for a user in several teams.
+
+## Several teams
+
+All of a user's teams share rank 2 (ADR-0023). For style, preference,
+expectation and context with the same `(category, key)`:
+
+- if an entry at a stronger scope (user, workspace, agent) exists, it
+  wins as above and every team and org entry is in its `shadowed`;
+- otherwise, if team entries of **two or more teams** are the strongest,
+  all of them are delivered. Each lists the ids of the other delivered
+  ones in `conflict`, and any org entry in `shadowed`.
+
+Boundaries do not change: plain boundaries of every team are delivered,
+and typed boundaries with the same key and template are tightened
+across teams, the lowest id winning among equally strict ones at the
+same rank.
 
 ## Typed boundaries
 
@@ -87,7 +106,10 @@ ascending, then key, then id.
 this resolve; the event's `entries` list exactly the `{id, version}` pairs
 of the view, in the same order. `access` is described in [mcp.md](mcp.md). Entry `key` is omitted when empty;
 `shadowed` and `tightened` are always arrays. Typed entries also carry
-`schema` and `value.data` ([templates.md](templates.md)).
+`schema` and `value.data` ([templates.md](templates.md)). In shared
+mode, `team` entries carry `team_id`, the team they come from; entries
+in a conflict carry `conflict`, the ids of the other entries in it,
+sorted (both M9, omitted otherwise).
 
 ## Test matrix (must be covered by table-driven tests)
 
@@ -105,3 +127,15 @@ of the view, in the same order. `access` is described in [mcp.md](mcp.md). Entry
     without `include_restricted`) are excluded and do not shadow.
 11. All five levels present: correct winner and shadowed list.
 12. Output order is deterministic regardless of input order.
+13. Same key in two teams, nothing stronger: both delivered, each with
+    the other in `conflict`; an org entry with the key is in `shadowed`
+    of both.
+14. Same key in two teams and at user scope: the user entry wins and
+    shadows both team entries; no `conflict`.
+15. Same key in three teams: all three delivered, each listing the two
+    others.
+16. Plain boundaries with the same key in two teams: both delivered, no
+    `conflict`.
+17. Typed boundaries with the same key in two teams: the stricter one
+    is delivered and the other is in its `tightened`; equally strict:
+    the lower id.
