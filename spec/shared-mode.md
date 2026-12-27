@@ -212,4 +212,5 @@ external Postgres and an external issuer:
 `make kind-smoke` installs it in a kind cluster with Postgres and Dex
 and signs in, writes an entry, issues a key and resolves over `/mcp`,
 then checks from a pod the policy selects that only the allowed ports
-are reachable.
+are reachable. It installs the last release first and ends with the
+upgrade to the new image with encryption at rest.

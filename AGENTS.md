@@ -166,14 +166,16 @@ docs change is needed, say why in the PR description.
   run it after any store or shared-mode change.
 - `make test-e2e` builds `stewardd` and drives it with real stdio and
   HTTP MCP clients: the M1, M2, M3 and M7 done criteria in local mode
-  (`test-e2e-local`), then the M4, M5 and M7 criteria in shared mode against a
+  (`test-e2e-local`), then the M4, M5, M7 and M8 criteria in shared mode against a
   throwaway Postgres in podman with the fake OIDC issuer
   (`test-e2e-shared`). Run it before calling a change done. It sets
   XDG_CONFIG_HOME so key files never touch the real user's configuration.
 - `make check` includes `make helm-lint`. After changing the chart, the
   `Containerfile` or startup, run `make kind-smoke` (image, kind cluster
-  with Postgres and Dex, sign-in, an MCP resolve and a NetworkPolicy
-  probe; `KEEP=1` keeps the cluster). It needs the local ports 8443 and 5556.
+  with Postgres and Dex, the last release installed first, sign-in, an
+  MCP resolve, a NetworkPolicy probe, then the upgrade to the new image
+  with encryption at rest; `KEEP=1` keeps the cluster, `FROM=` skips the
+  last release). It needs the local ports 8443 and 5556.
 - Every API change (MCP, REST, schema) updates `/spec` in the same commit.
 - Compatibility (ADR-0018): the export format `steward-export/1`, the
   ledger hash rule, the MCP tools and resolved view (additions only)

@@ -2,11 +2,16 @@
 #
 # kind-smoke.sh — install deploy/helm/steward into a throwaway kind cluster
 # with Postgres and Dex, then sign in through Dex, write an entry, issue a
-# key and resolve over /mcp, all with curl.
+# key and resolve over /mcp, all with curl. It installs the last release
+# first and upgrades to IMAGE with encryption at rest turned on, so the
+# upgrade, the master key Secret and the encryption of stored rows are
+# checked in a real cluster too.
 #
 # Usage: IMAGE=localhost/stewardd:dev scripts/kind-smoke.sh   (make kind-smoke)
 #   KEEP=1     keep the cluster afterwards
 #   CLUSTER=…  cluster name (default steward-smoke)
+#   FROM=…     the release installed first (default the image of 0.2.0);
+#              FROM= installs IMAGE directly
 #
 # Needs kind, kubectl, helm, openssl, curl and podman on the host. The
 # local ports 8443 and 5556 must be free: the public URL and Dex's issuer
@@ -16,6 +21,7 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 IMAGE="${IMAGE:?set IMAGE, e.g. localhost/stewardd:dev (make kind-smoke builds it)}"
 CLUSTER="${CLUSTER:-steward-smoke}"
+FROM="${FROM-ghcr.io/vibed-project/stewardd:0.2.0}"
 NS=steward
 DEX_IMAGE=ghcr.io/dexidp/dex:v2.45.0
 PG_IMAGE=docker.io/library/postgres:17-alpine
@@ -45,7 +51,7 @@ kubectl --context "kind-${CLUSTER}" delete namespace "${NS}" --ignore-not-found 
 kubectl --context "kind-${CLUSTER}" create namespace "${NS}" >/dev/null
 
 log "images"
-for img in "${IMAGE}" "${DEX_IMAGE}" "${PG_IMAGE}"; do
+for img in "${IMAGE}" ${FROM:+"${FROM}"} "${DEX_IMAGE}" "${PG_IMAGE}"; do
 	podman image exists "${img}" || podman pull -q "${img}" >/dev/null
 	archive="${WORK}/$(echo "${img}" | tr '/:' '__').tar"
 	podman save -q -o "${archive}" "${img}"
@@ -160,20 +166,29 @@ EOF
 K rollout status deploy/dex --timeout 120s
 K rollout status deploy/postgres --timeout 120s
 
-log "helm install"
-repo="${IMAGE%:*}"
-tag="${IMAGE##*:}"
-helm --kube-context "kind-${CLUSTER}" upgrade --install steward "${REPO_ROOT}/deploy/helm/steward" -n "${NS}" \
-	-f "${REPO_ROOT}/deploy/helm/steward/examples/kind-values.yaml" \
-	--set image.repository="${repo}" --set image.tag="${tag}" --wait --timeout 180s ||
-	{ K logs deploy/steward --tail 50 || true; fail "helm install"; }
+install() { # image [helm args…]
+	local img="$1"
+	shift
+	helm --kube-context "kind-${CLUSTER}" upgrade --install steward "${REPO_ROOT}/deploy/helm/steward" -n "${NS}" \
+		-f "${REPO_ROOT}/deploy/helm/steward/examples/kind-values.yaml" \
+		--set image.repository="${img%:*}" --set image.tag="${img##*:}" "$@" --wait --timeout 180s ||
+		{ K logs deploy/steward --tail 50 || true; fail "helm install ${img}"; }
+}
+log "helm install ${FROM:-${IMAGE}}"
+install "${FROM:-${IMAGE}}"
 
+# A port-forward follows one pod, so they start again after an upgrade.
+forwards() {
+	for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null || true; done
+	PIDS=()
+	# kubectl itself in the background (not the K function), so $! is its pid.
+	kubectl --context "kind-${CLUSTER}" -n "${NS}" port-forward svc/steward 8443:8443 >"${WORK}/pf-steward.log" 2>&1 &
+	PIDS+=($!)
+	kubectl --context "kind-${CLUSTER}" -n "${NS}" port-forward svc/dex 5556:5556 >"${WORK}/pf-dex.log" 2>&1 &
+	PIDS+=($!)
+}
 log "port-forwards"
-# kubectl itself in the background (not the K function), so $! is its pid.
-kubectl --context "kind-${CLUSTER}" -n "${NS}" port-forward svc/steward 8443:8443 >"${WORK}/pf-steward.log" 2>&1 &
-PIDS+=($!)
-kubectl --context "kind-${CLUSTER}" -n "${NS}" port-forward svc/dex 5556:5556 >"${WORK}/pf-dex.log" 2>&1 &
-PIDS+=($!)
+forwards
 
 JAR="${WORK}/cookies"
 c() {
@@ -181,10 +196,13 @@ c() {
 		--resolve steward.local:8443:127.0.0.1 --resolve "dex.${NS}.svc:5556:127.0.0.1" "$@"
 }
 S=https://steward.local:8443
-for _ in $(seq 1 30); do
-	c -o /dev/null "${S}/healthz" 2>/dev/null && c -o /dev/null "https://dex.${NS}.svc:5556/dex/healthz" 2>/dev/null && break
-	sleep 1
-done
+reachable() {
+	for _ in $(seq 1 30); do
+		c -o /dev/null "${S}/healthz" 2>/dev/null && c -o /dev/null "https://dex.${NS}.svc:5556/dex/healthz" 2>/dev/null && return
+		sleep 1
+	done
+}
+reachable
 
 expect() { # name want got
 	[[ "$3" == "$2" ]] || fail "$1: got ${3}, want ${2}"
@@ -222,14 +240,18 @@ mcp() { # body [session]
 		-H 'Accept: application/json, text/event-stream' ${2:+-H "Mcp-Session-Id: $2"} \
 		${3:+-H "Mcp-Protocol-Version: $3"} -X POST "${S}/mcp" -d "$1"
 }
-init="$(mcp '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"kind-smoke","version":"0"}}}')"
-sid="$(tr -d '\r' <"${WORK}/mcp-headers" | awk -F': ' 'tolower($1)=="mcp-session-id"{print $2}')"
-pv="$(sed -n 's/.*"protocolVersion":"\([^"]*\)".*/\1/p' <<<"${init}")"
-[[ -n "${sid}" && -n "${pv}" ]] || fail "MCP initialize: ${init}"
-mcp '{"jsonrpc":"2.0","method":"notifications/initialized"}' "${sid}" "${pv}" >/dev/null
-out="$(mcp '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"resolve","arguments":{"purpose":"kind smoke"}}}' "${sid}" "${pv}")"
-[[ "${out}" == *"Smoke test: answer tersely."* ]] || fail "resolve over /mcp: ${out}"
-echo "ok  resolve over /mcp delivers the entry"
+resolve() { # purpose
+	local init sid pv out
+	init="$(mcp '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"kind-smoke","version":"0"}}}')"
+	sid="$(tr -d '\r' <"${WORK}/mcp-headers" | awk -F': ' 'tolower($1)=="mcp-session-id"{print $2}')"
+	pv="$(sed -n 's/.*"protocolVersion":"\([^"]*\)".*/\1/p' <<<"${init}")"
+	[[ -n "${sid}" && -n "${pv}" ]] || fail "MCP initialize: ${init}"
+	mcp '{"jsonrpc":"2.0","method":"notifications/initialized"}' "${sid}" "${pv}" >/dev/null
+	out="$(mcp '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"resolve","arguments":{"purpose":"'"$1"'"}}}' "${sid}" "${pv}")"
+	[[ "${out}" == *"Smoke test: answer tersely."* ]] || fail "resolve over /mcp: ${out}"
+	echo "ok  resolve over /mcp delivers the entry"
+}
+resolve "kind smoke"
 events="$(c "${S}/v1/ledger")"
 [[ "${events}" == *'"purpose":"kind smoke"'* ]] || fail "ledger: ${events}"
 echo "ok  the read is in ada's ledger"
@@ -271,5 +293,25 @@ for want in "postgres open" "dex open" "kube-api closed"; do
 	echo "ok  ${want}"
 done
 K delete pod netpol-probe --wait=false >/dev/null
+
+log "upgrade to ${IMAGE} with encryption at rest"
+psql() { K exec deploy/postgres -- psql -U steward -d steward -Atc "$1"; }
+[[ "$(psql 'SELECT value FROM entries')" == *"Smoke test: answer tersely."* ]] ||
+	fail "the entry is not stored as plain text before encryption; the check would prove nothing"
+openssl rand -base64 32 >"${WORK}/master-key"
+apply_secret secret generic steward-encryption --from-file=2026-12="${WORK}/master-key"
+install "${IMAGE}" --set encryption.existingSecret=steward-encryption --set-string encryption.key=2026-12
+logs="$(K logs deploy/steward)"
+for want in "encryption at rest is on" "encrypted stored profiles"; do
+	[[ "${logs}" == *"${want}"* ]] || fail "the log does not say '${want}': ${logs}"
+	echo "ok  log: ${want}"
+done
+forwards
+reachable
+expect "still signed in" 200 "$(c -o /dev/null -w '%{http_code}' "${S}/v1/me")"
+resolve "kind smoke after the upgrade"
+stored="$(psql 'SELECT value FROM entries')"
+[[ -n "${stored}" && "${stored}" != *"Smoke test"* ]] || fail "the entry is readable in Postgres: ${stored}"
+echo "ok  the entry is encrypted in Postgres"
 
 log "kind smoke passed"
