@@ -81,42 +81,13 @@ The Helm chart writes this file from its values; see
 ### Encryption at rest
 
 With `encryption.key_file` set, what people and agents write is stored
-encrypted in Postgres: entries with every version, suggestions, and the
-reasons agents give. Scopes, categories, keys such as `tone`, names and
-the ledger stay readable. The database or a backup alone then does not
-reveal profiles; whoever runs StewarD or holds the key can still read
-them.
+encrypted in Postgres. The first start with a key encrypts what is
+already stored; it cannot be turned off again. Losing the key loses
+every profile. Without a key, `serve` logs a warning at start; with an
+encrypted database and no key, or another one, it refuses to start.
 
-Create a key, and **keep a copy of it apart from the database. Without
-it every profile is lost.**
-
-```sh
-openssl rand -base64 32 > key
-```
-
-- The first start with a key encrypts everything already stored, before
-  the server listens. Upgrade every replica before you set the key: an
-  older one cannot read encrypted rows.
-- It cannot be turned off again, except by restoring a backup.
-- Backups made before still hold plain text.
-
-Without a key, `serve` logs a warning at start. With an encrypted
-database and no key, or another one, it refuses to start:
-
-```
-stewardd: encryption at rest: this database is encrypted; configure its master key
-```
-
-To change the master key, roll out three changes, each to every replica:
-
-1. Add the new key file to `additional_key_files`.
-2. Make it `key_file`, and move the old one to `additional_key_files`.
-3. Wait at least 10 minutes, then remove the old one. If StewarD still
-   needs it, it refuses to start and says so: put it back and wait again.
-
-Keep the old key for as long as you keep database backups from before
-the change. The full rules are in
-[spec/encryption.md](https://github.com/vibed-project/StewarD/blob/main/spec/encryption.md).
+How to create, keep and change the key, and what stays readable:
+[Encrypt profiles at rest](../guides/encryption-at-rest.md).
 
 ## Environment variables
 

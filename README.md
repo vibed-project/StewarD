@@ -206,7 +206,7 @@ UI and REST API (`admin.token`) sits next to it; client keys are in
   reports honestly, is up to the agent.
 - **Shared mode** serves one organization per deployment and one team
   per user, and its operator can read every profile. Encryption at rest
-  ([configuration](docs/reference/configuration.md#encryption-at-rest))
+  ([guide](docs/guides/encryption-at-rest.md))
   protects the database and its backups, not against the operator. The image is `ghcr.io/vibed-project/stewardd`.
 - **One user per hiveD agent.** A bound hiveD agent reads the profile
   of the user who bound it on every Run. Several users per agent need
