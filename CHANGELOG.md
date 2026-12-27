@@ -15,6 +15,13 @@ web UI may change in a minor version.
   stored; the master key can be changed. Off by default, with a warning
   at start. Migration: Postgres 0010. New guide: *Encrypt profiles at
   rest*.
+- **SPIFFE workload identity, optional (#26, ADR-0021).** With a
+  `spiffe` block (Helm: `spiffe.enabled`), `serve` gets an X.509-SVID
+  from the SPIFFE Workload API and opens a second listener that serves
+  `/mcp` over mTLS to hiveD Keepers named by `trusted_issuers[].spiffe_id`
+  (Helm: `spiffeID`). A hive with a SPIFFE ID is then accepted only
+  there, still with its run token. Off by default; nothing changes
+  without it.
 - **Internal failures are logged and not shown to agents.** An MCP tool
   that fails for a reason that is not about the request now returns a
   general error instead of StewarD's own error text, and the REST API

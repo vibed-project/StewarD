@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/spiffe/go-spiffe/v2/spiffeid"
 
 	"github.com/vibed-project/StewarD/internal/api"
 	"github.com/vibed-project/StewarD/internal/auth"
@@ -34,6 +35,7 @@ import (
 	"github.com/vibed-project/StewarD/internal/profile"
 	"github.com/vibed-project/StewarD/internal/proposals"
 	"github.com/vibed-project/StewarD/internal/resolve"
+	"github.com/vibed-project/StewarD/internal/spiffe"
 	"github.com/vibed-project/StewarD/internal/store"
 	"github.com/vibed-project/StewarD/internal/store/postgres"
 	"github.com/vibed-project/StewarD/internal/store/sqlite"
@@ -243,7 +245,7 @@ func cmdServe(ctx context.Context, args []string, stderr io.Writer) error {
 	}
 	base := "http://" + ln.Addr().String()
 	log.Info("stewardd serving", "mode", "local", "url", base, "mcp", base+"/mcp", "db", *dbPath, "admin_token", tokenPath, "version", version.Version)
-	return serveOn(ctx, ln, withHealth(api.Guard(mux), st), nil, log)
+	return serveOn(ctx, ln, withHealth(api.Guard(mux), st), nil, log, nil)
 }
 
 // serveShared runs the shared service (spec/shared-mode.md). Its only
@@ -292,9 +294,19 @@ func serveShared(ctx context.Context, cfg config.Config, log *slog.Logger) error
 	if err != nil {
 		return err
 	}
-	mcpSrv, err := mcpserver.New(resolve.NewShared(st, runs), proposals.NewShared(st, runs), mcpserver.HTTPCaller())
+	resolveSvc, propSvc := resolve.NewShared(st, runs), proposals.NewShared(st, runs)
+	mcpSrv, err := mcpserver.New(resolveSvc, propSvc, mcpserver.HTTPCaller())
 	if err != nil {
 		return err
+	}
+	var also <-chan error
+	if cfg.SPIFFE != nil {
+		stop, errc, err := serveSPIFFE(ctx, cfg, st, resolveSvc, propSvc, runs, log)
+		if err != nil {
+			return err
+		}
+		defer stop()
+		also = errc
 	}
 	mux := http.NewServeMux()
 	mux.Handle("/v1/", apiHandler)
@@ -312,7 +324,64 @@ func serveShared(ctx context.Context, cfg config.Config, log *slog.Logger) error
 	}
 	log.Info("stewardd serving", "mode", "shared", "listen", ln.Addr().String(), "public_url", cfg.PublicBase(),
 		"mcp", cfg.PublicBase()+"/mcp", "issuer", cfg.OIDC.Issuer, "tls", cfg.TLS != nil, "version", version.Version)
-	return serveOn(ctx, ln, withHealth(guarded, st), cfg.TLS, log)
+	return serveOn(ctx, ln, withHealth(guarded, st), cfg.TLS, log, also)
+}
+
+// spiffeTimeout is how long start-up waits for the first X.509-SVID.
+const spiffeTimeout = 30 * time.Second
+
+// serveSPIFFE starts the mTLS listener for hiveD Keepers (ADR-0021): it
+// serves /mcp, /healthz and /readyz with StewarD's X.509-SVID, to client
+// SVIDs that are a trusted hive's Keeper. It returns a stop function and
+// a channel with the listener's error, if it fails.
+func serveSPIFFE(ctx context.Context, cfg config.Config, st *postgres.Store, rs *resolve.Service, ps *proposals.Service,
+	runs *identity.RunTokens, log *slog.Logger) (func(), <-chan error, error) {
+	socket, err := cfg.SPIFFESocket()
+	if err != nil {
+		return nil, nil, err
+	}
+	td, err := spiffeid.TrustDomainFromString(cfg.SPIFFE.TrustDomain)
+	if err != nil {
+		return nil, nil, err
+	}
+	peers := runs.SPIFFEIDs()
+	allowed, err := spiffe.ParseIDs(peers)
+	if err != nil {
+		return nil, nil, err
+	}
+	src, id, err := spiffe.Open(ctx, socket, td, spiffeTimeout)
+	if err != nil {
+		return nil, nil, err
+	}
+	m, err := mcpserver.New(rs, ps, mcpserver.MTLSCaller())
+	if err != nil {
+		src.Close()
+		return nil, nil, err
+	}
+	mux := http.NewServeMux()
+	mux.Handle("/mcp", spiffe.PeerHandler(mcpserver.HeaderPeer, mcpserver.SharedHTTPHandler(m), log.Info))
+	ln, err := net.Listen("tcp", cfg.SPIFFE.Listen)
+	if err != nil {
+		src.Close()
+		return nil, nil, err
+	}
+	srv := &http.Server{Handler: withHealth(mux, st), TLSConfig: spiffe.ServerConfig(src, allowed), ReadHeaderTimeout: 10 * time.Second,
+		ErrorLog: slog.NewLogLogger(log.Handler(), slog.LevelWarn)}
+	errc := make(chan error, 1)
+	go func() {
+		if err := srv.ServeTLS(ln, "", ""); !errors.Is(err, http.ErrServerClosed) {
+			errc <- fmt.Errorf("spiffe listener: %w", err)
+		}
+	}()
+	log.Info("spiffe mTLS listener", "listen", ln.Addr().String(), "svid", id.String(), "peers", peers)
+	return func() {
+		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if srv.Shutdown(sctx) != nil {
+			_ = srv.Close()
+		}
+		src.Close()
+	}, errc, nil
 }
 
 // encryptStored encrypts what is stored as plain text and moves data keys
@@ -376,7 +445,8 @@ func withHealth(next http.Handler, db pinger) http.Handler {
 }
 
 // serveOn serves h on ln (with TLS if configured) until ctx is done.
-func serveOn(ctx context.Context, ln net.Listener, h http.Handler, tls *config.TLS, log *slog.Logger) error {
+// An error on also (another listener's) ends it too.
+func serveOn(ctx context.Context, ln net.Listener, h http.Handler, tls *config.TLS, log *slog.Logger, also <-chan error) error {
 	srv := &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second}
 	errc := make(chan error, 1)
 	go func() {
@@ -388,6 +458,9 @@ func serveOn(ctx context.Context, ln net.Listener, h http.Handler, tls *config.T
 	}()
 	select {
 	case err := <-errc:
+		return err
+	case err := <-also:
+		_ = srv.Close()
 		return err
 	case <-ctx.Done():
 	}

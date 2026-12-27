@@ -194,7 +194,7 @@ func (s *Service) decide(ctx context.Context, tx store.Tx, c identity.Caller) (d
 	if c.AgentFromKey {
 		want = ""
 	}
-	a, err := s.owners.Authenticator().Authenticate(ctx, tx, c.Key, want)
+	a, err := s.owners.Authenticator().Authenticate(identity.WithPeer(ctx, c.Peer), tx, c.Key, want)
 	if err != nil {
 		return decision{}, err
 	}
@@ -286,7 +286,7 @@ func (s *Service) RequestAccess(ctx context.Context, caller identity.Caller, cat
 		if caller.AgentFromKey {
 			want = ""
 		}
-		a, err := s.owners.Authenticator().Authenticate(ctx, tx, caller.Key, want)
+		a, err := s.owners.Authenticator().Authenticate(identity.WithPeer(ctx, caller.Peer), tx, caller.Key, want)
 		if err != nil {
 			return err
 		}
@@ -334,7 +334,7 @@ func Authorize(ctx context.Context, tx store.Tx, owners Owners, caller identity.
 	if caller.AgentFromKey {
 		want = ""
 	}
-	a, err := owners.Authenticator().Authenticate(ctx, tx, caller.Key, want)
+	a, err := owners.Authenticator().Authenticate(identity.WithPeer(ctx, caller.Peer), tx, caller.Key, want)
 	if err != nil {
 		return Authorized{}, err
 	}

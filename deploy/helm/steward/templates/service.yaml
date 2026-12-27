@@ -13,3 +13,9 @@ spec:
       port: {{ .Values.service.port }}
       targetPort: http
       protocol: TCP
+    {{- if .Values.spiffe.enabled }}
+    - name: spiffe
+      port: {{ .Values.spiffe.port }}
+      targetPort: spiffe
+      protocol: TCP
+    {{- end }}

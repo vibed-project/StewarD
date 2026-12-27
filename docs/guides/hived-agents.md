@@ -86,6 +86,33 @@ client as `hived:<agent>@<version>` with the Run id as session. A token
 that fails a check is treated as an unknown credential and gets
 nothing.
 
+## Over SPIFFE mTLS
+
+If your platform runs SPIRE, or another SPIFFE implementation, the
+operator can require that a hive's Runs reach StewarD only from its
+Keeper's workload identity. Add the Keeper's SPIFFE ID to the hive and
+turn on the mTLS listener
+([configuration](../reference/configuration.md#spiffe-workload-identity)):
+
+```yaml
+spiffe:
+  trust_domain: example.org
+  listen: ":7475"
+trusted_issuers:
+  - hive: acme
+    spiffe_id: spiffe://example.org/hived/acme/keeper
+    keys:
+      - kid: k1
+        public_key_hex: 3b6a27bcceb6a42d62a3a8d02a6f0d73653215771de243a63ac048a18b59da29
+```
+
+The Keeper then calls `https://<steward>:7475/mcp` with its X.509-SVID
+and the Run's token, as before. Users bind the agent the same way. From
+then on that hive's tokens get nothing on the main listener, so move the
+Keeper to the new address in the same change. hiveD has not built the
+Keeper's side yet
+([hiveD#75](https://github.com/vibed-project/hiveD/issues/75)).
+
 ## Limitation
 
 Without an `onBehalfOf` claim, a bound hiveD agent reads its binding

@@ -33,6 +33,8 @@ title: Glossary
 | Purpose | Why an agent reads, given with `resolve` and recorded. Self-reported. |
 | Resolve | Merging the entries an agent may see into one view, and recording the read. |
 | Run token | A token hiveD's Keeper signs for each Run, accepted in place of a key for bound agents. |
+| SPIFFE ID | A service's name in a SPIFFE trust domain, such as `spiffe://example.org/hived/acme/keeper`. With the optional SPIFFE listener, a hive's Keeper is accepted by its SPIFFE ID. |
+| SVID | The certificate (X.509-SVID) that proves a SPIFFE ID, issued by the SPIFFE Workload API (for example SPIRE) and rotated by it. |
 | Scope | Where an entry applies: `org`, `team`, `user`, `workspace:<id>`, `agent:<id>`, weakest to strongest. |
 | Sensitivity | `public`, `normal` or `restricted`. |
 | Shadowed | Entries a stronger-scope entry with the same key replaced in a resolve. |

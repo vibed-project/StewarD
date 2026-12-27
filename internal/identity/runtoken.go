@@ -38,6 +38,9 @@ func IsRunToken(credential string) bool { return strings.HasPrefix(credential, R
 type TrustedHive struct {
 	Hive string
 	Keys []TrustedKey
+	// SPIFFEID, when set, is the Keeper's SPIFFE ID: the hive's tokens
+	// are then accepted only over mTLS from that ID (ADR-0021).
+	SPIFFEID string
 }
 
 // TrustedKey is one Keeper verification key.
@@ -51,7 +54,9 @@ type RunTokens struct {
 	// keys maps a kid to its hive and key; a kid names one key only.
 	keys  map[string]hiveKey
 	hives map[string]bool
-	now   func() time.Time
+	// spiffe maps a hive to its Keeper's SPIFFE ID, for hives that have one.
+	spiffe map[string]string
+	now    func() time.Time
 }
 
 type hiveKey struct {
@@ -64,12 +69,15 @@ func NewRunTokens(hives []TrustedHive, now func() time.Time) (*RunTokens, error)
 	if now == nil {
 		now = time.Now
 	}
-	v := &RunTokens{keys: map[string]hiveKey{}, hives: map[string]bool{}, now: now}
+	v := &RunTokens{keys: map[string]hiveKey{}, hives: map[string]bool{}, spiffe: map[string]string{}, now: now}
 	for _, h := range hives {
 		if !profile.ValidID(h.Hive) || v.hives[h.Hive] || len(h.Keys) == 0 {
 			return nil, fmt.Errorf("identity: trusted hive %q: invalid, repeated or without keys", h.Hive)
 		}
 		v.hives[h.Hive] = true
+		if h.SPIFFEID != "" {
+			v.spiffe[h.Hive] = h.SPIFFEID
+		}
 		for _, k := range h.Keys {
 			if _, dup := v.keys[k.KID]; dup || k.KID == "" {
 				return nil, fmt.Errorf("identity: hive %s: kid %q missing or used twice", h.Hive, k.KID)
@@ -91,6 +99,27 @@ func (v *RunTokens) Hives() []string {
 	if v != nil {
 		for h := range v.hives {
 			out = append(out, h)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// SPIFFEID is the Keeper SPIFFE ID configured for hive, or "".
+func (v *RunTokens) SPIFFEID(hive string) string {
+	if v == nil {
+		return ""
+	}
+	return v.spiffe[hive]
+}
+
+// SPIFFEIDs lists the configured Keeper SPIFFE IDs, sorted: the peers the
+// mTLS listener accepts.
+func (v *RunTokens) SPIFFEIDs() []string {
+	out := []string{}
+	if v != nil {
+		for _, id := range v.spiffe {
+			out = append(out, id)
 		}
 	}
 	slices.Sort(out)

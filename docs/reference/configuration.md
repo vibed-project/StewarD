@@ -63,14 +63,18 @@ trusted_issuers:
 | `encryption.additional_key_files` | none | Other master keys to accept, while the master key is being changed. |
 | `trusted_issuers[].hive` | | A hiveD hive whose run tokens are accepted. |
 | `trusted_issuers[].keys[].kid`, `.public_key_hex` | | Its Keeper keys: key id and Ed25519 public key as 64 hex characters. |
+| `trusted_issuers[].spiffe_id` | none | Optional, needs `spiffe`. The Keeper's SPIFFE ID: this hive's run tokens are then accepted only over the [mTLS listener](#spiffe-workload-identity) from that ID. |
+| `spiffe.trust_domain` | off | Turns on the [mTLS listener](#spiffe-workload-identity) for hiveD Keepers, in this SPIFFE trust domain, such as `example.org`. |
+| `spiffe.listen` | | Required with `spiffe`. Address of the mTLS listener; not the same as `listen`. |
+| `spiffe.socket` | `$SPIFFE_ENDPOINT_SOCKET` | The SPIFFE Workload API, such as `unix:///run/spire/agent-sockets/spire-agent.sock`. |
 
 Rules:
 
 - Unknown keys are an error, and every problem is reported at once.
 - Secrets are read from the named variable or file and are never
   logged.
-- With `mode: local`, only `listen` is read, and `encryption` is an
-  error.
+- With `mode: local`, only `listen` is read, and `encryption` and
+  `spiffe` are errors.
 - `--addr` cannot be combined with `--config`, and `--db` is refused in
   shared mode.
 
@@ -88,6 +92,49 @@ encrypted database and no key, or another one, it refuses to start.
 
 How to create, keep and change the key, and what stays readable:
 [Encrypt profiles at rest](../guides/encryption-at-rest.md).
+
+### SPIFFE workload identity
+
+Optional, off by default. If your platform runs SPIRE or another SPIFFE
+implementation, hiveD Keepers can prove who they are with their
+X.509-SVID instead of only their network position:
+
+```yaml
+spiffe:
+  trust_domain: example.org
+  listen: ":7475"
+trusted_issuers:
+  - hive: acme
+    spiffe_id: spiffe://example.org/hived/acme/keeper
+    keys:
+      - kid: k1
+        public_key_hex: 3b6a27bcceb6a42d62a3a8d02a6f0d73653215771de243a63ac048a18b59da29
+```
+
+`serve` then gets its own SVID from the Workload API, waiting up to 30
+seconds for it, and opens a second listener that serves only `/mcp`,
+`/healthz` and `/readyz` over mTLS. Only a client whose SVID is one of
+the configured `spiffe_id`s gets through the handshake. The Keeper still
+sends its run token; a hive with a `spiffe_id` is accepted only there,
+and nothing else is (no client keys, no other hives). The main listener
+works as before for people, client keys and hives without a
+`spiffe_id`.
+
+At start, and for each request over mTLS:
+
+```
+level=INFO msg="spiffe mTLS listener" listen=127.0.0.1:36463 svid=spiffe://example.org/steward/e2e peers=[spiffe://example.org/hived/acme/keeper]
+level=INFO msg="mTLS request" peer=spiffe://example.org/hived/acme/keeper method=POST path=/mcp
+```
+
+A refused peer is logged as a failed handshake:
+
+```
+level=WARN msg="http: TLS handshake error from 127.0.0.1:53468: unexpected ID \"spiffe://example.org/hived/beta/keeper\""
+```
+
+Details: [Bind hiveD agents](../guides/hived-agents.md#over-spiffe-mtls)
+and [ADR-0021](https://github.com/vibed-project/StewarD/blob/main/docs/adr/ADR-0021-spiffe-workload-identity.md).
 
 ## Environment variables
 

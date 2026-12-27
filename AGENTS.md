@@ -27,6 +27,7 @@ or the spec must be changed in the same commit.
 | Owner | Whose data a row is: `local`, `user:<hash>`, `org` or `team:<id>` (ADR-0013). |
 | Shared mode | The multi-user service with Postgres and OIDC sign-in (spec/shared-mode.md). |
 | Binding | A hiveD agent registered by a user, a client key with origin `hived` (ADR-0015). |
+| SPIFFE listener | Optional second listener: `/mcp` over mTLS for hiveD Keepers named by `trusted_issuers[].spiffe_id`; the peer comes from the handshake (ADR-0021). |
 
 ## Package map
 
@@ -40,6 +41,8 @@ or the spec must be changed in the same commit.
 | `internal/identity` | Caller, client keys, key files, authenticators (local and shared), hiveD run tokens (PASETO), user owner ids, roles from groups |
 | `internal/auth` | Shared mode: OIDC login (code + PKCE), server-side sessions |
 | `internal/oidcfake` | A fake OIDC provider for tests only |
+| `internal/spiffe` | Optional SPIFFE listener: X.509-SVID from the Workload API, mTLS server config, peer from the handshake (ADR-0021) |
+| `internal/spiffefake` | A fake SPIFFE Workload API and CA for tests only |
 | `internal/config` | `serve --config` file: modes, shared-mode settings, secrets by reference |
 | `internal/mcpremote` | `stewardd mcp --remote`: stdio-to-HTTP relay, no database |
 | `internal/resolve` | Key and grant decision, merge, ledger append in one transaction; `request_access` |
@@ -190,7 +193,9 @@ docs change is needed, say why in the PR description.
   the same commit (ADR-0016).
 - No telemetry. Local mode makes no outbound network calls; shared mode
   connects only to its database and the configured OIDC issuer
-  (ADR-0014).
+  (ADR-0014), and with `spiffe` to the local Workload API socket
+  (ADR-0021). The SPIFFE peer ID is set by the mTLS listener only
+  (`mcpserver.MTLSCaller`); never decide access from a request header.
 - Small commits, conventional commit titles (`feat(ledger): ...`).
 - The repo is public at github.com/vibed-project/StewarD. Push only with
   the maintainer's go, never force-push `main`, and do not register

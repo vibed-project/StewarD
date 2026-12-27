@@ -57,7 +57,26 @@ roles:
 #   keys:
 #     - kid: k1
 #       publicKeyHex: "<64 hex characters>"
+#   # Optional, with spiffe.enabled: the Keeper's SPIFFE ID. Its tokens are
+#   # then accepted only over the mTLS port from that ID (ADR-0021).
+#   spiffeID: spiffe://example.org/hived/acme/keeper
 trustedIssuers: []
+
+# SPIFFE workload identity (ADR-0021), off by default: a second port that
+# serves /mcp over mTLS with StewarD's X.509-SVID from the SPIFFE Workload
+# API, for hiveD Keepers named by spiffeID above. The HTTP port is unchanged.
+spiffe:
+  enabled: false
+  trustDomain: ""
+  port: 8444
+  # The Workload API socket comes from the SPIFFE CSI driver; set csiDriver
+  # to "" to mount hostPath instead (a SPIRE agent's socket directory).
+  csiDriver: csi.spiffe.io
+  hostPath: /run/spire/agent-sockets
+  socketName: spire-agent.sock
+  # Peers allowed to reach the mTLS port; empty allows any (the handshake
+  # still admits only the configured Keepers).
+  ingressFrom: []
 
 # Serve TLS in the pod from a kubernetes.io/tls Secret. Leave empty when an
 # ingress terminates TLS.

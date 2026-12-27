@@ -193,3 +193,59 @@ func TestEncryptionKeys(t *testing.T) {
 		}
 	}
 }
+
+func TestSPIFFE(t *testing.T) {
+	with := func(spiffe, id string) string {
+		in := shared + spiffe
+		if id != "" {
+			in = strings.Replace(in, "  - hive: acme\n", "  - hive: acme\n    spiffe_id: "+id+"\n", 1)
+		}
+		return in
+	}
+	block := "spiffe:\n  trust_domain: example.org\n  listen: \":7475\"\n"
+	keeper := "spiffe://example.org/hived/acme/keeper"
+	c, err := Parse([]byte(with(block, keeper)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	runs, err := c.RunTokens()
+	if err != nil || runs.SPIFFEID("acme") != keeper {
+		t.Errorf("run tokens: %v %v", runs.SPIFFEIDs(), err)
+	}
+	t.Setenv(SocketEnv, "unix:///run/spire/agent.sock")
+	if s, err := c.SPIFFESocket(); err != nil || s != "unix:///run/spire/agent.sock" {
+		t.Errorf("socket from env = %q %v", s, err)
+	}
+	c.SPIFFE.Socket = "unix:///x.sock"
+	if s, _ := c.SPIFFESocket(); s != "unix:///x.sock" {
+		t.Errorf("socket from config = %q", s)
+	}
+	t.Setenv(SocketEnv, "")
+	c.SPIFFE.Socket = ""
+	if _, err := c.SPIFFESocket(); err == nil || !strings.Contains(err.Error(), SocketEnv) {
+		t.Errorf("no socket: %v", err)
+	}
+
+	// Without a spiffe block nothing changes: no listener, no SPIFFE IDs.
+	if c, err := Parse([]byte(shared)); err != nil || c.SPIFFE != nil {
+		t.Errorf("default: %+v %v", c.SPIFFE, err)
+	} else if runs, _ := c.RunTokens(); len(runs.SPIFFEIDs()) != 0 {
+		t.Errorf("default SPIFFE IDs: %v", runs.SPIFFEIDs())
+	}
+
+	for name, c := range map[string]struct{ in, want string }{
+		"spiffe_id without a block":  {with("", keeper), "needs a spiffe block"},
+		"id in another trust domain": {with(block, "spiffe://other.org/hived/acme/keeper"), "not in the trust domain"},
+		"not a SPIFFE ID":            {with(block, "https://example.org/keeper"), "not a SPIFFE ID"},
+		"no trust domain":            {with("spiffe:\n  listen: \":7475\"\n", keeper), "spiffe.trust_domain"},
+		"bad trust domain":           {with("spiffe:\n  trust_domain: \"Example Org\"\n  listen: \":7475\"\n", keeper), "spiffe.trust_domain"},
+		"no listen":                  {with("spiffe:\n  trust_domain: example.org\n", keeper), "spiffe.listen"},
+		"the main listener":          {with("spiffe:\n  trust_domain: example.org\n  listen: \":7474\"\n", keeper), "must differ from listen"},
+		"no Keeper with a SPIFFE ID": {with(block, ""), "would accept nobody"},
+		"local mode":                 {"mode: local\nspiffe: {trust_domain: example.org, listen: \":7475\"}\n", "spiffe is for shared mode"},
+	} {
+		if _, err := Parse([]byte(c.in)); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want %q", name, err, c.want)
+		}
+	}
+}

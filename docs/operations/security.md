@@ -93,6 +93,7 @@ provider; agents present a key a user issued, or a hiveD run token.
 | A session cookie is stolen by a web page or sent over plain HTTP | `Secure`, `HttpOnly`, `SameSite=Lax`; cross-origin protection on state-changing requests; https only, except on localhost |
 | DNS rebinding or a forged Host header | Every request must address `public_url`'s host (403 `forbidden_host`) |
 | A forged or replayed hiveD token | Signature by a configured Keeper key for that hive, issuer, `use`, expiry with 60 s skew, and an approved binding. An `onBehalfOf` claim must name the bound user |
+| A stolen hiveD token used from another machine | Optional: with [SPIFFE](../reference/configuration.md#spiffe-workload-identity) and the hive's `spiffe_id`, its tokens are accepted only over mTLS from the Keeper's SVID; any other peer fails the handshake |
 | A database dump leaks credentials | Client keys, session ids and login states are stored as SHA-256 hashes only. The database URL and client secret come from files or environment, and are never logged |
 | A database dump or backup reveals what people wrote | With a master key configured, entries, suggestions and agents' reasons are stored encrypted (AES-256-GCM), each bound to its owner and record. Changed or swapped content fails the read |
 | Someone edits a user's ledger | Each user's ledger is its own hash chain; `/v1/ledger/verify` checks it |
@@ -118,6 +119,11 @@ to end against Postgres (`make test-e2e`).
 - **Unknown keys leave no record.** A read with no key or an unknown key
   is refused, but no user's ledger records it, because it belongs to no
   user.
+- **SPIFFE checks the service, not the Run.** The mTLS listener admits
+  only the configured Keepers, but the run token still decides which
+  Run and user a read is for. It is off by default; without it, a
+  stolen run token works until it expires, from anywhere that reaches
+  StewarD.
 - **A hiveD agent without `onBehalfOf` acts for its binding.** Every Run
   of a bound hiveD agent reads its user's profile, whoever started the
   Run, until hiveD sends the claim.

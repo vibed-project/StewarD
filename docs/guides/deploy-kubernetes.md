@@ -132,7 +132,10 @@ All values, with comments:
 | `encryption.existingSecret`, `encryption.key` | Secret and key holding the master key for [encryption at rest](../guides/encryption-at-rest.md). Off when empty. `encryption.additionalKeys` names more keys of the same Secret while you change it. |
 | `oidc.*` | Issuer, client id, the client secret's Secret, groups claim, allowed groups, extra scopes. |
 | `roles.orgAdmin`, `roles.teams` | Groups that make org admins and team members or admins. |
-| `trustedIssuers` | hiveD Keepers whose run tokens are accepted: `hive` and `keys` (`kid`, `publicKeyHex`). |
+| `trustedIssuers` | hiveD Keepers whose run tokens are accepted: `hive` and `keys` (`kid`, `publicKeyHex`), and optionally `spiffeID`. |
+| `spiffe.enabled`, `spiffe.trustDomain`, `spiffe.port` | Off by default. The [SPIFFE mTLS listener](../reference/configuration.md#spiffe-workload-identity) for hiveD Keepers, on its own Service port (default 8444). |
+| `spiffe.csiDriver`, `spiffe.hostPath`, `spiffe.socketName` | Where the Workload API socket comes from: the SPIFFE CSI driver (`csi.spiffe.io`, default), or with `csiDriver: ""` a host path. |
+| `spiffe.ingressFrom` | Peers allowed to reach the mTLS port in the NetworkPolicy; empty allows any. |
 | `gateway.*` | A Gateway API HTTPRoute for `publicURL`'s host, attached to your Gateway or to one the chart creates. See [Expose StewarD](#expose-steward). |
 | `ingress.*` | An Ingress for `publicURL`'s host, with an optional TLS Secret. |
 | `tls.existingSecret` | Let the pod serve TLS itself from a `kubernetes.io/tls` Secret, instead of a Gateway or an ingress. |
